@@ -7,7 +7,7 @@ import {
 } from '../../src/observer.ts'
 import { defaultState, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import type { OrchState } from '../../src/state.ts'
-import { tempDir } from '../helpers.ts'
+import { asContext, tempDir } from '../helpers.ts'
 
 const repo = (): string => {
   const dir = join(tempDir('orch-observer-'), 'repo')
@@ -21,7 +21,10 @@ const active = (patch: Partial<OrchState> = {}): OrchState => ({
 })
 
 test('验证命令识别：测试/类型检查/build 命中，普通命令不命中', () => {
-  for (const command of ['pnpm test', 'pnpm run typecheck', 'pnpm check:docs', 'node --test test/a.ts', 'tsc -p tsconfig.json', 'npx vitest']) {
+  for (const command of [
+    'pnpm test', 'pnpm run typecheck', 'pnpm -r test', 'pnpm check:docs',
+    'npm run build', 'yarn lint', 'bun test', 'node --test test/a.ts', 'tsc -p tsconfig.json', 'npx vitest',
+  ]) {
     assert.equal(isVerificationCommand(command), true, command)
   }
   for (const command of ['ls', 'git status', 'pnpm dlx create-x']) {
@@ -48,11 +51,27 @@ test('验证证据只认 exitCode 0：非零退出与超时都不记录', () => 
   assert.equal(applyToolResult(base, { ...input, exitCode: 0 }).evidence.length, 1)
 })
 
-test('文件写入让旧证据全部失效并记录 lastWriteAt', () => {
+test('源码写入让旧证据全部失效并记录 lastWriteAt', () => {
   const withEvidence = active({ evidence: [{ command: 'pnpm test', at: 5, exitCode: 0, stale: false }] })
-  const afterWrite = applyToolResult(withEvidence, { name: 'edit', preset: 'orch-executor', isError: false, at: 9 })
+  const afterWrite = applyToolResult(withEvidence, { name: 'edit', preset: 'orch-executor', paths: ['src/a.ts'], isError: false, at: 9 })
   assert.equal(afterWrite.lastWriteAt, 9)
   assert.equal(afterWrite.evidence[0].stale, true)
+})
+
+test('只写 .dsh-orch 产物不让验证证据失效；混合或未知目标仍保守失效', () => {
+  const withEvidence = active({ evidence: [{ command: 'pnpm test', at: 5, exitCode: 0, stale: false }] })
+  const reportWrite = applyToolResult(withEvidence, {
+    name: 'write', preset: 'orch-executor', paths: ['.dsh-orch/reports/plan.md'], isError: false, at: 9,
+  })
+  assert.equal(reportWrite, withEvidence)
+  const absoluteStateWrite = applyToolResult(withEvidence, {
+    name: 'write', preset: 'orch-executor', paths: ['C:\\repo\\.dsh-orch\\state.json'], isError: false, at: 9,
+  })
+  assert.equal(absoluteStateWrite, withEvidence)
+  for (const paths of [['.dsh-orch/report.md', 'src/a.ts'], undefined]) {
+    const afterWrite = applyToolResult(withEvidence, { name: 'write', preset: 'orch-executor', paths, isError: false, at: 9 })
+    assert.equal(afterWrite.evidence[0].stale, true)
+  }
 })
 
 const reasonOf = (state: OrchState): string => {
@@ -85,15 +104,19 @@ test('createObserver：tools/result 写回状态并追加 evidence.jsonl，subag
     },
   }
   const coordinator = { id: 'c-1', session: { id: 'c-1', header: { agentPreset: 'orch-coordinator', cwd: dir } } }
-  createObserver({
+  createObserver(asContext({
     ...ctx,
-    agents: () => ({ get: (id: string) => id === 'c-1' ? coordinator : undefined }),
-  })
+    get: (name: string) => name === 'agents' ? { get: (id: string) => id === 'c-1' ? coordinator : undefined } : undefined,
+  }))
   const agent = { id: 'e-1', session: { id: 'e-1', header: { agentPreset: 'orch-executor', cwd: dir } } }
   handlers.get('tools/result')?.({ name: 'bash', arguments: { command: 'pnpm test' }, agent }, { isError: false })
   let state = readStateAt(path)
   assert.equal(state.evidence.length, 1)
   assert.match(readFileSync(join(dir, '.dsh-orch', 'evidence.jsonl'), 'utf8'), /"event":"verify"/)
+  handlers.get('tools/result')?.({ name: 'write', arguments: { path: '.dsh-orch/reports/summary.md' }, agent }, { isError: false })
+  state = readStateAt(path)
+  assert.equal(state.evidence[0].stale, false)
+  assert.equal(state.lastWriteAt, undefined)
   handlers.get('tools/result')?.({ name: 'write', arguments: { path: 'src/a.ts' }, agent }, { isError: false })
   state = readStateAt(path)
   assert.equal(state.evidence[0].stale, true)
@@ -114,7 +137,7 @@ test('createObserver：subagent/end 只认 parentSessionId，查不到父 agent 
       return () => {}
     },
   }
-  createObserver({ ...ctx, agents: () => ({ get: () => undefined }) })
+  createObserver(asContext({ ...ctx, get: (name: string) => name === 'agents' ? { get: () => undefined } : undefined }))
   const before = readStateAt(path)
   handlers.get('subagent/end')?.({ runId: 'run-1', parentSessionId: 'missing', id: 'e-1' })
   assert.equal(readStateAt(path).lastSubagentEndAt, before.lastSubagentEndAt)
@@ -131,6 +154,6 @@ test('createObserver：观察器异常只 warn，不向宿主抛出', () => {
     },
     logger: { warn: (message: string) => { warnings.push(message) } },
   }
-  assert.doesNotThrow(() => createObserver(ctx))
+  assert.doesNotThrow(() => createObserver(asContext(ctx)))
   assert.equal(warnings.length, 1)
 })

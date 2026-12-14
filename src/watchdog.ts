@@ -2,6 +2,8 @@
 // 只提醒，不取消、不改任务状态；活动水位抬高后允许再次提醒。
 import { randomUUID } from 'node:crypto'
 import { agentById } from './agents.ts'
+import { agentsOf } from './context.ts'
+import type { Context } from './context.ts'
 
 export const DEFAULT_WATCHDOG_IDLE_MS = 15 * 60_000
 export const DEFAULT_WATCHDOG_INTERVAL_MS = 5 * 60_000
@@ -28,17 +30,7 @@ export interface TrackedChild {
   parent: WatchdogParent
 }
 
-export type WatchdogEventHook = (event: string, handler: (...args: unknown[]) => void) => () => void
-
-export interface WatchdogContext {
-  on: WatchdogEventHook
-  /**
-   * 惰性取宿主 `agents` 服务：`subagent/start` 只把 info 传给监听器，
-   * 父 agent 必须按 `info.parentSessionId` 反查（见宿主事件签名 `(this, info)`）。
-   */
-  agents?: () => unknown
-  logger?: { warn?: (message: string) => unknown }
-  effect?: (register: () => () => void) => unknown
+export interface WatchdogOptions {
   idleMs?: number
   intervalMs?: number
   now?: () => number
@@ -116,13 +108,12 @@ export interface Watchdog {
 }
 
 /** 接线：subagent/start 建档，活动事件更新水位，定时器只做纯判定与一次投递。 */
-export function createWatchdog({
-  on, agents, logger, effect, idleMs = DEFAULT_WATCHDOG_IDLE_MS,
-  intervalMs = DEFAULT_WATCHDOG_INTERVAL_MS, now = () => Date.now(),
-}: WatchdogContext): Watchdog {
+export function createWatchdog(ctx: Context, {
+  idleMs = DEFAULT_WATCHDOG_IDLE_MS, intervalMs = DEFAULT_WATCHDOG_INTERVAL_MS, now = () => Date.now(),
+}: WatchdogOptions = {}): Watchdog {
   const children = new Map<string, TrackedChild>()
   const alerted = new Map<string, number>()
-  const warn = (message: string): void => { try { logger?.warn?.(message) } catch { /* 忽略 */ } }
+  const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
   const touch = (id: string | undefined, preset?: string): void => {
     if (id === undefined) return
     const child = children.get(id)
@@ -131,12 +122,12 @@ export function createWatchdog({
   }
 
   let warnedNoAgents = false
-  on('subagent/start', info => {
+  ctx.on('subagent/start', info => {
     const id = idOf(info)
     const parentSessionId = fieldOf(info, 'parentSessionId')
     if (id === undefined || typeof parentSessionId !== 'string') return
     // 宿主只以单个 info 调监听器；父 agent 按 parentSessionId 从 agents 服务反查。
-    const service = agents?.()
+    const service = agentsOf(ctx)
     if (service === undefined || service === null) {
       if (!warnedNoAgents) {
         warnedNoAgents = true
@@ -149,21 +140,21 @@ export function createWatchdog({
     if (target === undefined || presetOf(parent) !== COORDINATOR_PRESET) return
     children.set(id, { id, preset: 'subagent', status: 'running', lastSeenAt: now(), parent: target })
   })
-  on('subagent/end', info => {
+  ctx.on('subagent/end', info => {
     const id = idOf(info)
     if (id === undefined) return
     children.delete(id)
     alerted.delete(id)
   })
-  on('agent/status', payload => {
+  ctx.on('agent/status', payload => {
     const id = idOf(payload)
     const child = id === undefined ? undefined : children.get(id)
     if (id === undefined || child === undefined) return
     if (statusOf(payload) === 'idle') children.set(id, { ...child, status: 'idle' })
     else touch(id, presetOf(payload))
   })
-  on('agent/assistant-stream', payload => touch(idOf(payload), presetOf(payload)))
-  on('tools/result', exec => touch(idOf(exec), presetOf(exec)))
+  ctx.on('agent/assistant-stream', payload => touch(idOf(payload), presetOf(payload)))
+  ctx.on('tools/result', exec => { touch(idOf(exec), presetOf(exec)) })
 
   const scan = (): StalledChild[] => {
     const stalled = findStalled(children.values(), now(), idleMs, alerted)
@@ -186,6 +177,6 @@ export function createWatchdog({
   scan()
   timer = setInterval(scan, intervalMs)
   timer.unref?.()
-  effect?.(() => stop)
+  ctx.effect?.(() => stop)
   return { scan, stop }
 }

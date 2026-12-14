@@ -1,7 +1,7 @@
 // v1 Hook 提示词：每回合注入一张极短状态卡（阶段 / 写域 / 证据新鲜度 / 本角色护栏）。
 // 流程细节归 Skills，这里只保证压缩或重启后不丢当前编排约束。
+import type { Context } from './context.ts'
 import { COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, cwdOf, presetOf } from './guards.ts'
-import type { GuardAgent } from './guards.ts'
 import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState } from './state.ts'
 
@@ -28,26 +28,13 @@ export function renderStatusCard(state: OrchState, preset: string | undefined): 
   return lines.join('\n')
 }
 
-export interface PromptContext {
-  systemPrompt?: {
-    getContextOrder?: () => number
-    context(entry: {
-      name: string
-      order?: number
-      interpolate?: boolean
-      text: (context: { agent?: GuardAgent }) => string
-    }): () => void
-  }
-  logger?: { warn?: (message: string) => unknown }
-}
-
 export const PROMPT_NAME = 'orchestrator:v1-status'
 export const PROMPT_ORDER = 134
 
 // 自动记忆缺失时只加一行短提示；能力本身由 dsh-auto-memory 提供，这里不实现记忆。
 const MEMORY_MISSING_LINE = '- 记忆能力未启用：安装 dsh-auto-memory 后重启 DSH（dsh plugin --profile <profile> add dsh-auto-memory）'
 
-export function registerPrompt(ctx: PromptContext, memoryMissing = false): void {
+export function registerPrompt(ctx: Context, memoryMissing = false): void {
   const systemPrompt = ctx.systemPrompt
   if (systemPrompt === undefined) {
     try { ctx.logger?.warn?.('orchestrator: systemPrompt 不可用，状态卡未注册') } catch { /* 忽略 */ }

@@ -21,7 +21,7 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 1. **报告自证充分 → 直接采信并结单**
    - 回报里有：实际命令、退出码 0、关键输出摘要（如 `pass N / fail 0`）、改动文件清单与分支/worktree 路径；没有越界改动、遗留 `TODO`/占位实现/`test.skip`/`.only`。
-   - 协调者用 `orch_mode status` 确认最后一次写入之后有新鲜证据，更新 `team_task_update` 为 `completed`。
+   - 协调者用 `orch_mode({action:"status"})` 确认最后一次写入之后有新鲜证据，更新 `team_task_update` 为 `completed`。`orch_mode({action:"complete"})` 是**整体交付**门禁：只有全部任务完成、准备向用户交付时才调用；单个任务结单不要关掉编排。
    - 执行者跑过的验证命令已由 Hook 记成证据；不要为了“再确认一次”重复派子代理。
 
 2. **命中以下任一情况 → 派独立 `orch-verifier`**
@@ -42,6 +42,6 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 - 若 `VERDICT: ENV-BLOCKED`：不要重试或改代码绕过；协调者用 `ask_user_question` 请用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，然后重新派 `orch-verifier` 复验。
 - 若 `VERDICT: FAIL`：不要强行结单；用 `send_message`（或新派 `orch-executor`）只按阻塞项定点修复，不顺手重构；修复后**必须复验**（旧的验证证据在写文件后自动失效），复验只重跑失败项与项目门禁：优先 `send_message` 让原验收者复验，原验收者不可用时才新派 `orch-verifier`；复验者不能是写代码的执行者。
-- 若 `VERDICT: PASS`：更新对应 `team_task_update` 为 `completed`；确有需交付的文件（长报告、产物）时，让执行者写到 `.dsh-orch/reports/`（验收者与协调者都不写文件），协调者用 `present` 声明给用户，不写进源码树。给用户的最终总结按 `结论 → 关键改动（含各 worktree 分支与路径）→ 验收证据（命令、退出码、关键输出）→ 未决/风险` 写：
+- 若 `VERDICT: PASS`：更新对应 `team_task_update` 为 `completed`；全部任务完成、准备整体交付时，再调用 `orch_mode({action:"complete"})` 过证据门禁（被拒绝就补验证，不得宣称完成）。确有需交付的文件（长报告、产物）时，让执行者写到 `.dsh-orch/reports/`（验收者与协调者都不写文件），协调者用 `present` 声明给用户，不写进源码树。给用户的最终总结按 `结论 → 关键改动（含各 worktree 分支与路径）→ 验收证据（命令、退出码、关键输出）→ 未决/风险` 写：
   - 只留改变决策的信息；完整 diff 与过程留在验收者回报里，不复述；
   - 任何尚未合并或需要用户确认的后续动作单列（绝不擅自 push 或合入默认分支）。

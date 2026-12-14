@@ -237,7 +237,7 @@ test('协调者 persona 带技能路由：官方技能目录不会自动加载�
   const source = readFileSync(PATCH_FILE, 'utf8')
   const persona = source.split(/\r?\n/).find(line => line.includes('你是编排协调者'))
   assert.ok(persona !== undefined, '缺少协调者 persona 行')
-  for (const skill of ['orch-plan', 'orch-execute', 'orch-verify']) {
+  for (const skill of ['grill-me', 'orch-plan', 'orch-execute', 'orch-verify']) {
     assert.ok(persona.includes(skill), `协调者 persona 缺少 ${skill} 路由`)
   }
   assert.match(persona, /skill 工具/)

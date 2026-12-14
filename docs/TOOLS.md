@@ -9,13 +9,13 @@
 | `action` | 参数 | 行为 |
 |---|---|---|
 | `status` | — | 返回 `active` / `phase` / 写域 / 证据（含 `stale`）/ `lastWriteAt` 的 JSON |
-| `start` | — | `active=true`、`phase=plan`、清空证据与 `lastWriteAt` |
+| `start` | — | `active=true`、`phase=plan`、清空证据、`lastWriteAt` 与旧写域 |
 | `phase` | `phase`: `plan` / `execute` / `verify` / `deliver` | 编排开启时切换阶段；未开启时返回提示 |
-| `scope` | `writeScopes[]` | 覆盖登记写域；每项 `{ agentPreset?, agentId?, paths[] }`，至少一个匹配键，`paths` 相对仓库根 |
-| `complete` | — | 要求最后一次写入后有新鲜验证证据；通过后 `active=false`、`phase=deliver` |
+| `scope` | `writeScopes[]` | 仅编排开启时可用；整表覆盖登记写域。每项 `{ agentPreset?, agentId?, paths[] }`，至少一个匹配键，`paths` 相对仓库根 |
+| `complete` | — | 要求最后一次源码写入后有新鲜验证证据；通过后 `active=false`、`phase=deliver` |
 | `cancel` | — | 重置为默认状态（关闭编排、清空写域与证据） |
 
-`complete` 的拒绝文案区分两种情况：从未有任何验证证据；最后一次文件写入之后没有新的验证证据。
+`complete` 的拒绝文案区分两种情况：从未有任何验证证据；最后一次文件写入之后没有新的验证证据。只写 `.dsh-orch/` 下的报告、状态或证据不算源码写入，不会让验证证据失效。任务板任务里的 `writeScopes` 只是规划声明，运行期硬拦只读这里登记的 `writeScopes`；建图后要把全部任务写域一次传给 `scope`。
 
 ## 助理工具（`orch-assistant`）
 

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, cabinPath, inject, name } from '../../src/cabin.ts'
+import { asContext } from '../helpers.ts'
 
 const tempRoot = (): string => mkdtempSync(join(tmpdir(), 'dsh-cabin-'))
 
@@ -35,10 +36,10 @@ test('apply 建目录并登记指挥舱，重复调用不重复创建', async ()
         return workspace
       },
     }
-    await apply({ workspaceRegistry: registry })
+    await apply(asContext({ workspaceRegistry: registry }))
     assert.ok(existsSync(join(root, 'state', 'orchestrator', 'workspace')))
     assert.deepEqual(rows, [{ id: 'ws-cabin', title: '指挥舱', path: join(root, 'state', 'orchestrator', 'workspace') }])
-    await apply({ workspaceRegistry: registry })
+    await apply(asContext({ workspaceRegistry: registry }))
     assert.equal(creates, 1)
   } finally {
     process.env.DSH_HOME = previous
@@ -52,13 +53,13 @@ test('apply 失败只告警，不抛出', async () => {
   process.env.DSH_HOME = root
   const warnings: string[] = []
   try {
-    await apply({
+    await apply(asContext({
       workspaceRegistry: {
         async resolveByPath() { return undefined },
         async create() { throw new Error('storage offline') },
       },
-      logger: { warn: message => warnings.push(message) },
-    })
+      logger: { warn: (message: string) => warnings.push(message) },
+    }))
     assert.equal(warnings.length, 1)
     assert.match(warnings[0] ?? '', /storage offline/)
   } finally {

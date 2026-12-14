@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../../src/assistant.ts'
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 
 type AssistantCtx = Parameters<typeof apply>[0]
 type AssistantTool = Parameters<AssistantCtx['tools']['register']>[0]
@@ -71,7 +72,8 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
   const call = async (name: string, args: unknown = {}, override = exec): Promise<string> => {
     const tool = tools.get(name)
     assert.ok(tool, `missing tool: ${name}`)
-    return String(await tool.execute(args, override))
+    // 单测只造宿主调用入参里用到的字段，其余执行身份由平台提供。
+    return String(await tool.execute(args, override as unknown as ToolRunContext))
   }
   return { tools, created, renamed, prompts, permissionCalls, order, call, exec }
 }

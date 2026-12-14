@@ -5,9 +5,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { apply } from '../../src/index.ts'
-import type { KernelTool } from '../../src/index.ts'
+import type { HostTool } from '../../src/context.ts'
 import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
-import { tempDir } from '../helpers.ts'
+import { asContext, tempDir } from '../helpers.ts'
 
 interface PromptEntry {
   name: string
@@ -20,10 +20,10 @@ const setup = (loader: { entries?: () => unknown } | undefined) => {
   writeStateAt(stateFileForRoot(repo), { ...defaultState(1), active: true, phase: 'execute' })
   const prompts: PromptEntry[] = []
   const warnings: string[] = []
-  const tools: KernelTool[] = []
+  const tools: HostTool[] = []
   const ctx = {
     tools: {
-      register(tool: KernelTool) { tools.push(tool); return () => {} },
+      register(tool: HostTool) { tools.push(tool); return () => {} },
       guard: () => () => {},
     },
     systemPrompt: { context: (entry: PromptEntry) => { prompts.push(entry); return () => {} } },
@@ -45,7 +45,7 @@ const promptText = (entries: PromptEntry[], repo: string): string =>
 
 test('自动记忆未加载：不抛错、仍注册 orch_mode、warn 安装命令、编排态提示记忆能力未启用', () => {
   const f = setup({ entries: () => [] })
-  assert.doesNotThrow(() => apply(f.ctx))
+  assert.doesNotThrow(() => apply(asContext(f.ctx)))
   assert.equal(f.tools.length, 1)
   assert.equal(f.tools[0].name, 'orch_mode')
   assert.match(promptText(f.prompts, f.repo), /记忆能力未启用/)
@@ -56,7 +56,7 @@ test('自动记忆未加载：不抛错、仍注册 orch_mode、warn 安装命�
 
 test('自动记忆已加载：不提示缺失', () => {
   const f = setup({ entries: () => [{ options: { id: 'auto-memory', name: 'dsh-auto-memory' } }] })
-  apply(f.ctx)
+  apply(asContext(f.ctx))
   assert.equal(promptText(f.prompts, f.repo).includes('记忆能力未启用'), false)
   assert.equal(f.warnings.some(message => message.includes('记忆能力未启用')), false)
   assert.equal(f.tools.length, 1)
@@ -66,16 +66,16 @@ test('loader.entries 返回迭代器（宿主 0.3.0 的 Iterator Helper）：按
   const f = setup({
     entries: () => (function* () { yield { options: { id: 'auto-memory', name: 'dsh-auto-memory' } } })(),
   })
-  apply(f.ctx)
+  apply(asContext(f.ctx))
   assert.equal(promptText(f.prompts, f.repo).includes('记忆能力未启用'), false)
   assert.equal(f.warnings.some(message => message.includes('记忆能力未启用')), false)
 })
 
 test('loader 未注入或 entries 抛错：apply 不崩，orch_mode 仍注册', () => {
   const missing = setup(undefined)
-  assert.doesNotThrow(() => apply(missing.ctx))
+  assert.doesNotThrow(() => apply(asContext(missing.ctx)))
   assert.equal(missing.tools.length, 1)
   const broken = setup({ entries: () => { throw new Error('loader unavailable') } })
-  assert.doesNotThrow(() => apply(broken.ctx))
+  assert.doesNotThrow(() => apply(asContext(broken.ctx)))
   assert.equal(broken.tools.length, 1)
 })

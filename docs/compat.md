@@ -32,6 +32,7 @@
 | worktree 工具 | `create_worktree` | `enter_worktree` / `exit_worktree` | 提示写两代名字；probe 按工具表选择 |
 | `subagent/end` 载荷 | 带 `agent` / `session` | 只带 `runId` / `parentSessionId` / `id` | 观察器按 `parentSessionId` 反查父 agent 写 `lastSubagentEndAt`；不参与门禁 |
 | 宿主自带 worktree 行 | forge bundle 会插入 | 同左 | `disabled: !!js` 用 `ctx.loader.entries()` 在组合期去重 |
+| 类型声明面 | `@deepseek-ai/dsh-*` < 0.3.0 | `0.3.0-rc.1` | typecheck 的 devDependencies 钉 `0.3.0-rc.1`；0.2.x 才有的成员（`tools.view`）在 `src/context.ts` 本地补合并，其余字段靠运行期 duck-typing |
 
 ## 3. 冒烟
 
