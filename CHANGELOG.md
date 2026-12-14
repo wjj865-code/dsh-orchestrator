@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.1（2026-12-15）—— 助理按复杂度分级派发，冲突写会话用官方 worktree 隔离
+
+**一句话**：助理按任务复杂度派发协调者/探索者/执行者；同工作区已有活跃写会话时，服务端直接用宿主官方 worktree 隔离新会话，不再让模型自行处理冲突。
+
+**改了什么**：
+
+- **预设分级派发（assistant）**：`assistant_create_coordinator` 新增可选 `agent_preset`（`orch-coordinator` 默认、`orch-explorer`、`orch-executor`；非法值在创建任何会话前报错，并与 `reuse_session_id` 互斥）；探索者与执行者挂 `dsh-tool-session-control` 以 `session_send_message` 回传结果，助理 persona 改为按复杂度分级派发。
+- **同工作区冲突隔离（assistant / worktree）**：派发有写权限新会话前检查同工作区活跃写会话（顶层写 preset 自身或后代子代理 `running`）；非 git 工作区禁止并行写派发。git 工作区取近 7 日有提交且未检出到 linked worktree 的本地分支作为基准：唯一候选自动采用、多候选按提交时间询问用户、无候选回退 HEAD。冲突时用官方 `ctx.worktrees` 隔离：同名目录已存在直接 `enter` 复用，否则直接 `create`（自带进入）；派发参数收敛为 `workspace_id` 的 zod 可辨识联合，输出 `worktree.baseBranch`；worktree 逻辑集中在 `src/worktree.ts`。
+- **底部状态条（client）**：纳入助理直派的探索者/执行者会话，标题文案改为「N 个会话」，验收者等子代理仍排除；更新选择器、测试与 DOM 探针。
+- **文档与测试**：同步 `docs/ARCHITECTURE`、`docs/TOOLS`、`docs/LIMITATIONS`、人格提示、指标基线与 assistant/client 测试；Windows 路径比较改用 `realpathSync.native` 规范化，避免 8.3 短路径误排除主 worktree。
+
+**验证**：`pnpm run prepublishOnly` 全绿（`pnpm test` 175/175；类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run probe` PASS。
+
 ## 1.8.0（2026-12-14）—— 协调者恢复 grill-me 澄清闸门，证据与写域口径对齐
 
 **一句话**：含糊需求不再由协调者按自己的理解直接开工——先判级，先确认的走 grill-me 一次一问、汇总确认一次再派发；同时修正证据失效与写域登记的运行期口径，减少迭代空转。
