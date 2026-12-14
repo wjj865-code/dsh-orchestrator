@@ -1,6 +1,6 @@
 # 配置参考
 
-改法：编辑当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。
+改法：设置页「智能编排」只编辑看门狗三项；其它键仍编辑当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。
 
 ## 配置
 
@@ -11,14 +11,14 @@
 | `idleWatchdogMinutes` | `15` | 判定空闲的阈值（分钟） |
 | `idleWatchdogIntervalMinutes` | `5` | 巡检间隔（分钟） |
 
-字段规格的唯一真源是 `src/index.ts` 的 `kernelConfigSchema`。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。
+字段规格有两个消费面：`src/index.ts` 的 `Config`（schemastery）供宿主设置页读取并声明 volatile 热更新，`kernelConfigSchema`（zod）在运行时兜底校验；两者默认值都从 `DEFAULT_WATCHDOG_*` 派生。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。
 
 ## 保存与生效
 
 | 要点 | 说明 |
 |---|---|
-| 保存位置 | 当前 profile 的 `cordis.patch.yml`，不是插件目录 |
-| 生效方式 | 重载插件或**彻底退出 DSH 再启动**；保存不会热重载运行中的实例 |
+| 保存位置 | 设置页经宿主 config editor 写入当前 profile 的 `cordis.patch.yml` 用户层，不是插件目录 |
+| 生效方式 | 4 个字段都声明为 volatile：设置页保存后 loader 直接更新运行中的配置引用，即时生效，无需重载。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
 | 作用范围 | 只影响本插件的 guard；不改变官方预设的工具面或宿主沙箱 |
 
 示例：
