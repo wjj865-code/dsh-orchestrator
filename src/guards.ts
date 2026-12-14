@@ -29,6 +29,7 @@ const DESTRUCTIVE_SHELL: readonly RegExp[] = [
   /--fix\b/,
 ]
 
+/** 宿主 agent 的宽松投影：官方 `Agent` 可直接传入；字段校验仍留给 presetOf/cwdOf，兼容 0.2/0.3。 */
 export interface GuardAgent {
   id?: string
   session?: { id?: string; header?: { agentPreset?: string; cwd?: string } }
@@ -38,6 +39,7 @@ export interface GuardExecution {
   name?: string
   agent?: GuardAgent
   arguments?: unknown
+  signal?: AbortSignal
 }
 
 export interface GuardConfig {
@@ -122,7 +124,7 @@ const scopeMatches = (scope: WriteScope, preset: string | undefined, agentId: st
   && (scope.agentId === undefined || scope.agentId === agentId)
 
 function withinAnyScope(state: OrchState, ctx: Pick<GuardContext, 'root' | 'cwd'>, preset: string | undefined, agentId: string | undefined, target: string): boolean {
-  // 写域按仓库根登记（team_task.writeScopes 与 orch_mode 同一口径）；目标路径按调用方 cwd 解析。
+  // 写域按仓库根登记；运行期真源是 orch_mode scope 写入的 state.writeScopes，team_task.writeScopes 只是规划声明。目标路径按调用方 cwd 解析。
   return state.writeScopes.some(scope => scopeMatches(scope, preset, agentId)
     && scope.paths.some(path => pathWithin(resolveTarget(ctx.root, ctx.root, path), target)))
 }
@@ -176,7 +178,7 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
     if (hasScope) {
       const outside = codeTargets.filter(target => !withinAnyScope(state, context, preset, agentId, target.resolved))
       if (outside.length > 0) {
-        return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在本任务登记的 writeScopes 内。只改分配给你的文件。`)
+        return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在编排写域（orch_mode scope 登记）内。只改分配给你的文件。`)
       }
     }
   }
