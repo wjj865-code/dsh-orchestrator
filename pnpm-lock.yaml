@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: ~3.20.0
+        version: 3.20.0
       dsh-auto-memory:
         specifier: ^1.13.0
         version: 1.13.0(6febe889cd7c05c7a3adb2d076a5b9cf)

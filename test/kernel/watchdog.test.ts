@@ -90,3 +90,50 @@ test('createWatchdog：agents 服务不可用时忽略 subagent/start，只 warn
   assert.match(warnings[0] ?? '', /agents 服务不可用/)
   watchdog.stop()
 })
+
+test('createWatchdog：idleMs 每次扫描读取最新值，运行期下调阈值即时生效', () => {
+  const messages: WatchdogMessage[] = []
+  const handlers = new Map<string, (...args: unknown[]) => void>()
+  let at = NOW
+  let idleMs = 15 * MIN
+  const watchdog = createWatchdog(asContext({
+    on(event: string, handler: (...args: unknown[]) => void) { handlers.set(event, handler); return () => {} },
+    get: () => ({
+      get: () => ({
+        session: { header: { agentPreset: 'orch-coordinator' } },
+        followup(message: WatchdogMessage) { messages.push(message) },
+      }),
+    }),
+  }), { idleMs: () => idleMs, intervalMs: () => 60 * MIN, now: () => at })
+  handlers.get('subagent/start')?.({ parentSessionId: 'session-coord', id: 'c-1' })
+  at += 10 * MIN
+  assert.deepEqual(watchdog.scan(), [])
+  idleMs = 5 * MIN
+  assert.equal(watchdog.scan().length, 1)
+  assert.equal(messages.length, 1)
+  watchdog.stop()
+})
+
+test('createWatchdog：关闭时定时器不扫描，重新开启后继续提醒', async () => {
+  const messages: WatchdogMessage[] = []
+  const handlers = new Map<string, (...args: unknown[]) => void>()
+  let enabled = false
+  let at = NOW
+  const watchdog = createWatchdog(asContext({
+    on(event: string, handler: (...args: unknown[]) => void) { handlers.set(event, handler); return () => {} },
+    get: () => ({
+      get: () => ({
+        session: { header: { agentPreset: 'orch-coordinator' } },
+        followup(message: WatchdogMessage) { messages.push(message) },
+      }),
+    }),
+  }), { enabled: () => enabled, idleMs: 5 * MIN, intervalMs: 5, now: () => at })
+  handlers.get('subagent/start')?.({ parentSessionId: 'session-coord', id: 'c-1' })
+  at += 10 * MIN
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(messages, [])
+  enabled = true
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(messages.length, 1)
+  watchdog.stop()
+})

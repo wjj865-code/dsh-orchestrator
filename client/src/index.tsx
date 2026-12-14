@@ -1,9 +1,10 @@
-// 客户端插件入口：注册 main 面板、侧栏「主会话」入口与回复底部会话状态条。构建产物是 dist/client.js。
+// 客户端插件入口：注册 main 面板、侧栏「主会话」入口、回复底部会话状态条与设置页「智能编排」。构建产物是 dist/client.js。
 import { CoordinatorStatusChip } from './coordinator-status/component.tsx'
 import { LauncherIcon, LauncherPanel, MAIN_PANEL_ID, openMain } from './launcher.tsx'
+import { WatchdogSettings } from './settings-panel/component.tsx'
 import type { HostCtx } from './types.ts'
 
-export const inject = ['slots', 'layout', 'uiWorkspace']
+export const inject = ['slots', 'layout', 'uiWorkspace', 'configForms']
 
 export function apply(ctx: HostCtx): void {
   const clearPanel = () => ctx.layout.selectPanel(null)
@@ -30,4 +31,14 @@ export function apply(ctx: HostCtx): void {
       openSession: (sessionId: string) => ctx.uiWorkspace.openSession(sessionId),
     }),
   }, CoordinatorStatusChip))
+
+  // configForms 的 entryId 就是 profile patch 里的插件行 id；没有 Config 的宿主不会暴露这个 namespace。
+  const form = ctx.configForms.get<unknown>('orchestrator')
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'orchestrator-settings',
+    order: 22,
+    label: () => '智能编排',
+    inject: () => ({ form }),
+  }, WatchdogSettings))
 }
