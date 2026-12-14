@@ -46,6 +46,7 @@
 - 完整权限只在**新建**协调者会话时设置，复用已有会话沿用其当前权限；手动新建的协调者会话也是默认权限，需要在会话权限里自行切到 `danger-full-access`。
 - 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。执行者仍受 `tools.guard` 的主分支保护与写域限制约束。
 - 助理只判断「哪个工作区、复用还是新建、要不要问用户」，不做任务拆解；任务图仍归协调者与官方 Team 板。
+- 同工作区写冲突只在派发时检查一次。`agents` 服务缺失时跳过检查（保持旧行为）；git 不可用导致分支列表读不到、或宿主缺官方 `worktrees` 服务时拒绝派发。新会话的 worktree 由服务端在创建后调用官方 worktree 服务建立并切换工作目录；worktree 创建失败时会话已创建但不会投递任务，需要带 `reuse_session_id` 重试或手动处理。冲突判定读的是会话创建时的 `header.cwd`（进入 worktree 不改变它），已进入 worktree 的会话仍算在原工作区名下。
 - 左栏「主会话」只在浏览器 `localStorage` 记一个会话 id。换浏览器、清缓存或另一端打开时，会查找「指挥舱」工作区并重建助理会话；记录失效但对应会话仍在时，旧会话不会被识别。
 - 「指挥舱」是全局固定目录（`~/.dsh/state/orchestrator/workspace`），所有主会话共用；服务端启动时登记，登记失败只 `warn`，此时左栏显示重试提示，不会回落到当前会话 cwd。
 - 投递走宿主远程门面 `prompt(request, AbortSignal)`，来源显示为 `user`，不是 agent relay；候选更重的 `resolveAgent` + `agent.steer` 需要自行构造消息，本版不采用。

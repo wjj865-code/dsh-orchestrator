@@ -22,11 +22,13 @@
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `assistant_list_workspaces` | — | 返回已登记工作区的 `{ id, title, path }`，最多 100 条 |
-| `assistant_create_coordinator` | `task`；`workspace_id` 或 `cwd`；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`，可选 `orch-explorer` / `orch-executor`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；首条任务尾部追加向助理会话汇报的要求 |
+| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`，可选 `orch-explorer` / `orch-executor`）；`worktree_branch?`；`base_branch?` | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；首条任务尾部追加向助理会话汇报的要求 |
 
-新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`；宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。`agent_preset` 只接受白名单内的值，非法值在创建前报错并列出允许值；与 `reuse_session_id` 同时出现时直接拒绝。
+新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, worktree?, reused: false }`；发生同工作区写冲突时 `worktree` 为 `{ path, branch, baseBranch?, reused }`（新建时带所选基准分支名，无候选从 HEAD 建时为 `HEAD`；复用进入已有 worktree 时省略 `baseBranch`）。宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。入参用 zod 可辨识联合校验：复用、新建写会话、新建只读会话三种形态互斥，`agent_preset` 只能是白名单值，互斥参数或未知字段直接由 zod 报错并列出允许值。
 
-`cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
+派发写会话前会检查同工作区活跃写会话（顶层会话自身或任一后代子代理在跑；`orch-explorer` / `orch-planner` / `orch-verifier` / `orch-assistant` 视为只读）。有冲突时：非 git 工作区直接拒绝并提示等活跃会话结束或改派探索者；git 工作区取近 7 日有提交且未检出到 linked worktree 的本地分支作为 worktree 基准——唯一候选自动采用，多个则返回按最新提交排序的候选并要求先用 `ask_user_question` 问用户，再用 `base_branch` 重试（此时不创建会话），显式 `base_branch` 不在候选内同样拒绝；无候选分支时从当前 HEAD 建。冲突时服务端在新建会话后调用宿主官方 `worktrees.create(agent, { name: worktree_branch, from: base_branch })` 创建 worktree 并切换该会话工作目录；若 `worktree_branch` 同名的 worktree 已存在则直接 `enter` 复用（`reused: true`）。`worktree_branch` 由模型按任务语义提供，格式 `<type>/<slug>`（type 白名单 feat/fix/docs/refactor/chore/test/perf/build/ci/style/revert，slug 小写 ASCII 连字符，如 `fix/login-retry`；同时是分支名与目录名）；省略时由宿主 worktree 服务生成。服务端不向任务插入隔离提示。
+
+`workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
 
 协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
 
