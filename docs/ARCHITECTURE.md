@@ -41,15 +41,17 @@ dsh-orchestrator-bundle (cordis:group)
 `orch-assistant` 是主会话，不参与编排状态卡。它只有两个工具：
 
 - `assistant_list_workspaces`：把 `workspaceRegistry.list()` 的 `{ id, title, path }` 摊平给模型（最多 100 条），不做标题/路径匹配。
-- `assistant_create_coordinator`：`task` + `workspace_id` 或 `cwd` 新建 `orch-coordinator` 会话；`task` + `reuse_session_id` 向已有协调者会话投递。`cwd` 只做精确匹配（Windows 忽略大小写），不合法时返回可选路径。
+- `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 可选 `orch-coordinator`（默认）/ `orch-explorer` / `orch-executor`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。
 
-工作区归属、独立任务还是延续、何时问用户，全部由 persona 策略与模型判断；服务端没有启发式路由、没有会话映射表、没有完成监听。新建时在首条任务尾部追加固定汇报要求，协调者用官方 `session_send_message` 把结论发回助理会话。掉这条汇报的风险见 [LIMITATIONS](LIMITATIONS.md)。
+工作区归属、独立任务还是延续、何时问用户，全部由 persona 策略与模型判断；服务端没有启发式路由、没有会话映射表、没有完成监听。新建时在首条任务尾部追加固定汇报要求，协调者、探索者与执行者用官方 `session_send_message` 把结论发回助理会话。掉这条汇报的风险见 [LIMITATIONS](LIMITATIONS.md)。
+
+派发有写权限的新会话前，`src/worktree.ts` 会用 `ctx.get('agents').list()` 做一次同工作区冲突检查：只看顶层会话（`origin !== 'subagent'`）、写 preset（`orch-explorer` / `orch-planner` / `orch-verifier` / `orch-assistant` 除外），且自身或任一后代子代理 `running`。非 git 工作区直接拒绝并行写派发；git 工作区取近 7 日有提交且未检出到 linked worktree 的本地分支作为 worktree 基准：唯一候选自动采用，多个按最新提交返回候选让模型先问用户，再用 `base_branch` 重试，零个从 HEAD 建。冲突时服务端用宿主官方 `ctx.worktrees` 服务为新建会话准备 worktree（`worktree_branch` 按 `<type>/<slug>` 指定分支名/目录名，如 `fix/login-retry`）：按官方目录配置检查同名目录是否已存在，存在则直接调官方 `enter` 复用；不存在则直接调官方 `create`（`create` 自带进入并切换会话工作目录），避免对不存在目录先调 `enter` 失败的往返。新会话任务直接在其中执行。`agents` 服务缺失时跳过检查，保持旧行为；`worktrees` 服务缺失时拒绝冲突派发。
 
 宿主注入的 `ctx.sessionController` 是远程门面，不是内部服务：`prompt(request, signal)` 的第二参是 **AbortSignal**，门面自己生成来源 `user`。投递失败与创建失败分开报告：创建成功但投递失败时返回 sessionId 并提示带 `reuse_session_id` 重试。
 
 `session.create` 不接受权限参数，新会话按部署默认权限出生。助理在创建成功后、投递前调 `ctx.get('permissionPresets').setPreset({ sessionId, preset: 'danger-full-access' })`，让协调者派出的子代理能跑 `git` 等需要完整权限的命令（宿主在派发时把父会话的沙箱模式与 `approval: never` 写进子会话）。`permissionPresets` 不进 `inject`：宿主缺这个服务或切换失败时仍照常投递，结果里带 `permission: 'default'` 与 `permissionWarning`；`reuse_session_id` 沿用目标会话当前权限，不改写。
 
-回报链路只有一条：协调者用 `session_send_message({ session_id, message })` 向助理会话发消息。宿主把它投递为 `agent-message`（relay）来源的 next-step 消息；助理会话空闲时立刻开启新回合，忙碌时在当前回合的下一步边界插入。助理没有完成监听，漏调即漏报。
+回报链路只有一条：协调者、探索者与执行者用 `session_send_message({ session_id, message })` 向助理会话发消息。宿主把它投递为 `agent-message`（relay）来源的 next-step 消息；助理会话空闲时立刻开启新回合，忙碌时在当前回合的下一步边界插入。助理没有完成监听，漏调即漏报。
 
 「指挥舱」是固定的全局工作区：`src/cabin.ts` 在插件启动时 `mkdir` `$DSH_HOME/state/orchestrator/workspace`（默认 `~/.dsh/state/orchestrator/workspace`），再 `resolveByPath` / `create(path, '指挥舱')` 幂等登记。失败只 `warn`，下次启动重试。
 
@@ -61,7 +63,8 @@ dsh-orchestrator-bundle (cordis:group)
 |---|---|---|
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
 | `src/index.ts` | `apply()`：解析配置、注册 guard、状态卡、观察器和 `orch_mode` | 其余四个模块、zod |
-| `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者会话并投递首条任务 | `tools` / `sessionController` / `workspaceRegistry`、zod |
+| `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者会话并投递首条任务 | `tools` / `sessionController` / `workspaceRegistry`、zod、worktree |
+| `src/worktree.ts` | 同工作区写冲突判定、近 7 日基准分支筛选、官方 worktree 创建/复用与输出 | `agents` / `worktrees`、state、zod |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema、`findRepoRoot` / `findStateRoot`、原子读写、损坏恢复 | `node:fs`、zod |
 | `src/guards.ts` | `tools.guard` 的同步纯规则：验收者命令内容、主分支保护、写域 | `node:fs` / `node:path` |

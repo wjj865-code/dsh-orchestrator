@@ -1,4 +1,4 @@
-// 客户端插件入口：注册 main 面板、侧栏「主会话」入口与回复底部协调者状态条。构建产物是 dist/client.js。
+// 客户端插件入口：注册 main 面板、侧栏「主会话」入口与回复底部会话状态条。构建产物是 dist/client.js。
 import { CoordinatorStatusChip } from './coordinator-status/component.tsx'
 import { LauncherIcon, LauncherPanel, MAIN_PANEL_ID, openMain } from './launcher.tsx'
 import type { HostCtx } from './types.ts'

@@ -1,7 +1,7 @@
 // 纯选择逻辑：只读宿主会话快照，不订阅、不发请求、不推演宿主动作。
 import {
   ASSISTANT_AGENT_PRESET,
-  COORDINATOR_AGENT_PRESET,
+  ASSISTANT_SESSION_PRESETS,
   DAY_MS,
   HOUR_MS,
   MAX_VISIBLE_COORDINATORS,
@@ -156,11 +156,11 @@ const compareChips = (left: CoordinatorChip, right: CoordinatorChip): number => 
 }
 
 /**
- * 选出助理主会话当前可见的协调者会话。
+ * 选出助理主会话当前可见的会话：协调者，以及助理直派的探索者/执行者。
  *
  * 状态优先级固定为 `running（含运行中子会话）> completionFailed > pendingInteraction > completionUnread > 空闲`；
  * 子会话的失败只计数不冒泡：父会话失败才整体失败；
- * 协调者识别只认宿主投影里的 `agentPreset`，缺失字段一律降级而不是抛错。
+ * 会话识别只认宿主投影里的 `agentPreset`，缺失字段一律降级而不是抛错。
  */
 export function selectCoordinatorChips(
   sources: CoordinatorSources,
@@ -171,11 +171,11 @@ export function selectCoordinatorChips(
     return { total: 0, visible: [], overflow: 0 }
   }
   const ids = sources.ids ?? []
-  const coordinators = ids
+  const dispatched = ids
     .filter(id => id !== currentSessionId)
     .filter(id => !isSubagent(sources.byId?.[id]))
-    .filter(id => presetOf(sources, id) === COORDINATOR_AGENT_PRESET)
-  const chips = coordinators.map((id): CoordinatorChip => {
+    .filter(id => ASSISTANT_SESSION_PRESETS.includes(presetOf(sources, id) ?? ''))
+  const chips = dispatched.map((id): CoordinatorChip => {
     const runningSubagentCount = runningChildCount(sources, id, sources.statuses)
     const failedSubagentCount = failedChildCount(sources, id, sources.statuses)
     const status = presentationOf(sources.statuses?.get(id), sources.byId?.[id]?.running, runningSubagentCount)

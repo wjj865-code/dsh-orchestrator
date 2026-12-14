@@ -19,6 +19,7 @@ src/guards.ts     验收者命令内容 / 分支 / 写域判定（名称级边�
 src/observer.ts   证据记录与失效
 src/prompt.ts     每回合状态卡
 src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
+src/worktree.ts   同工作区写冲突判定、worktree 基准分支与隔离
 src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）

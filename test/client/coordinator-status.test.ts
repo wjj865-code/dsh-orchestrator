@@ -4,6 +4,8 @@ import {
   ASSISTANT_AGENT_PRESET,
   COORDINATOR_AGENT_PRESET,
   DAY_MS,
+  EXECUTOR_AGENT_PRESET,
+  EXPLORER_AGENT_PRESET,
   HOUR_MS,
   MAX_VISIBLE_COORDINATORS,
   MINUTE_MS,
@@ -76,32 +78,42 @@ const withMain = (rows: readonly FixtureRow[], main: Partial<FixtureRow> = {}): 
   ...rows,
 ]
 
-test('两个协调者按最后活动排序，非协调者不出现', () => {
+test('助理直派会话按最后活动排序，其他 preset 不出现', () => {
   const chips = selectCoordinatorChips(build(withMain([
     coordinator('c-old', { title: '发布 1.7', lastPromptAt: NOW - 2 * HOUR_MS, status: { pendingInteraction: { kind: 'approval' } } }),
     coordinator('c-new', { title: '修复登录', lastPromptAt: NOW - 5 * MINUTE_MS, status: { running: true } }),
-    { id: 'worker', preset: 'orch-executor', title: '执行者', lastPromptAt: NOW - 1_000 },
+    { id: 'worker', preset: EXECUTOR_AGENT_PRESET, title: '执行者', lastPromptAt: NOW - 1 * HOUR_MS },
+    { id: 'verifier', preset: 'orch-verifier', title: '验收者', lastPromptAt: NOW - 1_000 },
   ])), MAIN, NOW)
-  assert.equal(chips.total, 2)
-  assert.deepEqual(chips.visible.map(chip => chip.id), ['c-new', 'c-old'])
+  assert.equal(chips.total, 3)
+  assert.deepEqual(chips.visible.map(chip => chip.id), ['c-new', 'worker'])
   assert.equal(chips.visible[0]?.title, '修复登录')
   assert.equal(chips.visible[0]?.statusLabel, '运行中')
   assert.equal(chips.visible[0]?.relative, '5 分钟前')
-  assert.equal(chips.visible[1]?.title, '发布 1.7')
-  assert.equal(chips.visible[1]?.statusLabel, '等待交互')
-  assert.equal(chips.visible[1]?.relative, '2 小时前')
+  assert.equal(chips.visible[1]?.title, '执行者')
+  assert.equal(chips.visible[1]?.relative, '1 小时前')
+  assert.equal(chips.overflow, 1)
 })
 
-test('空列表与全是非协调者都返回空，不留占位', () => {
+test('空列表与没有助理直派会话时都返回空，不留占位', () => {
   const empty = selectCoordinatorChips(build(withMain([])), MAIN, NOW)
   assert.equal(empty.total, 0)
   assert.deepEqual(empty.visible, [])
-  const nonCoordinators = selectCoordinatorChips(build(withMain([
-    { id: 'w1', preset: 'orch-executor', title: '执行者' },
+  const notDispatched = selectCoordinatorChips(build(withMain([
+    { id: 'w1', preset: 'orch-planner', title: '计划者' },
     { id: 'w2', preset: 'orch-verifier', title: '验收者' },
   ])), MAIN, NOW)
-  assert.equal(nonCoordinators.total, 0)
-  assert.deepEqual(nonCoordinators.visible, [])
+  assert.equal(notDispatched.total, 0)
+  assert.deepEqual(notDispatched.visible, [])
+})
+
+test('探索者与执行者会话也进入状态条', () => {
+  const chips = selectCoordinatorChips(build(withMain([
+    { id: 'e1', preset: EXPLORER_AGENT_PRESET, title: '查版本', lastPromptAt: NOW - 2 * MINUTE_MS },
+    { id: 'x1', preset: EXECUTOR_AGENT_PRESET, title: '改函数名', lastPromptAt: NOW - 1 * MINUTE_MS },
+  ])), MAIN, NOW)
+  assert.equal(chips.total, 2)
+  assert.deepEqual(chips.visible.map(chip => chip.id), ['x1', 'e1'])
 })
 
 test('最多显示两个协调者，其余折算为 +N', () => {

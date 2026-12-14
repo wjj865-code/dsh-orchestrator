@@ -1,4 +1,4 @@
-// 助理会话每轮回复底部的协调者状态条：只读 useSessions/useSessionStatus，不接网络。
+// 助理会话每轮回复底部的会话状态条：只读 useSessions/useSessionStatus，不接网络。
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { RELATIVE_TIME_REFRESH_MS } from './constants.ts'
@@ -124,10 +124,10 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
       className="orch-coordinator-status"
       data-orch-coordinator-status="true"
       role="group"
-      aria-label={`协调者会话 ${chips.total} 个`}
+      aria-label={`助理会话 ${chips.total} 个`}
     >
       <style>{ROW_CSS}</style>
-      <span className="orch-coordinator-count">{chips.total} 个协调者</span>
+      <span className="orch-coordinator-count">{chips.total} 个会话</span>
       {chips.visible.map(chip => {
         const tooltip = `${chip.title}｜${chip.statusDetail}｜${chip.relative}`
         return (
@@ -162,8 +162,8 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
       {chips.overflow > 0 ? (
         <span
           className="orch-coordinator-more"
-          title={`还有 ${chips.overflow} 个协调者会话`}
-          aria-label={`还有 ${chips.overflow} 个协调者会话`}
+          title={`还有 ${chips.overflow} 个会话`}
+          aria-label={`还有 ${chips.overflow} 个会话`}
         >
           +{chips.overflow}
         </span>
