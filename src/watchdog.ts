@@ -1,16 +1,17 @@
-// 空闲看门狗：协调者派出的子代理长时间没有活动时，向协调者投递一次提醒。
-// 只提醒，不取消、不改任务状态；活动水位抬高后允许再次提醒。
+// 汇报超时提醒：协调者派出的子代理从激活起超过阈值仍未结束，就向协调者投递一次提醒。
+// subagent/end（子代理结束/最终答复）是唯一的「已汇报」边；只提醒，不取消、不改任务状态。
 import { randomUUID } from 'node:crypto'
-import { agentById } from './agents.ts'
+import { agentById, parentSessionIdOf } from './agents.ts'
 import { agentsOf } from './context.ts'
 import type { Context } from './context.ts'
+import { COORDINATOR_PRESET, presetOf } from './guards.ts'
+import type { GuardAgent } from './guards.ts'
 
-export const DEFAULT_WATCHDOG_IDLE_MS = 15 * 60_000
+export const DEFAULT_WATCHDOG_TIMEOUT_MS = 15 * 60_000
 export const DEFAULT_WATCHDOG_INTERVAL_MS = 5 * 60_000
-const COORDINATOR_PRESET = 'orch-coordinator'
 const MINUTE_MS = 60_000
 
-/** 看门狗投递给父会话的消息（结构兼容 DSH 的 UserMessage）。 */
+/** 提醒投递给父会话的消息（结构兼容 DSH 的 UserMessage）。 */
 export interface WatchdogMessage {
   id: string
   role: 'user'
@@ -25,28 +26,26 @@ export interface WatchdogParent {
 export interface TrackedChild {
   id: string
   preset: string
-  status: 'idle' | 'running'
-  lastSeenAt: number
+  /** 本次激活（subagent/start）的时间；subagent/end 即视为已汇报并删除表项。 */
+  activatedAt: number
+  /** 本次激活已提醒过；投递失败不置位，等下次巡检重试。 */
+  alerted: boolean
   parent: WatchdogParent
 }
 
 export interface WatchdogOptions {
-  idleMs?: number | (() => number)
+  timeoutMs?: number | (() => number)
   intervalMs?: number | (() => number)
   enabled?: () => boolean
   now?: () => number
 }
 
+export interface OverdueChild extends TrackedChild {
+  elapsedMs: number
+}
+
 const readNumber = (value: number | (() => number) | undefined, fallback: number): number =>
   typeof value === 'function' ? value() : value ?? fallback
-
-export interface StalledChild {
-  id: string
-  preset: string
-  idleMs: number
-  lastSeenAt: number
-  parent: WatchdogParent
-}
 
 const fieldOf = (value: unknown, key: string): unknown =>
   value === null || typeof value !== 'object' ? undefined : (value as Record<string, unknown>)[key]
@@ -58,121 +57,101 @@ const idOf = (value: unknown): string | undefined => {
   return typeof id === 'string' ? id : undefined
 }
 
-const presetOf = (value: unknown): string | undefined => {
-  const agent = fieldOf(value, 'agent') ?? value
-  const preset = fieldOf(fieldOf(fieldOf(agent, 'session'), 'header'), 'agentPreset')
-  return typeof preset === 'string' ? preset : undefined
-}
+const isGuardAgent = (value: unknown): value is GuardAgent =>
+  value !== null && typeof value === 'object'
+
+const asAgent = (value: unknown): GuardAgent | undefined =>
+  isGuardAgent(value) ? value : undefined
 
 const parentOf = (value: unknown): WatchdogParent | undefined => {
   if (value === null || typeof value !== 'object') return undefined
   return typeof (value as { followup?: unknown }).followup === 'function' ? value as WatchdogParent : undefined
 }
 
-const statusOf = (value: unknown): string | undefined => {
-  const status = fieldOf(value, 'status')
-  return typeof status === 'string' ? status : undefined
-}
-
-/** 纯判定：running 且超过空闲阈值，且同一活动水位尚未提醒过。 */
-export function findStalled(
-  children: Iterable<TrackedChild>,
-  now: number,
-  idleMs: number,
-  alerted: ReadonlyMap<string, number>,
-): StalledChild[] {
-  const stalled: StalledChild[] = []
+/** 纯判定：激活满 timeoutMs 且本次激活尚未提醒过的子代理。 */
+function findOverdue(children: Iterable<TrackedChild>, now: number, timeoutMs: number): OverdueChild[] {
+  const overdue: OverdueChild[] = []
   for (const child of children) {
-    if (child.status !== 'running') continue
-    const idle = now - child.lastSeenAt
-    if (idle < idleMs || (alerted.get(child.id) ?? -1) >= child.lastSeenAt) continue
-    stalled.push({ ...child, idleMs: idle })
+    const elapsedMs = now - child.activatedAt
+    if (child.alerted || elapsedMs < timeoutMs) continue
+    overdue.push({ ...child, elapsedMs })
   }
-  return stalled
+  return overdue
 }
 
-/** 提醒文案明确「只提醒不改状态」，避免协调者误以为看门狗已经动过任务。 */
-export const watchdogMessage = (child: StalledChild): WatchdogMessage => {
-  const minutes = Math.max(1, Math.round(child.idleMs / MINUTE_MS))
-  const summary = `子代理 ${child.preset} 已 ${minutes} 分钟无活动`
+/** 提醒文案明确「只提醒不改状态」，避免协调者误以为提醒已经动过任务。 */
+function watchdogMessage(child: OverdueChild): WatchdogMessage {
+  const minutes = Math.max(1, Math.round(child.elapsedMs / MINUTE_MS))
+  const summary = `子代理 ${child.preset} 已 ${minutes} 分钟未汇报（自派出起算）`
   return {
     id: randomUUID(),
     role: 'user',
     content: [{
       type: 'text',
-      text: `[系统·空闲看门狗] ${summary}，可能卡住。用 list_agents 查看；需要追问用 send_message，确认走错方向用 interrupt_agent。看门狗只提醒，不取消、不改任务状态。`,
+      text: `[系统·汇报超时] ${summary}，可能卡住。用 list_agents 查看；需要追问用 send_message，确认走错方向用 interrupt_agent。看门狗只提醒，不取消、不改任务状态。`,
     }],
     source: { kind: 'orchestrator-watchdog', form: 'notice', summary },
   }
 }
 
 export interface Watchdog {
-  scan: () => StalledChild[]
+  scan: () => OverdueChild[]
   stop: () => void
 }
 
-/** 接线：subagent/start 建档，活动事件更新水位，定时器只做纯判定与一次投递。 */
+/** 接线：subagent/start 建档，subagent/end 销档，定时器只做纯判定与一次投递。 */
 export function createWatchdog(ctx: Context, {
-  idleMs = DEFAULT_WATCHDOG_IDLE_MS, intervalMs = DEFAULT_WATCHDOG_INTERVAL_MS, enabled = () => true, now = () => Date.now(),
+  timeoutMs = DEFAULT_WATCHDOG_TIMEOUT_MS,
+  intervalMs = DEFAULT_WATCHDOG_INTERVAL_MS,
+  enabled = () => true,
+  now = () => Date.now(),
 }: WatchdogOptions = {}): Watchdog {
-  const currentIdleMs = (): number => readNumber(idleMs, DEFAULT_WATCHDOG_IDLE_MS)
+  const currentTimeoutMs = (): number => readNumber(timeoutMs, DEFAULT_WATCHDOG_TIMEOUT_MS)
   const currentIntervalMs = (): number => readNumber(intervalMs, DEFAULT_WATCHDOG_INTERVAL_MS)
   const children = new Map<string, TrackedChild>()
-  const alerted = new Map<string, number>()
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
-  const touch = (id: string | undefined, preset?: string): void => {
-    if (id === undefined) return
-    const child = children.get(id)
-    if (child === undefined) return
-    children.set(id, { ...child, lastSeenAt: now(), ...preset === undefined ? {} : { preset } })
+  const presetOfChild = (service: Context['agents'] | undefined, id: string, info: unknown): string => {
+    const preset = presetOf(service === undefined ? undefined : asAgent(agentById(service, id)))
+    const provider = fieldOf(info, 'provider')
+    return preset ?? (typeof provider === 'string' ? provider : 'subagent')
   }
 
   let warnedNoAgents = false
   ctx.on('subagent/start', info => {
     const id = idOf(info)
-    const parentSessionId = fieldOf(info, 'parentSessionId')
-    if (id === undefined || typeof parentSessionId !== 'string') return
+    const parentSessionId = parentSessionIdOf(info)
+    if (id === undefined || parentSessionId === undefined) return
     // 宿主只以单个 info 调监听器；父 agent 按 parentSessionId 从 agents 服务反查。
     const service = agentsOf(ctx)
-    if (service === undefined || service === null) {
+    if (service === undefined) {
       if (!warnedNoAgents) {
         warnedNoAgents = true
-        warn('orchestrator: agents 服务不可用，空闲看门狗无法解析父会话')
+        warn('orchestrator: agents 服务不可用，汇报超时提醒无法解析父会话')
       }
       return
     }
-    const parent = agentById(service, parentSessionId)
+    const parent = asAgent(agentById(service, parentSessionId))
     const target = parentOf(parent)
     if (target === undefined || presetOf(parent) !== COORDINATOR_PRESET) return
-    children.set(id, { id, preset: 'subagent', status: 'running', lastSeenAt: now(), parent: target })
+    children.set(id, { id, preset: presetOfChild(service, id, info), activatedAt: now(), alerted: false, parent: target })
   })
   ctx.on('subagent/end', info => {
     const id = idOf(info)
-    if (id === undefined) return
-    children.delete(id)
-    alerted.delete(id)
+    if (id !== undefined) children.delete(id)
   })
-  ctx.on('agent/status', payload => {
-    const id = idOf(payload)
-    const child = id === undefined ? undefined : children.get(id)
-    if (id === undefined || child === undefined) return
-    if (statusOf(payload) === 'idle') children.set(id, { ...child, status: 'idle' })
-    else touch(id, presetOf(payload))
-  })
-  ctx.on('agent/assistant-stream', payload => touch(idOf(payload), presetOf(payload)))
-  ctx.on('tools/result', exec => { touch(idOf(exec), presetOf(exec)) })
 
-  const scan = (): StalledChild[] => {
-    const stalled = findStalled(children.values(), now(), currentIdleMs(), alerted)
-    for (const child of stalled) {
+  const scan = (): OverdueChild[] => {
+    const overdue = findOverdue(children.values(), now(), currentTimeoutMs())
+    for (const child of overdue) {
       try {
         child.parent.followup(watchdogMessage(child))
-        alerted.set(child.id, child.lastSeenAt)
+        const tracked = children.get(child.id)
+        if (tracked !== undefined) tracked.alerted = true
       } catch (error) {
         warn(`orchestrator watchdog: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    return stalled
+    return overdue
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined

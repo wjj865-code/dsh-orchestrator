@@ -11,7 +11,7 @@ import {
   defaultState, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
-import { createWatchdog, DEFAULT_WATCHDOG_IDLE_MS, DEFAULT_WATCHDOG_INTERVAL_MS } from './watchdog.ts'
+import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
@@ -19,7 +19,7 @@ export const inject = ['tools', 'systemPrompt']
 export const kernelConfigSchema = z.object({
   protectDefaultBranch: z.boolean().default(true),
   idleWatchdog: z.boolean().default(true),
-  idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_IDLE_MS / 60_000),
+  idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000),
   idleWatchdogIntervalMinutes: z.number().positive().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
@@ -28,7 +28,7 @@ export type KernelConfig = z.infer<typeof kernelConfigSchema>
 export const Config = Schema.object({
   protectDefaultBranch: Schema.boolean().default(true).volatile(),
   idleWatchdog: Schema.boolean().default(true).volatile(),
-  idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_IDLE_MS / 60_000).volatile(),
+  idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000).volatile(),
   idleWatchdogIntervalMinutes: Schema.number().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000).volatile(),
 }).loose()
 
@@ -202,7 +202,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   } else {
     createWatchdog(ctx, {
       enabled: () => getConfig().idleWatchdog,
-      idleMs: () => getConfig().idleWatchdogMinutes * 60_000,
+      timeoutMs: () => getConfig().idleWatchdogMinutes * 60_000,
       intervalMs: () => getConfig().idleWatchdogIntervalMinutes * 60_000,
     })
   }

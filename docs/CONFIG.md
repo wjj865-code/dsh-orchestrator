@@ -7,8 +7,8 @@
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `protectDefaultBranch` | `true` | 编排开启时禁止 `orch-executor` 直接在 `main` / `master` 上写文件，提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。`start` 与 `cancel` 会把它同步到状态里的 `requireWorktreeOnParallel`，所以设为 `false` 即关闭该保护 |
-| `idleWatchdog` | `true` | 编排子代理 running 但长时间无活动时，向父会话投递一条提醒；只提醒，不取消、不改任务状态 |
-| `idleWatchdogMinutes` | `15` | 判定空闲的阈值（分钟） |
+| `idleWatchdog` | `true` | 编排子代理从激活起超过汇报超时仍未结束时，向父会话投递一条提醒；只提醒，不取消、不改任务状态 |
+| `idleWatchdogMinutes` | `15` | 自子代理激活起算的汇报超时（分钟）。别设得比典型子任务时长短，否则正常任务也会被提醒 |
 | `idleWatchdogIntervalMinutes` | `5` | 巡检间隔（分钟） |
 
 字段规格有两个消费面：`src/index.ts` 的 `Config`（schemastery）供宿主设置页读取并声明 volatile 热更新，`kernelConfigSchema`（zod）在运行时兜底校验；两者默认值都从 `DEFAULT_WATCHDOG_*` 派生。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。
