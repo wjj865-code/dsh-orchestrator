@@ -6,7 +6,7 @@
 // 跨版本可能缺失的能力仍由各模块运行时检查后 warn 降级。
 import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
-import type {} from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-experimental-worktree'
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -14,6 +14,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolOutputDefinition } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 
 export type {
@@ -45,6 +46,19 @@ export const agentsOf = (ctx: Context): Context['agents'] | undefined => {
  */
 export const worktreesOf = (ctx: Context): Context['worktrees'] | undefined => {
   try { return ctx.get('worktrees') } catch { return undefined }
+}
+
+/** 会话当前有效工作目录（宿主 `workingDirectory` 投影）；服务或会话缺失时返回 undefined。 */
+export const workingDirectoryOf = (ctx: Context, agent: Agent | undefined): string | undefined => {
+  const session = agent?.session
+  if (session === undefined) return undefined
+  try {
+    const directory = ctx.get?.('workingDirectory')?.get?.(session)
+    if (directory === undefined || directory === '') return undefined
+    return directory
+  } catch {
+    return undefined
+  }
 }
 
 /** 品牌化字符串 id 在运行时就是普通字符串；模型或本插件自造的 id 在这里收口成宿主类型（有效性仍由宿主校验）。 */

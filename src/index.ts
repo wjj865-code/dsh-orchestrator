@@ -3,6 +3,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
+import { workingDirectoryOf } from './context.ts'
 import { cwdOf, guardExecution } from './guards.ts'
 import type { GuardExecution } from './guards.ts'
 import { createObserver, evidenceGate } from './observer.ts'
@@ -180,7 +181,8 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   } else {
     ctx.tools.guard(exec => {
       try {
-        return guardExecution(exec, getConfig())
+        // 以会话当前有效工作目录为准：enter_worktree 只改 workingDirectory，不改 header.cwd。
+        return guardExecution(exec, getConfig(), { cwd: workingDirectoryOf(ctx, exec.agent) })
       } catch (error) {
         warn(`orchestrator guard: ${error instanceof Error ? error.message : String(error)}`)
         return undefined

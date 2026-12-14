@@ -172,6 +172,42 @@ test('guard 接线：验收者破坏性命令被拒，名称级边界不在 guar
   assert.match(f.warnings.at(-1) ?? '', /guard/)
 })
 
+test('guard 接线：优先用宿主 workingDirectory 当前目录解析相对写入，取不到回退 header.cwd', () => {
+  const f = setup()
+  writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+  const worktree = join(f.repo, '.agents', 'worktrees', 'wt-1')
+  mkdirSync(join(f.repo, '.git', 'worktrees', 'wt-1'), { recursive: true })
+  mkdirSync(worktree, { recursive: true })
+  writeFileSync(join(f.repo, '.git', 'worktrees', 'wt-1', 'HEAD'), 'ref: refs/heads/feat/wt\n', 'utf8')
+  writeFileSync(join(worktree, '.git'), 'gitdir: ../../../.git/worktrees/wt-1\n', 'utf8')
+  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true })
+  const execution = {
+    name: 'apply_patch',
+    arguments: { patch: '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch' },
+    agent: agentOf(f.repo, 'orch-executor'),
+  }
+  apply(asContext(f.ctx))
+  const fallback = f.judges.at(-1)
+  assert.ok(fallback)
+  assert.match(String(fallback(execution)), /受保护分支 main/)
+  apply(asContext({
+    ...f.ctx,
+    get: (name: string) => name === 'workingDirectory' ? { get: () => worktree } : undefined,
+  }))
+  const judge = f.judges.at(-1)
+  assert.ok(judge)
+  assert.equal(judge(execution), undefined)
+  for (const get of [() => '', () => { throw new Error('boom') }]) {
+    apply(asContext({
+      ...f.ctx,
+      get: (name: string) => name === 'workingDirectory' ? { get } : undefined,
+    }))
+    const denied = f.judges.at(-1)
+    assert.ok(denied)
+    assert.match(String(denied(execution)), /受保护分支 main/)
+  }
+})
+
 test('缺少 tools.guard 或事件服务时降级：仍注册工具并 warn', () => {
   const f = setup()
   const ctx = { ...f.ctx, tools: { register: f.ctx.tools.register }, on: undefined }

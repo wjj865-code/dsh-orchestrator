@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -17,6 +18,26 @@ const repoWithBranch = (branch: string): string => {
   mkdirSync(join(repo, '.git'), { recursive: true })
   writeFileSync(join(repo, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`, 'utf8')
   return repo
+}
+
+const runGit = (repo: string, args: readonly string[]): string => {
+  const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true })
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout
+}
+
+/** 主仓在 main 上有提交，并建一个检出 feat/wt 的 linked worktree。 */
+const repoWithLinkedWorktree = (): { repo: string; worktree: string } => {
+  const repo = join(tempDir('orch-guard-wt-'), 'repo')
+  mkdirSync(repo, { recursive: true })
+  runGit(repo, ['init', '-q', '-b', 'main'])
+  writeFileSync(join(repo, 'README.md'), '# repo\n', 'utf8')
+  runGit(repo, ['add', 'README.md'])
+  runGit(repo, ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init'])
+  const worktree = join(repo, '.agents', 'worktrees', 'wt-1')
+  mkdirSync(join(repo, '.agents', 'worktrees'), { recursive: true })
+  runGit(repo, ['worktree', 'add', '-q', '-b', 'feat/wt', worktree])
+  return { repo, worktree }
 }
 
 const exec = (preset: string, name: string, args?: unknown, id = 'a-1'): GuardExecution => ({
@@ -116,6 +137,22 @@ test('worktree 写入按目标检出判分支：主仓 cwd + 绝对 worktree 路
     state: activeState(), root: main, cwd: main,
   })
   assert.equal(denied, undefined)
+})
+
+test('worktree 内相对 apply_patch 按有效 cwd 判分支：worktree 放行，主仓 cwd 仍拦', () => {
+  const { repo, worktree } = repoWithLinkedWorktree()
+  assert.equal(branchOf(worktree), 'feat/wt')
+  const patch = '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch'
+  assert.equal(guardExecution(exec('orch-executor', 'apply_patch', { patch }), CONFIG, {
+    state: activeState(), root: repo, cwd: worktree,
+  }), undefined)
+  assert.match(String(guardExecution(exec('orch-executor', 'apply_patch', { patch }), CONFIG, {
+    state: activeState(), root: repo, cwd: repo,
+  })), /受保护分支 main/)
+  const absolute = `*** Begin Patch\n*** Update File: ${join(worktree, 'src', 'a.ts')}\n*** End Patch`
+  assert.equal(guardExecution(exec('orch-executor', 'apply_patch', { patch: absolute }), CONFIG, {
+    state: activeState(), root: repo, cwd: repo,
+  }), undefined)
 })
 
 test('branchOf：普通仓库读 .git/HEAD，worktree 的 gitdir 指针也能解析', () => {
