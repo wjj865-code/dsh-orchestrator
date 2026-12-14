@@ -155,6 +155,22 @@ test('worktree 内相对 apply_patch 按有效 cwd 判分支：worktree 放行�
   }), undefined)
 })
 
+test('worktree 内写域按目标仓库根解析：scope src 放行，scope docs 仍越界', () => {
+  const { repo, worktree } = repoWithLinkedWorktree()
+  const patch = '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch'
+  const scoped = activeState({ writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+  assert.equal(guardExecution(exec('orch-executor', 'apply_patch', { patch }), CONFIG, {
+    state: scoped, root: repo, cwd: worktree,
+  }), undefined)
+  assert.match(String(guardExecution(exec('orch-executor', 'apply_patch', { patch }), CONFIG, {
+    state: scoped, root: repo, cwd: repo,
+  })), /受保护分支 main/)
+  const docsOnly = activeState({ writeScopes: [{ agentPreset: 'orch-executor', paths: ['docs'] }] })
+  assert.match(String(guardExecution(exec('orch-executor', 'apply_patch', { patch }), CONFIG, {
+    state: docsOnly, root: repo, cwd: worktree,
+  })), /写域越界/)
+})
+
 test('branchOf：普通仓库读 .git/HEAD，worktree 的 gitdir 指针也能解析', () => {
   const repo = repoWithBranch('main')
   assert.equal(branchOf(repo), 'main')

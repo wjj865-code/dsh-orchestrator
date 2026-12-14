@@ -123,10 +123,11 @@ const scopeMatches = (scope: WriteScope, preset: string | undefined, agentId: st
   (scope.agentPreset === undefined || scope.agentPreset === preset)
   && (scope.agentId === undefined || scope.agentId === agentId)
 
-function withinAnyScope(state: OrchState, ctx: Pick<GuardContext, 'root' | 'cwd'>, preset: string | undefined, agentId: string | undefined, target: string): boolean {
-  // 写域按仓库根登记；运行期真源是 orch_mode scope 写入的 state.writeScopes，team_task.writeScopes 只是规划声明。目标路径按调用方 cwd 解析。
+function withinAnyScope(state: OrchState, preset: string | undefined, agentId: string | undefined, target: string): boolean {
+  // 写域按仓库根登记；运行期真源是 orch_mode scope 写入的 state.writeScopes，team_task.writeScopes 只是规划声明。目标按所在仓库根解析，worktree 内目标按 worktree 根。
+  const root = findRepoRoot(dirname(target))
   return state.writeScopes.some(scope => scopeMatches(scope, preset, agentId)
-    && scope.paths.some(path => pathWithin(resolveTarget(ctx.root, ctx.root, path), target)))
+    && scope.paths.some(path => pathWithin(resolveTarget(root, root, path), target)))
 }
 
 export const isDestructiveShell = (command: string): boolean =>
@@ -152,10 +153,12 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   const state = options.state ?? readStateAt(stateFileForRoot(root))
   // 分支按真实写入目标所在的仓库判定：worktree 子代理的会话 cwd 可能仍是主仓，
   // 但写入目标在 `.agents/worktrees/<name>` 下，分支要以那份检出为准。
-  const targets = writePathsOf(exec).map(target => ({ raw: target, resolved: resolveTarget(root, cwd, target) }))
+  const targets = writePathsOf(exec).map(target => {
+    const absolute = resolve(cwd, target)
+    return { raw: target, absolute, resolved: normalizeCase(absolute) }
+  })
   const targetBranches = targets.map(target => branchOf(findRepoRoot(dirname(target.resolved))))
   const branch = options.branch ?? targetBranches.find(item => item !== undefined) ?? branchOf(findRepoRoot(cwd))
-  const context: GuardContext = { state, root, cwd, branch, config }
 
   if (preset === VERIFIER_PRESET && SHELL_TOOLS.has(name)) {
     const command = commandOf(exec.arguments) ?? ''
@@ -176,7 +179,7 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
     }
     const hasScope = state.writeScopes.some(scope => scopeMatches(scope, preset, agentId))
     if (hasScope) {
-      const outside = codeTargets.filter(target => !withinAnyScope(state, context, preset, agentId, target.resolved))
+      const outside = codeTargets.filter(target => !withinAnyScope(state, preset, agentId, target.absolute))
       if (outside.length > 0) {
         return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在编排写域（orch_mode scope 登记）内。只改分配给你的文件。`)
       }
