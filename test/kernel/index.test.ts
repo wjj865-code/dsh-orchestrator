@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { apply, inject, name, kernelConfigSchema } from '../../src/index.ts'
+import { apply, inject, name, Config, kernelConfigSchema } from '../../src/index.ts'
 import type { HostTool } from '../../src/context.ts'
 import type { GuardExecution } from '../../src/guards.ts'
 import { defaultState, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
@@ -61,6 +61,43 @@ test('kernelConfigSchema：默认保护主分支并启用看门狗，非法配�
   const f = setup()
   apply(asContext(f.ctx), { protectDefaultBranch: 'yes' })
   assert.match(f.warnings[0], /内核配置非法/)
+})
+
+test('Config：4 个内核键默认值正确、标记 volatile 且可按引用解析', () => {
+  assert.equal(Config.meta.loose, true)
+  const resolved = Config({}) as Record<string, { get(): unknown }>
+  assert.equal(resolved.protectDefaultBranch.get(), true)
+  assert.equal(resolved.idleWatchdog.get(), true)
+  assert.equal(resolved.idleWatchdogMinutes.get(), 15)
+  assert.equal(resolved.idleWatchdogIntervalMinutes.get(), 5)
+  const fractional = Config({ idleWatchdogMinutes: 0.25 }) as Record<string, { get(): unknown }>
+  assert.equal(fractional.idleWatchdogMinutes.get(), 0.25)
+  assert.match(JSON.stringify(Config), /"volatile":true/)
+})
+
+test('volatile 配置热生效：解包引用、事件重解析后 guard 与 orch_mode 读取最新值', async () => {
+  const f = setup()
+  writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+  const resolved = Config({ protectDefaultBranch: false, idleWatchdog: true }) as Record<string, unknown>
+  apply(asContext(f.ctx), resolved)
+  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true, requireWorktreeOnParallel: false })
+  const exec = { name: 'write', arguments: { path: 'a.ts' }, agent: agentOf(f.repo, 'orch-executor') }
+  assert.equal(f.judges[0](exec), undefined)
+  assert.equal(f.handlers.has('loader/volatile-update'), true)
+  const ref = resolved.protectDefaultBranch as Record<symbol, (value: unknown) => void>
+  ref[Symbol.for('cosmokit.volatile.write')](true)
+  f.handlers.get('loader/volatile-update')?.([['protectDefaultBranch']])
+  assert.match(String(f.judges[0](exec)), /受保护分支/)
+  await call(f.tools[0], f.repo, { action: 'start' })
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
+})
+
+test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期可再开启', () => {
+  const f = setup()
+  apply(asContext(f.ctx), { idleWatchdog: false })
+  assert.equal(f.handlers.has('subagent/start'), true)
+  assert.equal(f.cleanups.length, 1)
+  assert.deepEqual(f.warnings, [])
 })
 
 test('orch_mode：start → phase → scope → 未验证结单拒绝 → 验证后结单通过', async () => {

@@ -1,4 +1,5 @@
 // v1 Hook 内核入口：只注入 tools + systemPrompt，注册 1 个 guard、1 张状态卡、1 个 orch_mode 工具。
+import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
@@ -23,8 +24,31 @@ export const kernelConfigSchema = z.object({
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
 
+/** 宿主设置面板的 schema；volatile 字段允许 loader 在不重挂插件的情况下热更新。 */
+export const Config = Schema.object({
+  protectDefaultBranch: Schema.boolean().default(true).volatile(),
+  idleWatchdog: Schema.boolean().default(true).volatile(),
+  idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000).volatile(),
+  idleWatchdogIntervalMinutes: Schema.number().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000).volatile(),
+}).loose()
+
+const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
+
+/** 宿主可能把 volatile 字段解析成稳定引用；运行时校验前先取当前快照。 */
+const unwrapVolatile = (value: unknown): unknown => {
+  if (value === null || typeof value !== 'object' || !(VOLATILE_WRITE in value)) return value
+  const get = (value as { get?: unknown }).get
+  return typeof get === 'function' ? get.call(value) : undefined
+}
+
+const unwrapConfig = (raw: unknown): unknown => {
+  const value = unwrapVolatile(raw)
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, unwrapVolatile(item)]))
+}
+
 const parseConfig = (raw: unknown, warn: (message: string) => void): KernelConfig => {
-  const parsed = kernelConfigSchema.safeParse(raw ?? {})
+  const parsed = kernelConfigSchema.safeParse(unwrapConfig(raw) ?? {})
   if (parsed.success) return parsed.data
   warn(`orchestrator: 内核配置非法，已回落默认值：${parsed.error.issues.map(issue => issue.message).join('；')}`)
   return kernelConfigSchema.parse({})
@@ -81,7 +105,7 @@ const stateTarget = (exec: GuardExecution | undefined): { root: string; path: st
   return { root, path: stateFileForRoot(root) }
 }
 
-function createOrchModeTool(config: KernelConfig): HostTool {
+function createOrchModeTool(getConfig: () => KernelConfig): HostTool {
   return {
     name: 'orch_mode',
     description: '查询/开启/切换/结束编排模式，登记写域，并在结单前校验新鲜验证证据。',
@@ -103,7 +127,7 @@ function createOrchModeTool(config: KernelConfig): HostTool {
             ...state,
             active: true,
             phase: 'plan',
-            requireWorktreeOnParallel: config.protectDefaultBranch,
+            requireWorktreeOnParallel: getConfig().protectDefaultBranch,
             writeScopes: [],
             evidence: [],
             lastWriteAt: undefined,
@@ -133,7 +157,7 @@ function createOrchModeTool(config: KernelConfig): HostTool {
           return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。`
         }
         case 'cancel': {
-          updateStateAt(target.path, () => ({ ...defaultState(), requireWorktreeOnParallel: config.protectDefaultBranch }))
+          updateStateAt(target.path, () => ({ ...defaultState(), requireWorktreeOnParallel: getConfig().protectDefaultBranch }))
           return '编排模式已取消，状态已重置。'
         }
       }
@@ -143,13 +167,20 @@ function createOrchModeTool(config: KernelConfig): HostTool {
 
 export function apply(ctx: Context, rawConfig: unknown = {}): void {
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
-  const config = parseConfig(rawConfig, warn)
+  let config = parseConfig(rawConfig, warn)
+  const getConfig = (): KernelConfig => {
+    config = parseConfig(rawConfig, warn)
+    return config
+  }
+  if (ctx.on !== undefined) {
+    ctx.on('loader/volatile-update', () => { getConfig() })
+  }
   if (ctx.tools.guard === undefined) {
     warn('orchestrator: tools.guard 不可用，角色护栏未注册')
   } else {
     ctx.tools.guard(exec => {
       try {
-        return guardExecution(exec, config)
+        return guardExecution(exec, getConfig())
       } catch (error) {
         warn(`orchestrator guard: ${error instanceof Error ? error.message : String(error)}`)
         return undefined
@@ -166,15 +197,14 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   } else {
     createObserver(ctx)
   }
-  if (config.idleWatchdog) {
-    if (ctx.on === undefined) {
-      warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
-    } else {
-      createWatchdog(ctx, {
-        timeoutMs: config.idleWatchdogMinutes * 60_000,
-        intervalMs: config.idleWatchdogIntervalMinutes * 60_000,
-      })
-    }
+  if (ctx.on === undefined) {
+    warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
+  } else {
+    createWatchdog(ctx, {
+      enabled: () => getConfig().idleWatchdog,
+      timeoutMs: () => getConfig().idleWatchdogMinutes * 60_000,
+      intervalMs: () => getConfig().idleWatchdogIntervalMinutes * 60_000,
+    })
   }
-  ctx.tools.register(createOrchModeTool(config))
+  ctx.tools.register(createOrchModeTool(getConfig))
 }

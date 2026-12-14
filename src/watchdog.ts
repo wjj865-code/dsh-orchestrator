@@ -34,14 +34,18 @@ export interface TrackedChild {
 }
 
 export interface WatchdogOptions {
-  timeoutMs?: number
-  intervalMs?: number
+  timeoutMs?: number | (() => number)
+  intervalMs?: number | (() => number)
+  enabled?: () => boolean
   now?: () => number
 }
 
 export interface OverdueChild extends TrackedChild {
   elapsedMs: number
 }
+
+const readNumber = (value: number | (() => number) | undefined, fallback: number): number =>
+  typeof value === 'function' ? value() : value ?? fallback
 
 const fieldOf = (value: unknown, key: string): unknown =>
   value === null || typeof value !== 'object' ? undefined : (value as Record<string, unknown>)[key]
@@ -99,8 +103,11 @@ export interface Watchdog {
 export function createWatchdog(ctx: Context, {
   timeoutMs = DEFAULT_WATCHDOG_TIMEOUT_MS,
   intervalMs = DEFAULT_WATCHDOG_INTERVAL_MS,
+  enabled = () => true,
   now = () => Date.now(),
 }: WatchdogOptions = {}): Watchdog {
+  const currentTimeoutMs = (): number => readNumber(timeoutMs, DEFAULT_WATCHDOG_TIMEOUT_MS)
+  const currentIntervalMs = (): number => readNumber(intervalMs, DEFAULT_WATCHDOG_INTERVAL_MS)
   const children = new Map<string, TrackedChild>()
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
   const presetOfChild = (service: Context['agents'] | undefined, id: string, info: unknown): string => {
@@ -134,7 +141,7 @@ export function createWatchdog(ctx: Context, {
   })
 
   const scan = (): OverdueChild[] => {
-    const overdue = findOverdue(children.values(), now(), timeoutMs)
+    const overdue = findOverdue(children.values(), now(), currentTimeoutMs())
     for (const child of overdue) {
       try {
         child.parent.followup(watchdogMessage(child))
@@ -147,14 +154,25 @@ export function createWatchdog(ctx: Context, {
     return overdue
   }
 
-  let timer: ReturnType<typeof setInterval> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  function schedule(): void {
+    if (stopped) return
+    timer = setTimeout(tick, currentIntervalMs())
+    timer.unref?.()
+  }
+  function tick(): void {
+    if (stopped) return
+    if (enabled()) scan()
+    schedule()
+  }
   const stop = (): void => {
-    if (timer !== undefined) clearInterval(timer)
+    stopped = true
+    if (timer !== undefined) clearTimeout(timer)
     timer = undefined
   }
-  scan()
-  timer = setInterval(scan, intervalMs)
-  timer.unref?.()
+  if (enabled()) scan()
+  schedule()
   ctx.effect?.(() => stop)
   return { scan, stop }
 }
