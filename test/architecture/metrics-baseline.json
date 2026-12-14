@@ -19,7 +19,7 @@
     "asConst": 23,
     "questionTokens": 104,
     "conditionalExpressions": 66,
-    "catchClauses": 31,
+    "catchClauses": 32,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 0,
