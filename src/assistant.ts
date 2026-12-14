@@ -12,6 +12,7 @@ export const name = 'dsh-orchestrator-assistant'
 export const inject = ['tools', 'sessionController', 'workspaceRegistry']
 
 const ASSISTANT_COORDINATOR_PRESET = 'orch-coordinator'
+const ASSISTANT_AGENT_PRESETS: readonly string[] = [ASSISTANT_COORDINATOR_PRESET, 'orch-explorer', 'orch-executor']
 const FULL_ACCESS_PRESET = 'danger-full-access'
 const MAX_WORKSPACES = 100
 
@@ -39,11 +40,15 @@ const listParameters: Record<string, unknown> = {
 const createParameters: Record<string, unknown> = {
   type: 'object',
   properties: {
-    task: { type: 'string', description: '交给协调者会话的完整任务描述' },
+    task: { type: 'string', description: '交给目标会话的完整任务描述' },
     workspace_id: { type: 'string', description: '从 assistant_list_workspaces 结果里选中的工作区 id' },
     cwd: { type: 'string', description: '从 assistant_list_workspaces 结果里原样复制的 path；与 workspace_id 二选一' },
     title: { type: 'string', description: '协调者会话标题（可选）' },
     reuse_session_id: { type: 'string', description: '已有协调者会话 id；延续同一目标时传入，不再新建' },
+    agent_preset: {
+      type: 'string',
+      description: '目标会话 preset（可选）：默认 orch-coordinator；简单只读任务用 orch-explorer，简单改动用 orch-executor。与 reuse_session_id 互斥',
+    },
   },
   required: ['task'],
   additionalProperties: false,
@@ -129,6 +134,7 @@ const toolArgsSchema = z.object({
   cwd: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).optional(),
   reuse_session_id: z.string().trim().min(1).optional(),
+  agent_preset: z.string().trim().min(1).optional(),
 })
 
 const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExecution | undefined): Promise<string> => {
@@ -137,6 +143,13 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     return `assistant_create_coordinator 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
   }
   const args = parsed.data
+  if (args.agent_preset !== undefined && !ASSISTANT_AGENT_PRESETS.includes(args.agent_preset)) {
+    return `agent_preset 只能是 ${ASSISTANT_AGENT_PRESETS.join('、')}，收到 "${args.agent_preset}"。`
+  }
+  if (args.agent_preset !== undefined && args.reuse_session_id !== undefined) {
+    return 'reuse_session_id 与 agent_preset 不能同时传：复用已有会话时沿用该会话的 preset，不新建会话。'
+  }
+  const agentPreset = args.agent_preset ?? ASSISTANT_COORDINATOR_PRESET
   const assistantSessionId = stringOf(exec?.agent?.id)
   if (assistantSessionId === undefined) {
     return '无法定位当前助理会话，未创建协调者会话。'
@@ -172,7 +185,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
 
   let sessionId: SessionId
   try {
-    const created = await controller.create({ workspaceId: selected.id, agentPreset: ASSISTANT_COORDINATOR_PRESET })
+    const created = await controller.create({ workspaceId: selected.id, agentPreset })
     const createdId = created?.sessionId
     if (createdId === undefined || stringOf(createdId) === undefined) return '创建协调者会话失败：宿主未返回 sessionId。'
     sessionId = createdId
@@ -217,7 +230,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建 orch-coordinator 会话并投递首条任务，或向已有协调者会话投递任务。新任务传 task + workspace_id（或 cwd）；同一目标的延续传 task + reuse_session_id。新建的协调者会话与它派出的子代理都以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator；简单任务可用 agent_preset 派 orch-explorer（只读查证）或 orch-executor（改文件）直接完成，不必绕协调者。新任务传 task + workspace_id（或 cwd）；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

@@ -22,13 +22,13 @@
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `assistant_list_workspaces` | — | 返回已登记工作区的 `{ id, title, path }`，最多 100 条 |
-| `assistant_create_coordinator` | `task`；`workspace_id` 或 `cwd`；`title?`；`reuse_session_id?` | 新建 `orch-coordinator` 会话、切到完整权限并投递任务，或向已有协调者会话投递；首条任务尾部追加向助理会话汇报的要求 |
+| `assistant_create_coordinator` | `task`；`workspace_id` 或 `cwd`；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`，可选 `orch-explorer` / `orch-executor`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；首条任务尾部追加向助理会话汇报的要求 |
 
-新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`；宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。
+新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`；宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。`agent_preset` 只接受白名单内的值，非法值在创建前报错并列出允许值；与 `reuse_session_id` 同时出现时直接拒绝。
 
-`cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
+`cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
 
-协调者因此挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
+协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
 
 ## 各角色工具面
 
@@ -37,7 +37,7 @@
 | `orch_mode` | ✓ | ✓ | ✓ | ✓ | ✓ | 本插件（五个编排角色都能看到全局工具；助理不用它） |
 | `subagent` / 子代理控制 | ✓ | — | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
 | `team_task_*` | ✓ | — | — | — | — | `dsh-agent-team`（`defaultEnabled`） |
-| `session_send_message` | ✓ | — | — | — | — | `dsh-tool-session-control`（向助理会话回报） |
+| `session_send_message` | ✓ | ✓ | — | ✓ | — | `dsh-tool-session-control`（向助理会话回报） |
 | `ask_user_question` | ✓ | — | — | — | — | `dsh-tool-ask-user` |
 | `schedule_*` | ✓ | — | — | — | — | `dsh-tool-schedule` |
 | `present` | ✓ | — | — | ✓ | — | `dsh-tool-present` |

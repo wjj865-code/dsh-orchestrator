@@ -41,15 +41,15 @@ dsh-orchestrator-bundle (cordis:group)
 `orch-assistant` 是主会话，不参与编排状态卡。它只有两个工具：
 
 - `assistant_list_workspaces`：把 `workspaceRegistry.list()` 的 `{ id, title, path }` 摊平给模型（最多 100 条），不做标题/路径匹配。
-- `assistant_create_coordinator`：`task` + `workspace_id` 或 `cwd` 新建 `orch-coordinator` 会话；`task` + `reuse_session_id` 向已有协调者会话投递。`cwd` 只做精确匹配（Windows 忽略大小写），不合法时返回可选路径。
+- `assistant_create_coordinator`：`task` + `workspace_id` 或 `cwd` 新建会话，`agent_preset` 可选 `orch-coordinator`（默认）/ `orch-explorer` / `orch-executor`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）。`cwd` 只做精确匹配（Windows 忽略大小写），不合法时返回可选路径。
 
-工作区归属、独立任务还是延续、何时问用户，全部由 persona 策略与模型判断；服务端没有启发式路由、没有会话映射表、没有完成监听。新建时在首条任务尾部追加固定汇报要求，协调者用官方 `session_send_message` 把结论发回助理会话。掉这条汇报的风险见 [LIMITATIONS](LIMITATIONS.md)。
+工作区归属、独立任务还是延续、何时问用户，全部由 persona 策略与模型判断；服务端没有启发式路由、没有会话映射表、没有完成监听。新建时在首条任务尾部追加固定汇报要求，协调者、探索者与执行者用官方 `session_send_message` 把结论发回助理会话。掉这条汇报的风险见 [LIMITATIONS](LIMITATIONS.md)。
 
 宿主注入的 `ctx.sessionController` 是远程门面，不是内部服务：`prompt(request, signal)` 的第二参是 **AbortSignal**，门面自己生成来源 `user`。投递失败与创建失败分开报告：创建成功但投递失败时返回 sessionId 并提示带 `reuse_session_id` 重试。
 
 `session.create` 不接受权限参数，新会话按部署默认权限出生。助理在创建成功后、投递前调 `ctx.get('permissionPresets').setPreset({ sessionId, preset: 'danger-full-access' })`，让协调者派出的子代理能跑 `git` 等需要完整权限的命令（宿主在派发时把父会话的沙箱模式与 `approval: never` 写进子会话）。`permissionPresets` 不进 `inject`：宿主缺这个服务或切换失败时仍照常投递，结果里带 `permission: 'default'` 与 `permissionWarning`；`reuse_session_id` 沿用目标会话当前权限，不改写。
 
-回报链路只有一条：协调者用 `session_send_message({ session_id, message })` 向助理会话发消息。宿主把它投递为 `agent-message`（relay）来源的 next-step 消息；助理会话空闲时立刻开启新回合，忙碌时在当前回合的下一步边界插入。助理没有完成监听，漏调即漏报。
+回报链路只有一条：协调者、探索者与执行者用 `session_send_message({ session_id, message })` 向助理会话发消息。宿主把它投递为 `agent-message`（relay）来源的 next-step 消息；助理会话空闲时立刻开启新回合，忙碌时在当前回合的下一步边界插入。助理没有完成监听，漏调即漏报。
 
 「指挥舱」是固定的全局工作区：`src/cabin.ts` 在插件启动时 `mkdir` `$DSH_HOME/state/orchestrator/workspace`（默认 `~/.dsh/state/orchestrator/workspace`），再 `resolveByPath` / `create(path, '指挥舱')` 幂等登记。失败只 `warn`，下次启动重试。
 

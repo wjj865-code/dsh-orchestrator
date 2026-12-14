@@ -184,9 +184,15 @@ test('指挥舱模块在 bundle 组内挂载', () => {
   assert.equal(rowsWhereId('orch-cabin').length, 1, '必须只有一行 orch-cabin')
 })
 
-test('协调者预设挂官方 session_send_message（完成回报）', () => {
-  const source = readFileSync(PATCH_FILE, 'utf8')
-  assert.ok(source.includes("name: '@deepseek-ai/dsh-tool-session-control'"), '协调者缺少 tool-session-control')
+test('协调者、探索者与执行者预设各挂一条官方 session_send_message（完成回报）', () => {
+  for (const preset of ['orch-coordinator-preset', 'orch-explorer-preset', 'orch-executor-preset']) {
+    const row = rowsWhereId(preset)[0]
+    assert.ok(row !== undefined, `缺少 ${preset}`)
+    const plugins = childOf(childOf(row, 'config') as YamlRow, 'plugins')
+    assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
+    const control = findAll(plugins, node => node.text.includes("name: '@deepseek-ai/dsh-tool-session-control'"))
+    assert.equal(control.length, 1, `${preset} 必须挂且只挂一条 tool-session-control`)
+  }
 })
 
 test('preset-tools 的 config 形状：deny 是非空字符串数组，五个预设都不暴露 wait_agent', () => {

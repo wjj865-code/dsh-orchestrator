@@ -152,6 +152,36 @@ test('assistant_create_coordinator 用 reuse_session_id 复用已有协调者，
   assert.deepEqual(result, { sessionId: 'coordinator-old', reused: true })
 })
 
+test('agent_preset 指定 explorer / executor 时按该 preset 创建会话', async () => {
+  const { call, created } = setup()
+  await call('assistant_create_coordinator', { task: '查 package.json 版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer' })
+  await call('assistant_create_coordinator', { task: '改一个函数名', workspace_id: 'ws-orch', agent_preset: 'orch-executor' })
+  assert.deepEqual(created, [
+    { workspaceId: 'ws-orch', agentPreset: 'orch-explorer' },
+    { workspaceId: 'ws-orch', agentPreset: 'orch-executor' },
+  ])
+})
+
+test('非法 agent_preset 在创建会话前报错并列出允许值', async () => {
+  const { call, created, prompts } = setup()
+  const message = await call('assistant_create_coordinator', { task: 'x', workspace_id: 'ws-orch', agent_preset: 'orch-assistant' })
+  assert.match(message, /agent_preset 只能是/)
+  assert.match(message, /收到 "orch-assistant"/)
+  for (const allowed of ['orch-coordinator', 'orch-explorer', 'orch-executor']) assert.match(message, new RegExp(allowed))
+  assert.deepEqual(created, [])
+  assert.deepEqual(prompts, [])
+})
+
+test('agent_preset 与 reuse_session_id 同用时报错且不创建会话', async () => {
+  const { call, created, prompts } = setup()
+  const message = await call('assistant_create_coordinator', {
+    task: '继续修', reuse_session_id: 'coordinator-old', agent_preset: 'orch-executor',
+  })
+  assert.match(message, /不能同时传/)
+  assert.deepEqual(created, [])
+  assert.deepEqual(prompts, [])
+})
+
 test('非法 cwd 返回可选路径且不创建会话', async () => {
   const { call, created } = setup()
   const message = await call('assistant_create_coordinator', { task: '改一下那个项目', cwd: 'C:\\work\\nope' })
