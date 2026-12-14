@@ -6,12 +6,14 @@
 
 - Node `>= 22.18`（原生 type stripping 直接跑 `.ts`），pnpm 版本由 `packageManager` 固定。
 - 运行时依赖只有 `zod`；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
+- 类型检查用官方 `@deepseek-ai/dsh-*` 插件包的类型声明（devDependencies，钉 `0.3.0-rc.1`）；源码只 `import type`，构建产物不含这些包。
 - 全部 TypeScript 使用 LF；`lib/` 与 `dist/` 是构建产物，`lib/` 不入库，`dist/client.js` 随包发布。
 
 ## 仓库结构
 
 ```text
 src/index.ts      插件入口：配置、guard、状态卡、观察器、orch_mode
+src/context.ts    宿主 ctx 类型面：官方包声明合并 + 0.2.x 兼容补丁
 src/state.ts      状态 schema 与原子读写
 src/guards.ts     验收者命令内容 / 分支 / 写域判定（名称级边界在 preset-tools）
 src/observer.ts   证据记录与失效

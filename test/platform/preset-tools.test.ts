@@ -4,11 +4,12 @@ import { readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../helpers.ts'
 import { apply, name } from '../../preset-tools.ts'
-import type { PresetToolsConfig, PresetToolsContext } from '../../preset-tools.ts'
+import type { PresetToolsConfig } from '../../preset-tools.ts'
+import { asContext } from '../helpers.ts'
 // 审计日志目录通过 config.stateDir 注入临时目录，不改 process.env（避免与 index.test 的 DSH_HOME 交错）。
 const logHome = tempDir('orch-preset-log-')
 const logStateDir = join(logHome, 'state', 'orchestrator')
-const applyIsolated = (ctx: PresetToolsContext, config: PresetToolsConfig = {}): void => apply(ctx, { stateDir: logStateDir, ...config })
+const applyIsolated = (ctx: FakeCtx, config: PresetToolsConfig = {}): void => apply(asContext(ctx), { stateDir: logStateDir, ...config })
 after(() => { rmSync(logHome, { recursive: true, force: true }) })
 /** `restrict` 收到的过滤条件。 */
 interface RestrictFilter {
@@ -20,8 +21,15 @@ interface FakeLift {
   (): void
   called: boolean
 }
-/** 假 ctx：除插件上下文外，露出测试用的调用记录与模拟入口。 */
-interface FakeCtx extends PresetToolsContext {
+/** 假 ctx：模拟预设 scope 的 tools / on / effect / logger，并露出测试用的调用记录。 */
+interface FakeCtx {
+  tools: {
+    view?: () => { restrictableNames: ReadonlySet<string> }
+    restrict: (filter: RestrictFilter) => () => void
+  }
+  on: (event: string, listener: () => void) => () => void
+  effect: (register: () => () => void) => unknown
+  logger: { info: (message: string) => void }
   calls: RestrictFilter[]
   lifts: FakeLift[]
   logLines: string[]
@@ -141,8 +149,8 @@ test('run_code 不可 deny，跳过', () => {
 })
 
 test('空 allow 直接报错（避免协调者工具全开或全空）', () => {
-  assert.throws(() => apply(makeCtx(['read']), {}), /allow/)
-  assert.throws(() => apply(makeCtx(['read']), { allow: [] }), /allow/)
+  assert.throws(() => applyIsolated(makeCtx(['read']), {}), /allow/)
+  assert.throws(() => applyIsolated(makeCtx(['read']), { allow: [] }), /allow/)
 })
 
 test('遮挡式（deny）：只遮点名工具，其余全局工具原样继承', () => {
@@ -190,12 +198,12 @@ test('keep-only（deny 为空）：不遮任何工具，只做「出生即可用
 })
 
 test('配置互斥：allow 与 deny 只能二选一，deny 与 keep 不许重叠，keep 只用于遮挡式', () => {
-  assert.throws(() => apply(makeCtx([]), { allow: ['task_create'], deny: ['memory_note'] }), /二选一/)
-  assert.throws(() => apply(makeCtx([]), { deny: ['memory_note'], keep: ['memory_note'] }), /冲突/)
-  assert.throws(() => apply(makeCtx([]), { allow: ['task_create'], keep: ['context'] }), /keep/)
+  assert.throws(() => applyIsolated(makeCtx([]), { allow: ['task_create'], deny: ['memory_note'] }), /二选一/)
+  assert.throws(() => applyIsolated(makeCtx([]), { deny: ['memory_note'], keep: ['memory_note'] }), /冲突/)
+  assert.throws(() => applyIsolated(makeCtx([]), { allow: ['task_create'], keep: ['context'] }), /keep/)
   // 三份名单全空是配置错误（工具表要么全空要么全开）；keep-only 合法，见上一条。
-  assert.throws(() => apply(makeCtx([]), {}), /allow|deny/)
-  assert.throws(() => apply(makeCtx([]), { deny: [], keep: [] }), /allow|deny/)
+  assert.throws(() => applyIsolated(makeCtx([]), {}), /allow|deny/)
+  assert.throws(() => applyIsolated(makeCtx([]), { deny: [], keep: [] }), /allow|deny/)
 })
 
 test('dispose 时移除 tools/change 监听并解除 deny', () => {

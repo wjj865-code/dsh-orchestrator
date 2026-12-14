@@ -2,6 +2,11 @@
 // 全部判断都交给模型；这里只做参数校验、精确 cwd 匹配与会话投递。
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import {
+  brandId,
+  type Context, type HostToolOutput, type HostWorkspace, type SessionId, type SessionRequestId,
+} from './context.ts'
+import type { GuardExecution } from './guards.ts'
 
 export const name = 'dsh-orchestrator-assistant'
 export const inject = ['tools', 'sessionController', 'workspaceRegistry']
@@ -13,70 +18,15 @@ const MAX_WORKSPACES = 100
 const REPORT_INSTRUCTION = (assistantSessionId: string): string =>
   `【汇报要求】完成后必须调用 session_send_message({ session_id: "${assistantSessionId}", message: "结论、改动、验证结果、风险" }) 向主会话汇报。`
 
-interface WorkspaceLike {
-  id?: unknown
-  title?: unknown
-  path?: unknown
-}
-
-interface SessionControllerLike {
-  create(request: { cwd?: string; workspaceId?: string; agentPreset?: string }): Promise<{ sessionId?: unknown; agentPreset?: unknown } | undefined>
-  rename?(request: { sessionId: string; title: string }): Promise<unknown>
-  // 宿主注入的是远程门面：第二参是调用方的 AbortSignal，来源由门面生成。
-  prompt?(request: {
-    requestId: string
-    sessionId: string
-    mode: 'queue' | 'steer'
-    content: Array<{ type: 'text'; text: string }>
-  }, signal?: AbortSignal): Promise<unknown>
-}
-
-interface WorkspaceRegistryLike {
-  list(): WorkspaceLike[]
-}
-
-interface PermissionPresetsLike {
-  setPreset(request: { sessionId: string; preset: string }): Promise<{ currentValue?: unknown } | undefined> | { currentValue?: unknown } | undefined
-}
-
-interface AssistantContext {
-  tools: {
-    register(tool: AssistantTool): () => void
-  }
-  sessionController?: SessionControllerLike
-  workspaceRegistry?: WorkspaceRegistryLike
-  get?: (name: string) => unknown
-}
-
-interface AgentLike {
-  id?: string
-}
-
-interface AssistantExec {
-  agent?: AgentLike
-  signal?: AbortSignal
-}
-
-interface AssistantTool {
-  name: string
-  description: string
-  parameters: Record<string, unknown>
-  output: {
-    schema: Record<string, unknown>
-    render: (args: unknown, value: unknown) => Array<{ type: 'text'; text: string }>
-  }
-  execute: (args?: unknown, exec?: AssistantExec) => Promise<unknown>
-}
-
 export interface AssistantWorkspace {
-  id: string
+  id: HostWorkspace['id']
   title: string
   path: string
 }
 
-const textOutput = {
+const textOutput: HostToolOutput = {
   schema: { type: 'string' },
-  render: (_args: unknown, value: unknown): Array<{ type: 'text'; text: string }> =>
+  render: (_args, value) =>
     [{ type: 'text', text: value === undefined ? '' : String(value) }],
 }
 
@@ -102,11 +52,11 @@ const createParameters: Record<string, unknown> = {
 const stringOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 
-const workspaceOf = (row: WorkspaceLike): AssistantWorkspace | undefined => {
+const workspaceOf = (row: HostWorkspace): AssistantWorkspace | undefined => {
   const id = stringOf(row.id)
   const path = stringOf(row.path)
   if (id === undefined || path === undefined) return undefined
-  return { id, title: stringOf(row.title) ?? path, path }
+  return { id: row.id, title: stringOf(row.title) ?? path, path }
 }
 
 const samePath = (left: string, right: string): boolean => {
@@ -115,7 +65,7 @@ const samePath = (left: string, right: string): boolean => {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
-const listWorkspaces = (ctx: AssistantContext): AssistantWorkspace[] | string => {
+const listWorkspaces = (ctx: Context): AssistantWorkspace[] | string => {
   const registry = ctx.workspaceRegistry
   if (registry === undefined || typeof registry.list !== 'function') {
     return '宿主 workspaceRegistry 不可用，无法列出工作区。'
@@ -132,17 +82,17 @@ const listWorkspaces = (ctx: AssistantContext): AssistantWorkspace[] | string =>
   }
 }
 
-const signalOf = (exec: AssistantExec | undefined): AbortSignal => {
+const signalOf = (exec: GuardExecution | undefined): AbortSignal => {
   const signal = exec?.signal
   return signal !== undefined && typeof signal.throwIfAborted === 'function' ? signal : new AbortController().signal
 }
 
-const hasSetPreset = (value: unknown): value is PermissionPresetsLike =>
+const hasSetPreset = (value: unknown): value is NonNullable<Context['permissionPresets']> =>
   typeof value === 'object' && value !== null && typeof Reflect.get(value, 'setPreset') === 'function'
 
 // session.create 不接受权限参数，新会话按部署默认权限出生；切到完整权限只能在创建之后、投递之前。
 // permissionPresets 不进 inject：宿主缺这个服务时助理仍要能加载，只是协调者保持默认权限。
-const grantFullAccess = async (ctx: AssistantContext, sessionId: string): Promise<string | undefined> => {
+const grantFullAccess = async (ctx: Context, sessionId: SessionId): Promise<string | undefined> => {
   const presets = ctx.get?.('permissionPresets')
   if (!hasSetPreset(presets)) return '宿主 permissionPresets 不可用。'
   try {
@@ -155,9 +105,9 @@ const grantFullAccess = async (ctx: AssistantContext, sessionId: string): Promis
 }
 
 const prompted = async (
-  controller: SessionControllerLike,
+  controller: NonNullable<Context['sessionController']>,
   assistantSessionId: string,
-  sessionId: string,
+  sessionId: SessionId,
   task: string,
   signal: AbortSignal,
 ): Promise<string | undefined> => {
@@ -165,7 +115,7 @@ const prompted = async (
     return '宿主 sessionController 不支持 prompt，无法投递任务。'
   }
   await controller.prompt({
-    requestId: `assistant-${randomUUID()}`,
+    requestId: brandId<SessionRequestId>(`assistant-${randomUUID()}`),
     sessionId,
     mode: 'queue',
     content: [{ type: 'text', text: `${task}\n\n${REPORT_INSTRUCTION(assistantSessionId)}` }],
@@ -181,7 +131,7 @@ const toolArgsSchema = z.object({
   reuse_session_id: z.string().trim().min(1).optional(),
 })
 
-const createCoordinator = async (ctx: AssistantContext, rawArgs: unknown, exec: AssistantExec | undefined): Promise<string> => {
+const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExecution | undefined): Promise<string> => {
   const parsed = toolArgsSchema.safeParse(rawArgs ?? {})
   if (!parsed.success) {
     return `assistant_create_coordinator 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
@@ -199,7 +149,7 @@ const createCoordinator = async (ctx: AssistantContext, rawArgs: unknown, exec: 
 
   if (args.reuse_session_id !== undefined) {
     try {
-      const error = await prompted(controller, assistantSessionId, args.reuse_session_id, args.task, signal)
+      const error = await prompted(controller, assistantSessionId, brandId<SessionId>(args.reuse_session_id), args.task, signal)
       if (error !== undefined) return error
       return JSON.stringify({ sessionId: args.reuse_session_id, reused: true })
     } catch (error) {
@@ -220,11 +170,11 @@ const createCoordinator = async (ctx: AssistantContext, rawArgs: unknown, exec: 
     return `工作区不在已登记列表中。可选路径：${paths.length === 0 ? '（空）' : paths.join('、')}`
   }
 
-  let sessionId: string
+  let sessionId: SessionId
   try {
     const created = await controller.create({ workspaceId: selected.id, agentPreset: ASSISTANT_COORDINATOR_PRESET })
-    const createdId = stringOf(created?.sessionId)
-    if (createdId === undefined) return '创建协调者会话失败：宿主未返回 sessionId。'
+    const createdId = created?.sessionId
+    if (createdId === undefined || stringOf(createdId) === undefined) return '创建协调者会话失败：宿主未返回 sessionId。'
     sessionId = createdId
   } catch (error) {
     return `创建协调者会话失败：${error instanceof Error ? error.message : String(error)}`
@@ -253,7 +203,7 @@ const createCoordinator = async (ctx: AssistantContext, rawArgs: unknown, exec: 
   })
 }
 
-export function apply(ctx: AssistantContext): void {
+export function apply(ctx: Context): void {
   ctx.tools.register({
     name: 'assistant_list_workspaces',
     description: '列出宿主已登记的工作区（id、标题、路径）。用户任务需要落到某个项目时先调用它，再根据标题与路径判断工作区；列表不足以判断就问用户，不要猜。',

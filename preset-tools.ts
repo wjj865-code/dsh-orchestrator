@@ -40,6 +40,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { Context } from './src/context.ts'
 
 export const name = 'dsh-orchestrator-preset-tools'
 export const inject: string[] = ['tools']
@@ -49,20 +50,6 @@ const RUN_CODE = 'run_code'
 
 /** 插件日志目录与 index.ts 保持一致。 */
 const stateDir = (): string => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'state', 'orchestrator')
-
-/** 预设 scope 的 `tools` 服务面（`view` 只存在于 DSH 0.2.x；`restrict` 返回撤销函数）。 */
-export interface PresetToolsService {
-  view?: () => { restrictableNames: ReadonlySet<string> }
-  restrict: (options: { allow?: string[]; deny?: string[] }) => () => void
-}
-
-/** 预设 scope 的 `ctx` 面（logger 只用来留痕，缺失时审计仍走文件日志）。 */
-export interface PresetToolsContext {
-  tools: PresetToolsService
-  logger?: { info?: (message: string) => unknown }
-  on: (event: string, handler: () => void) => () => void
-  effect: (register: () => () => void) => unknown
-}
 
 /** 预设行配置（`stateDir` 可注入：测试传临时目录，别改 process.env）。 */
 export interface PresetToolsConfig {
@@ -89,7 +76,7 @@ const nameList = (value: unknown): string[] => {
  * @param ctx - 预设 scope 的上下文（`ctx.tools` 已注入）
  * @param config - `{ allow: string[] }`（保留式）或 `{ deny: string[], keep?: string[] }`（遮挡式）
  */
-export function apply(ctx: PresetToolsContext, config: PresetToolsConfig = {}): void {
+export function apply(ctx: Context, config: PresetToolsConfig = {}): void {
   const allow = new Set(nameList(config.allow))
   const deny = new Set(nameList(config.deny))
   const keep = new Set(nameList(config.keep))

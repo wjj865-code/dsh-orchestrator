@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PROMPT_NAME, PROMPT_ORDER, registerPrompt, renderStatusCard } from '../../src/prompt.ts'
 import type { GuardAgent } from '../../src/guards.ts'
 import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
-import { tempDir } from '../helpers.ts'
+import { asContext, tempDir } from '../helpers.ts'
 
 const active = () => ({
   ...defaultState(1), active: true, phase: 'execute' as const,
@@ -42,7 +42,14 @@ test('registerPrompt：注册固定名称/顺序，并按 agent 的 cwd 读取�
   mkdirSync(join(repo, '.git'), { recursive: true })
   writeStateAt(stateFileForRoot(repo), active())
   const entries: Array<{ name: string; order?: number; interpolate?: boolean; text: (ctx: { agent?: GuardAgent }) => string }> = []
-  registerPrompt({ systemPrompt: { context: entry => { entries.push(entry); return () => {} } } })
+  registerPrompt(asContext({
+    systemPrompt: {
+      context: (entry: { name: string; order?: number; interpolate?: boolean; text: (ctx: { agent?: GuardAgent }) => string }) => {
+        entries.push(entry)
+        return () => {}
+      },
+    },
+  }))
   assert.equal(entries.length, 1)
   assert.equal(entries[0].name, PROMPT_NAME)
   assert.equal(entries[0].order, PROMPT_ORDER)
@@ -55,7 +62,7 @@ test('registerPrompt：注册固定名称/顺序，并按 agent 的 cwd 读取�
 
 test('registerPrompt：systemPrompt 缺失时只 warn，不抛错', () => {
   const warnings: string[] = []
-  assert.doesNotThrow(() => registerPrompt({ logger: { warn: message => { warnings.push(message) } } }))
+  assert.doesNotThrow(() => registerPrompt(asContext({ logger: { warn: (message: string) => { warnings.push(message) } } })))
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /systemPrompt/)
 })

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWatchdog, findStalled, watchdogMessage } from '../../src/watchdog.ts'
 import type { TrackedChild, WatchdogMessage } from '../../src/watchdog.ts'
+import { asContext } from '../helpers.ts'
 
 const MIN = 60_000
 const NOW = 100 * MIN
@@ -41,18 +42,16 @@ test('createWatchdog：按 subagent/start 的 parentSessionId 反查父 agent，
   const plain = { session: { header: { agentPreset: 'default' } }, followup() {} }
   const handlers = new Map<string, (...args: unknown[]) => void>()
   let at = NOW
-  const watchdog = createWatchdog({
-    on(event, handler) { handlers.set(event, handler); return () => {} },
-    agents: () => ({
+  const watchdog = createWatchdog(asContext({
+    on(event: string, handler: (...args: unknown[]) => void) { handlers.set(event, handler); return () => {} },
+    get: (name: string) => name === 'agents' ? {
       get(id: string) {
         if (id === 'session-coord') return coordinator
         if (id === 'session-plain') return plain
         return undefined
       },
-    }),
-    intervalMs: 60 * MIN,
-    now: () => at,
-  })
+    } : undefined,
+  }), { intervalMs: 60 * MIN, now: () => at })
   // 宿主真实事件只带 info（runId / provider / parentSessionId / id / local），没有第二个父对象参数。
   const start = (parentSessionId: string, id: string): void => {
     handlers.get('subagent/start')?.({ runId: 'run-1', provider: 'spawn', parentSessionId, id, local: true })
@@ -79,12 +78,10 @@ test('createWatchdog：按 subagent/start 的 parentSessionId 反查父 agent，
 test('createWatchdog：agents 服务不可用时忽略 subagent/start，只 warn 一次', () => {
   const warnings: string[] = []
   const handlers = new Map<string, (...args: unknown[]) => void>()
-  const watchdog = createWatchdog({
-    on(event, handler) { handlers.set(event, handler); return () => {} },
-    logger: { warn: message => { warnings.push(message) } },
-    intervalMs: 60 * MIN,
-    now: () => NOW,
-  })
+  const watchdog = createWatchdog(asContext({
+    on(event: string, handler: (...args: unknown[]) => void) { handlers.set(event, handler); return () => {} },
+    logger: { warn: (message: string) => { warnings.push(message) } },
+  }), { intervalMs: 60 * MIN, now: () => NOW })
   const start = (id: string): void => { handlers.get('subagent/start')?.({ parentSessionId: 'p-1', id }) }
   assert.doesNotThrow(() => start('c-1'))
   assert.doesNotThrow(() => start('c-2'))

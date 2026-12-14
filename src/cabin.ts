@@ -3,37 +3,23 @@
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { Context } from './context.ts'
 
 export const name = 'dsh-orchestrator-cabin'
 export const inject = ['workspaceRegistry']
 
 const CABIN_TITLE = '指挥舱'
 
-export interface CabinWorkspace {
-  id?: string
-  title?: string
-}
-
-export interface CabinRegistry {
-  resolveByPath(path: string): Promise<CabinWorkspace | null | undefined>
-  create(path: string, title?: string): Promise<CabinWorkspace | undefined>
-}
-
-export interface CabinContext {
-  workspaceRegistry: CabinRegistry
-  logger?: { warn?: (message: string) => unknown }
-}
-
 export const cabinPath = (env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string =>
   join(env.DSH_HOME?.trim() || join(home, '.dsh'), 'state', 'orchestrator', 'workspace')
 
-export async function apply(ctx: CabinContext): Promise<void> {
+export async function apply(ctx: Context): Promise<void> {
   const path = cabinPath()
   try {
     await mkdir(path, { recursive: true })
-    const found = await ctx.workspaceRegistry.resolveByPath(path)
+    const found = await ctx.workspaceRegistry?.resolveByPath(path)
     if (found !== undefined && found !== null) return
-    await ctx.workspaceRegistry.create(path, CABIN_TITLE)
+    await ctx.workspaceRegistry?.create(path, CABIN_TITLE)
   } catch (error) {
     ctx.logger?.warn?.(`orchestrator: 指挥舱工作区初始化失败：${error instanceof Error ? error.message : String(error)}`)
   }
