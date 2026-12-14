@@ -10,7 +10,7 @@ import {
   defaultState, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
-import { createWatchdog, DEFAULT_WATCHDOG_IDLE_MS, DEFAULT_WATCHDOG_INTERVAL_MS } from './watchdog.ts'
+import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
@@ -18,7 +18,7 @@ export const inject = ['tools', 'systemPrompt']
 export const kernelConfigSchema = z.object({
   protectDefaultBranch: z.boolean().default(true),
   idleWatchdog: z.boolean().default(true),
-  idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_IDLE_MS / 60_000),
+  idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000),
   idleWatchdogIntervalMinutes: z.number().positive().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
@@ -171,7 +171,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
       warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
     } else {
       createWatchdog(ctx, {
-        idleMs: config.idleWatchdogMinutes * 60_000,
+        timeoutMs: config.idleWatchdogMinutes * 60_000,
         intervalMs: config.idleWatchdogIntervalMinutes * 60_000,
       })
     }

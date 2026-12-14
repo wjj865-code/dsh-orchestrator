@@ -119,9 +119,11 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 `subagent/end` 只带 `parentSessionId`：观察器用宿主 `agents` 服务反查父 agent 的 cwd 定位状态根，更新 `lastSubagentEndAt` 供排查；不参与门禁，状态卡也不显示。查不到父 agent 时直接跳过，不写状态。
 
-## 空闲看门狗
+## 汇报超时提醒
 
-`src/watchdog.ts` 只盯编排子代理（`origin=subagent` 且父会话预设是 `orch-coordinator`）：`subagent/start` 只带 `parentSessionId`，用宿主 `agents` 服务反查父 agent 建档（宿主事件没有第二个父对象参数）；`agent/assistant-stream`、`tools/result`、`agent/status`、`subagent/end` 更新内存里的活动水位；定时器按 `idleWatchdogIntervalMinutes` 巡检，running 且超过 `idleWatchdogMinutes` 没有新活动时，向父会话 `followup` 一条 `orchestrator-watchdog` 来源的 user 消息。同一段空闲只提醒一次，活动水位抬高后允许再提醒；`subagent/end` 用哨兵水位压住已结算子代理。看门狗不取消子代理、不改 Team 板或 `.dsh-orch/state.json`。
+`src/watchdog.ts` 只盯编排子代理（父会话预设是 `orch-coordinator`）：`subagent/start` 只带 `parentSessionId`，用宿主 `agents` 服务反查父 agent 建档（宿主事件没有第二个父对象参数），子代理预设也从 `agents.get(id)` 解析，取不到回退事件里的 `provider`。
+
+表项存在 ⟺ 该子代理本次激活尚未结束：`subagent/end`（子代理结束/最终答复）是唯一的「已汇报」边，收到即删表项。定时器按 `idleWatchdogIntervalMinutes` 巡检，激活满 `idleWatchdogMinutes` 且未提醒过的表项，向父会话 `followup` 一条 `orchestrator-watchdog` 来源的 user 消息；每次激活最多一条。`agent/assistant-stream`、`tools/result`、`agent/status` 等活动事件不再参与判定。看门狗不取消子代理、不改 Team 板或 `.dsh-orch/state.json`。
 
 ## 状态卡
 
