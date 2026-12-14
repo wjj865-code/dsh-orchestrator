@@ -59,6 +59,7 @@ dsh-orchestrator-bundle (cordis:group)
 
 | 文件 | 职责 | 依赖 |
 |---|---|---|
+| `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
 | `src/index.ts` | `apply()`：解析配置、注册 guard、状态卡、观察器和 `orch_mode` | 其余四个模块、zod |
 | `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者会话并投递首条任务 | `tools` / `sessionController` / `workspaceRegistry`、zod |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
@@ -82,10 +83,11 @@ dsh-orchestrator-bundle (cordis:group)
   evidence: [{ command, at, exitCode, stale }], lastWriteAt?, lastSubagentEndAt?, updatedAt }
 ```
 
-- `phase`：`idle` / `plan` / `execute` / `verify` / `deliver`。`start` 只把 `active` 置真并回到 `plan`、清空证据；`complete` 成功后 `active=false, phase=deliver`；`cancel` 重置为默认。
+- `phase`：`idle` / `plan` / `execute` / `verify` / `deliver`。`start` 把 `active` 置真并回到 `plan`，清空证据、`lastWriteAt` 与旧写域；`complete` 成功后 `active=false, phase=deliver`；`cancel` 重置为默认。
 - **状态根是主仓根**。`findRepoRoot` 向上找 `.git`；worktree 的 `.git` 是指向 `<主仓>/.git/worktrees/<name>` 的文件，`findStateRoot` 解析这个指针回到主仓。协调者与 worktree 里的执行者因此共享同一份状态与证据。
 - 原子写：先写 `state.json.tmp` 再 `rename`。读失败或 schema 不合法时把原文件改名为 `state.json.corrupt-<ts>`，回落默认值，不抛错。
-- 写域是 `{ agentPreset?, agentId?, paths[] }`，至少给一个匹配键；`paths` 相对仓库根。
+- 写域是 `{ agentPreset?, agentId?, paths[] }`，至少给一个匹配键；`paths` 相对仓库根。`orch_mode({ action: "scope" })` 只在编排开启时可用，并且**整表覆盖**——并行任务必须一次传入全部写域。
+- 任务板任务里的 `writeScopes` 只是规划声明，运行期硬拦只读 `.dsh-orch/state.json` 的 `writeScopes`；两者由协调者在建图后显式同步。
 
 ## 护栏（`tools.guard`）
 
@@ -105,10 +107,10 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 `tools/result` 的折叠规则（`applyToolResult`）：
 
 - 编排未开启、结果失败：不记。
-- 成功写入（`WRITE_TOOLS`）：把所有未失效证据标 `stale`，更新 `lastWriteAt`。
+- 成功写入源码（`WRITE_TOOLS`）：把所有未失效证据标 `stale`，更新 `lastWriteAt`。目标全在 `.dsh-orch/` 的写入（状态、证据、报告）不算源码改动，不使证据失效；混合或无法识别目标时保守失效。
 - 成功 Shell 且调用方是执行者/验收者、命令命中验证模式：追加一条 `{ command, at, exitCode: 0, stale: false }`，最多保留 50 条。
 
-识别的验证命令：`pnpm test|typecheck|build|lint`、`pnpm check:*`、`npm/yarn test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`。
+识别的验证命令：`pnpm [-r] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn run test|typecheck|build|lint`、`bun test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`。
 
 `evidenceGate` 要求存在「未失效且 `at >= lastWriteAt`」的证据；否则 `orch_mode complete` 拒绝，并区分「从未验证」与「最后一次写入后未重新验证」。证据写入失败只写日志，不影响工具结果。
 
@@ -130,7 +132,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 - 本角色护栏：…
 ```
 
-不在编排中、或预设不是五个编排角色时返回空串。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 另带一句技能路由（何时用 `skill` 加载 `orch-plan` / `orch-execute` / `orch-verify`）：官方技能目录只有名称与描述，正文不会被自动读取，这句只负责提示主动加载，不复制流程。`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
+不在编排中、或预设不是五个编排角色时返回空串。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 另带常驻判级与技能路由（何时用 `skill` 加载 `grill-me` / `orch-plan` / `orch-execute` / `orch-verify`）：官方技能目录只有名称与描述，正文不会被自动读取，这句只负责提示主动加载，不复制流程。需求属于「先确认」时先加载 `grill-me`；`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
 
 ## 官方面与预设
 
