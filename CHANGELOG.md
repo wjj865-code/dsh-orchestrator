@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.2（2026-12-15）—— 看门狗改为汇报超时提醒，写域按会话目录解析
+
+**一句话**：看门狗不再把长时间思考当成空闲——子代理自激活起超过阈值仍未结束，才向协调者提醒一次；写域校验先按会话工作目录解析目标、再相对目标仓库根归一，跨 worktree 的误判随之消失；设置页新增「智能编排」阈值入口。
+
+**改了什么**：
+
+- **汇报超时看门狗（watchdog）**：以 `subagent/end` 为唯一汇报边，自激活起超过 `idleWatchdogMinutes` 仍未结束才提醒一次；删除活动事件水位（`agent/status`、`agent/assistant-stream`、`tools/result` 订阅），长思考不再被误判空闲，同一子代理结束后再次激活可再提醒一次。
+- **设置页（client / settings）**：新增 `settings.section`「智能编排」设置页，导出 schemastery `Config` 承载 volatile 阈值字段，改完即热生效。
+- **写域解析（guards）**：写目标先按会话工作目录解析，再相对目标仓库根归一；主仓 cwd 下写 worktree 绝对路径等跨目录写入不再被判越界。
+- **指标基线（metrics）**：随新增模块上调 `test/architecture/metrics-baseline.json`，度量门禁继续收紧。
+
+**验证**：`pnpm test` 193/193 全绿（类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run check:version`、`pnpm run check:docs` 均通过。tag `v1.8.2` 推送后由 `release.yml` 校验 tarball digest 并发布。
+
 ## 1.8.1（2026-12-15）—— 助理按复杂度分级派发，冲突写会话用官方 worktree 隔离
 
 **一句话**：助理按任务复杂度派发协调者/探索者/执行者；同工作区已有活跃写会话时，服务端直接用宿主官方 worktree 隔离新会话，不再让模型自行处理冲突。
