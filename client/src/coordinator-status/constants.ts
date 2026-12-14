@@ -1,8 +1,20 @@
-// 协调者状态 chip 的常量化契约：preset id 以 cordis.patch.yml 的静态 Preset 为准。
-// 协调者: cordis.patch.yml:96-99（id: orch-coordinator-preset / id: orch-coordinator）。
-// 助理:   cordis.patch.yml:49-52（id: orch-assistant-preset / id: orch-assistant）。
+// 会话状态 chip 的常量化契约：preset id 以 cordis.patch.yml 的静态 Preset 为准。
+// 协调者: id: orch-coordinator-preset / id: orch-coordinator。
+// 探索者: id: orch-explorer-preset / id: orch-explorer。
+// 执行者: id: orch-executor-preset / id: orch-executor。
+// 助理:   id: orch-assistant-preset / id: orch-assistant。
 export const COORDINATOR_AGENT_PRESET = 'orch-coordinator'
+export const EXPLORER_AGENT_PRESET = 'orch-explorer'
+export const EXECUTOR_AGENT_PRESET = 'orch-executor'
 export const ASSISTANT_AGENT_PRESET = 'orch-assistant'
+
+// 助理会直接创建会话的 preset（同源 src/assistant.ts 的 ASSISTANT_AGENT_PRESETS）：
+// chip 只列这些；planner / verifier 是协调者通过 subagent 派出的子会话，按子会话规则排除。
+export const ASSISTANT_SESSION_PRESETS: readonly string[] = [
+  COORDINATOR_AGENT_PRESET,
+  EXPLORER_AGENT_PRESET,
+  EXECUTOR_AGENT_PRESET,
+]
 
 export const MAX_VISIBLE_COORDINATORS = 2
 export const RELATIVE_TIME_REFRESH_MS = 30_000

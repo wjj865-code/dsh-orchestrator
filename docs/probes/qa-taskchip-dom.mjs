@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * L1 证据：助理回复底部「协调者会话状态」条的真实组件产物 + 可截图页面。
+ * L1 证据：助理回复底部「会话状态」条的真实组件产物 + 可截图页面。
  *
  * 做法：把 **构建产物** `dist/client.js` 当经典脚本在 vm 里跑（与平台加载方式一致），
  * 用假 ctx 注册槽位，再拿真实的 conversation.chat.turnTail 注册项渲染一次 —— 得到的 HTML
@@ -187,17 +187,17 @@ const twoCoordinators = makeState({
   rows: [
     coord('c-run', { title: '修复登录', lastPromptAt: now - 3 * MINUTE_MS, status: { running: true } }),
     coord('c-wait', { title: '发布 1.7', lastPromptAt: now - 2 * HOUR_MS, status: { pendingInteraction: { kind: 'approval' } } }),
-    { id: 'w1', preset: 'orch-executor', title: '执行者', lastPromptAt: now - 1_000 },
+    { id: 'w1', preset: 'orch-verifier', title: '验收者', lastPromptAt: now - 1_000 },
   ],
 })
 const live = render({ state: twoCoordinators })
 check('主会话 + 最新轮渲染状态条', live.includes('data-orch-coordinator-status="true"'))
-check('显示协调者总数', live.includes('2 个协调者'))
+check('显示会话总数', live.includes('2 个会话'))
 check('按最后活动排序并显示标题/状态/相对时间',
   live.indexOf('修复登录') >= 0 && live.indexOf('修复登录') < live.indexOf('发布 1.7')
   && live.includes('运行中') && live.includes('等待交互')
   && live.includes('3 分钟前') && live.includes('2 小时前'))
-check('只渲染协调者，不混入执行者', !live.includes('执行者'))
+check('只渲染助理直派会话，不混入验收者', !live.includes('验收者'))
 check('每个 chip 都带完整可读提示', live.includes('title="修复登录｜运行中｜3 分钟前"')
   && live.includes('aria-label="修复登录｜运行中｜3 分钟前"'))
 check('内联样式使用宿主 token', live.includes('style="color:var(--dsw-alias') || live.includes('style="background:var(--dsw-alias'))
@@ -208,7 +208,7 @@ const runChip = chipNodeOf(liveTree, 'c-run')
 const waitChip = chipNodeOf(liveTree, 'c-wait')
 const runHtml = runChip === null ? '' : html(runChip)
 const waitHtml = waitChip === null ? '' : html(waitChip)
-check('每个协调者项是可点击 button，带协调者 session id',
+check('每个会话项是可点击 button，带会话 session id',
   runChip?.type === 'button' && waitChip?.type === 'button'
   && runChip?.props.type === 'button' && waitChip?.props.type === 'button'
   && runHtml.includes('data-orch-session-id="c-run"') && waitHtml.includes('data-orch-session-id="c-wait"'))
@@ -217,7 +217,7 @@ check('运行中指示器带旋转动画类，其他状态静止',
   && waitHtml.includes('data-state="waiting"') && !waitHtml.includes('orch-coordinator-spin'))
 openedSessions.length = 0
 if (typeof runChip?.props.onClick === 'function') runChip.props.onClick()
-check('点击协调者项调用宿主 openSession(该会话 id)',
+check('点击会话项调用宿主 openSession(该会话 id)',
   openedSessions.length === 1 && openedSessions[0] === 'c-run',
   `opened=${JSON.stringify(openedSessions)}`)
 check('样式表含 @keyframes 旋转与 prefers-reduced-motion 降级',
@@ -240,12 +240,19 @@ const threeCoordinators = makeState({
 })
 const overflow = render({ state: threeCoordinators })
 check('最多两个 chip，其余折算成 +1', (overflow.match(/data-orch-session-id=/g) ?? []).length === 2
-  && overflow.includes('+1') && overflow.includes('还有 1 个协调者会话'))
+  && overflow.includes('+1') && overflow.includes('还有 1 个会话'))
 
-check('没有协调者时不渲染', render({ state: makeState({ rows: [] }) }) === '')
-check('全是非协调者时不渲染', render({
-  state: makeState({ rows: [{ id: 'w1', preset: 'orch-executor', title: '执行者' }] }),
+check('没有会话时不渲染', render({ state: makeState({ rows: [] }) }) === '')
+check('没有助理直派会话时不渲染', render({
+  state: makeState({ rows: [{ id: 'w1', preset: 'orch-verifier', title: '验收者' }] }),
 }) === '')
+check('助理直派的执行者/探索者会话也渲染', (() => {
+  const dispatched = render({ state: makeState({ rows: [
+    { id: 'x1', preset: 'orch-executor', title: '执行者', lastPromptAt: now - 1_000 },
+    { id: 'e1', preset: 'orch-explorer', title: '探索者', lastPromptAt: now - 2_000 },
+  ] }) })
+  return dispatched.includes('执行者') && dispatched.includes('探索者') && dispatched.includes('2 个会话')
+})())
 check('历史轮不渲染', render({ state: twoCoordinators, turn: { turn: 11 }, turnOrder: [10, 11, 12, 13] }) === '')
 check('子会话（当前会话带父会话）不渲染', render({
   state: makeState({ main: { preset: undefined, parentId: 's-parent' }, rows: [coord('c1')] }),
@@ -293,7 +300,7 @@ const page = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>orchestrator — 回复底部协调者状态</title>
+<title>orchestrator — 回复底部会话状态</title>
 <style>
   html, body { margin: 0; padding: 0; background: var(--dsw-alias-bg-base, #fff); }
   body { font-family: var(--dsw-font-family, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif); color: var(--dsw-alias-label-primary, #1f1f1f); }
