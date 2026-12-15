@@ -1,11 +1,11 @@
 # 贡献与发布
 
-面向改这个仓库的人。用户文档看 [README](../README.md)，设计看 [ARCHITECTURE](ARCHITECTURE.md)，边界看 [LIMITATIONS](LIMITATIONS.md)。
+面向改这个仓库的人。用户文档看 [README](../README.md)，开发取舍看 [DEVELOPMENT-STANDARDS](DEVELOPMENT-STANDARDS.md)，设计看 [ARCHITECTURE](ARCHITECTURE.md)，官方机制与 Hook 看 [DSH-BUILTINS](DSH-BUILTINS.md)，排期看 [ROADMAP](ROADMAP.md)，边界看 [LIMITATIONS](LIMITATIONS.md)。
 
 ## 环境
 
 - Node `>= 22.18`（原生 type stripping 直接跑 `.ts`），pnpm 版本由 `packageManager` 固定。
-- 运行时依赖只有 `zod`；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
+- 运行时依赖：`zod`（输入校验）、`@deepseek-ai/schemastery`（宿主设置页 Config）、`dsh-auto-memory`（跨会话记忆，随包安装、可选降级）；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
 - 类型检查用官方 `@deepseek-ai/dsh-*` 插件包的类型声明（devDependencies，钉 `0.3.0-rc.1`）；源码只 `import type`，构建产物不含这些包。
 - 全部 TypeScript 使用 LF；`lib/` 与 `dist/` 是构建产物，`lib/` 不入库，`dist/client.js` 随包发布。
 
@@ -19,15 +19,18 @@ src/guards.ts     验收者命令内容 / 分支 / 写域判定（名称级边�
 src/observer.ts   证据记录与失效
 src/prompt.ts     每回合状态卡
 src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
-src/worktree.ts   同工作区写冲突判定、worktree 基准分支与隔离
+src/worktree.ts   同工作区写冲突判定、worktree 基准分支与隔离（待下沉回官方工具，见开发标准 §2.3）
+src/watchdog.ts   汇报超时提醒（subagent/start|end + 定时巡检）
+src/agents.ts     宿主 agents 服务与 subagent 载荷的反查
+src/auto-memory.ts 运行期探测 dsh-auto-memory 是否加载
 src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
 cordis.patch.yml  bundle、官方依赖插件、六个静态预设
-skills/           coordinator 与 worker 两组随包技能
+skills/           coordinator / planner / worker 三组随包技能
 scripts/          门禁、版本口径、发布资产、真机探针
-test/             kernel / architecture / platform / release
-docs/             用户与维护者文档
+test/             kernel / assistant / client / architecture / platform / release
+docs/             用户与维护者文档；内置机制与 Hook 速查看 docs/DSH-BUILTINS.md
 ```
 
 ## 本地开发
@@ -83,7 +86,7 @@ node scripts/check-metrics.ts --update
 - 新增预设行要同步 `preset-tools` 的 `deny` 与 `scripts/check-contracts.ts` 的工具提及清单。
 - 状态 schema 变更必须兼容旧文件：新字段给默认值，不能直接让旧 `state.json` 解析失败。
 - guard 是同步纯判定，不要在里面引入异步服务调用或网络 IO。
-- 删除或重命名源码符号后跑 `check:docrefs`，同步文档引用。
+- 改了文档里的 `.js` / `.mjs` 路径后跑 `check:docrefs`（不校验 `.ts` 路径与符号；源码符号引用靠人工与类型检查同步）。
 
 ## 发版
 

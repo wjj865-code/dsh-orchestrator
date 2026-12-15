@@ -1,6 +1,6 @@
 # 配置参考
 
-改法：设置页「智能编排」只编辑看门狗三项；其它键仍编辑当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。
+改法：设置页「智能编排」只编辑看门狗三项；`protectDefaultBranch` 与其它键仍编辑当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。
 
 ## 配置
 
@@ -40,7 +40,7 @@
 - 状态根固定在主仓根；worktree 的 `.git` 指针会解析回来，子代理与协调者共享一份。
 - 原子写（`.tmp` + rename）；损坏文件改名为 `state.json.corrupt-<时间戳>` 后回落默认值。
 - 建议把 `.dsh-orch/` 写进项目 `.gitignore`。插件不会自动修改仓库文件。
-- 旧版 `$DSH_HOME/state/orchestrator` 不被读取，也不会被删除。
+- 旧版 SQLite/台账/日志数据不被读取或删除；同目录下本版只使用 `workspace/`（指挥舱，`src/cabin.ts`）与 `logs/`（`preset-tools` 审计）。
 
 ## 已删除的配置
 

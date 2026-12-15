@@ -55,6 +55,6 @@ DSH 本身就能让多个 AI 一起工作，也有团队任务板。这个插件
 ## 需要更多帮助？
 
 - [配置选项](docs/CONFIG.md) · [权限、工作区和已知限制](docs/LIMITATIONS.md) · [版本更新记录](CHANGELOG.md)
-- 开发者：[角色和工具](docs/TOOLS.md) · [工作原理](docs/ARCHITECTURE.md) · [测试](docs/testing.md) · [参与开发](docs/CONTRIBUTING.md)
+- 开发者：[开发标准](docs/DEVELOPMENT-STANDARDS.md) · [DSH 内置机制与 Hook](docs/DSH-BUILTINS.md) · [路线图](docs/ROADMAP.md) · [角色和工具](docs/TOOLS.md) · [工作原理](docs/ARCHITECTURE.md) · [测试](docs/testing.md) · [参与开发](docs/CONTRIBUTING.md)
 
 [GitHub 仓库](https://github.com/wjj865-code/dsh-orchestrator) · MIT
