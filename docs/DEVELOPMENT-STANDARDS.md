@@ -26,7 +26,7 @@
 | 需求形态 | 首选做法 | 例 |
 |---|---|---|
 | 官方工具已能做 | 写进角色提示、任务消息或技能，让模型直接调官方工具；不包装 | `subagent`、`team_task_*`、`session_send_message`、`enter_worktree` / `exit_worktree`、`skill`、`present` |
-| 官方服务/事件可扩展 | 在官方事件或服务上挂薄 Hook（`tools.guard`、`tools/result`、`subagent/start` / `subagent/end`、`systemPrompt.context`、`tools.restrict`） | 本插件 `src/**` 的写域护栏、证据门禁、状态卡、看门狗 |
+| 官方服务/事件可扩展 | 在官方事件或服务上挂薄 Hook（`tools/execute`、`tools/post-execute`、`subagent/start` / `subagent/end`、`systemPrompt.context`、`tools.restrict`） | 本插件 `src/**` 的执行后写域后检、证据门禁、状态卡、看门狗 |
 | 缺的是通用查询/计算 | 做一个轻量、通用、无状态（或只读）工具，参数显式、可被多个预设调用 | 按工作区 id 与时间范围查活跃分支 |
 | 官方确实没有、且必须由宿主保证的正确性约束 | 才在插件里持有最小状态或串行化；在变更说明里写清官方为何不够、删除成本与失效边界 | `orch_mode` 的阶段/写域/证据状态 |
 
@@ -54,8 +54,8 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 - **每个写执行者进入自己的 worktree（D2）**：当前只有执行者预设挂 `tool-worktree`（D5；保留 `orch-worktree-service` 服务行），所以每个执行者在自己的会话开工前调 `enter_worktree`；父会话先进入会让后续子代理共享同一 worktree 且被带入的子代理不能 `exit_worktree`。复用省略 `from` 只传 `name`；按选定 base 新建换唯一 name。插件不加锁、不维护 in-flight 表/串行队列、不直接调 `worktrees`；并行写任务 name 唯一、同一 worktree 不得并发写、复用先等前一任务结束再续派，靠任务消息、persona 与 `orch-execute` 技能约定。带 `from` 同名已存在或分支已存在但 worktree 不在由官方工具报错，模型换名/处理；失败可能留半成品，不自动清理。
 - **base 由用户选择**：唯一活跃候选可采用；多个候选或不确定先问用户，用户指定优先；官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
 - **通用只读工具（M1.1）**：根作用域 `workspace_active_branches`（`src/worktree.ts` 的 `createActiveBranchesTool`）：`workspace_id?` / `workspace_path?` / `days?`（1–365 默认 7）；`workspace_path` 绝对或相对当前会话有效 cwd（都不传用有效 cwd），id+path 同时传按规范化绝对路径严格相等；`workspaceRegistry` 经 `ctx.get` 可选。只列近窗口本地 `refs/heads`（含边界），按最后提交降序并列按名称升序；第一块主检出分支不带 `worktreePath`，linked worktree 分支带路径且不排除；最多 50 条带 `truncated`；错误返回可读中文文本；不写状态，六个预设可见且不在任何 deny 名单。
-- **强制力兜底（D1②）与兼容（D3）**：`guard` 对执行者写工具始终启用主分支保护，只看 `protectDefaultBranch`（默认 true，显式 false 才放行）；逐目标判分支，detached HEAD / HEAD 不可读 fail-closed（非 git 不误伤）；`.dsh-orch/` 仅豁免仓库根/worktree 根（嵌套不豁免）；写域校验仍只在 `state.active` 时生效。`state.requireWorktreeOnParallel` 是废弃持久化兼容位（schema 保留读旧 state，但 `start`/`cancel` 不更新、`orch_mode status` 不返回、不驱动 guard）。`worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段已移除，strict schema 拒绝旧字段。
-- **验收**：`pnpm test` 211/211、`pnpm run probe` PASS；`NATIVE_TOOL_MENTIONS` 已加入 `workspace_active_branches`，契约/度量基线已更新；有效断言 705→943（raw 863 + ledger `rewrite-removed` 80）。
+- **执行后写域后检与兼容（D1②/D3）**：受管子代理默认只读；每次根调用前后取 Git 快照，主分支保护始终生效（只看 `protectDefaultBranch`，默认 true，显式 false 才放行，不要求编排开启）；越界/只读/主分支/后检不可用会把调用判失败（`ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE`）但不回滚，违规入 `state.violations` 与 `violations.jsonl`；`.dsh-orch` 与 `.gitignore` 命中一律豁免。`state.requireWorktreeOnParallel` 是废弃持久化兼容位（schema 保留读旧 state，但 `start`/`cancel` 不更新、`orch_mode status` 不返回、不驱动保护）。`worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段已移除，strict schema 拒绝旧字段。
+- **验收**：`pnpm test` 210/210、`pnpm run probe` PASS；`NATIVE_TOOL_MENTIONS` 已加入 `workspace_active_branches`，契约/度量基线已更新；断言 raw 926 / adjusted 917，ledger `rewrite-removed` 95、`duplicate-scenario` 9（有效 1012 ≥ 下限 943）。
 ### 2.4 插件依赖与加载
 
 - 依赖官方插件时优先复用宿主共享服务，在根作用域补一行，不加 `isolate`；共享服务（`tools` / `agents` / `subagents` / `systemPrompt` / `worktrees` / `agentTeams`）重复注册同名 service 会让整行激活失败。细节见 [DSH-BUILTINS 的依赖与加载](DSH-BUILTINS.md#依赖与加载)。

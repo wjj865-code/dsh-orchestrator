@@ -1,5 +1,4 @@
-// 预设内的工具收窄：当前 `cordis.patch.yml` 的五条 preset-tools 行都只用 `ctx.tools.restrict({ deny })` 遮挡；
-// 实现还保留 `allow`（保留式）给旧 profile 与 docs/probes 的语义实验，不再用于本插件的预设。
+// 预设内的工具收窄：按 config 选 `allow`（保留式，仅兼容旧 profile）或 `deny`（遮挡式，当前静态预设都用它）。
 //
 // 平台契约（docs/probes/preset-scope-restrict.mjs，真机 ToolsService 实验可复现）：
 // - 预设 scope 里 `tools.restrict({ allow })` 会把**同一 scope 注册的工具**（如
@@ -9,34 +8,29 @@
 // 预设自己挂的工具不受影响。
 //
 // 两种形态（config 里二选一）：
-//   1. `allow`（保留式，旧形态）：deny 掉不在名单里的已注册全局工具。allow 必须显式非空。
-//      本插件当前没有预设使用它；保留只为兼容旧 profile 与 docs/probes 的语义实验，别再往新配置里用。
-//   2. `deny`（遮挡式，当前唯一在用的形态）：只 deny 点名的全局工具，其余原样继承。
-//      - 当前五条 preset-tools 行是：助理，以及四个只读角色（协调者 / 探索者 / 计划者 / 验收者）；
-//        它们都只配置 `deny`，没有任何一行配置 `keep`。执行者不收窄工具面，不挂 preset-tools。
-//      - 只读角色共用一份名单：写与 Shell 工具、终端类、wait_agent、working_directory、plugin_manager；
-//        验收者去掉自身挂载的 bash / pwsh。名单本身在 cordis.patch.yml 里只写一次（YAML 锚点 &readOnlyDeny），
-//        不在这里再抄。
-//      - 只读靠**挂载面**（`tool-fs` 不注册 write/edit/apply_patch、不挂 Shell）+ 这份名单；
-//        运行期 `tools.guard` 不再重复这些名字。
-//      - 助理：单独一份名单（不引用 &readOnlyDeny），遮写工具、Shell、终端类、cua_run_code、wait_agent、
-//        orch_mode 与 team_task_*。
-//      都不用 allow 补集：那需要把平台所有全局工具名抄全，漏一个 = 悄悄少一个工具。
+//   1. `allow`（保留式）：deny 掉不在名单里的已注册全局工具。allow 必须显式非空。
+//      0.26.0 起**本插件的静态预设都不再用它**（协调者改为遮挡式，见下）；保留形态只为兼容旧 profile
+//      与 docs/probes 的语义实验，别再往新配置里用。
+//   2. `deny`（遮挡式）：只 deny 点名的全局工具，其余原样继承。
+//      - 助理保留自己的原完整名单（相对 &readOnlyDeny 不含 multiedit / working_directory / plugin_manager，
+//        另加 orch_mode、team_task_*）；协调者保留 &readOnlyDeny（写与 Shell 工具、终端类、
+//        wait_agent、working_directory、plugin_manager）。
+//      - 四个受管子代理共用 &managedRootDeny：只挡根作用域外部工具，不挡自身挂载的文件/Shell；
+//        写边界靠执行后写域后检。名单本身在 cordis.patch.yml 里只写一次，不在这里再抄。
+//        都不用 allow 补集：那需要把平台所有全局工具名抄全，漏一个 = 悄悄少一个工具。
 //
-// `keep`（可选，仅遮挡式）：正向声明「这些全局工具应对该会话可用」，只是声明与留痕，不强制可见性。
-//   - keep 与 deny 不允许重叠（配置错误，直接抛）；allow 模式不能带 keep（同样抛错）。
-//   - 0.2.x：按已知的全局工具名确认，确认到就写一条 `preset.keep` 审计 + logger.info；还没注册的
-//     先静默（全局工具可能比预设挂得晚），缺了不抛。
-//   - 0.3.0 起没有名字视图：keep 只记一次声明与审计，不校验可见性——可见性由平台真值决定。
-//   - **keep-only 合法**（deny 为空、只给 keep）：语义是「不遮任何工具，只做正向可见性声明」。
+// `keep`（仅遮挡式，旧 profile 兼容能力；当前静态预设未声明）：正向声明「这些全局工具必须对该会话**出生即可用**」。
+//   - keep 永不被 deny（与 deny 名单重叠是配置错误，直接抛）；
+//   - 挂载后随 `tools/change` 校验一次可见性：确认到就写一条 `preset.keep` 审计 + logger.info；
+//     还没注册就先静默（全局工具可能比预设挂得晚），缺了不抛——可见性由平台真值决定，本模块只声明并留痕。
+//   - **keep-only 合法**（deny 为空、只给 keep）：语义是「不遮任何工具，只做正向可见性声明」，供旧 profile 的仅声明场景使用。
 //   - allow 模式不需要 keep（allow 名单本身就是保留声明），给了就是配置错误。
-//   - 本插件当前没有任何预设配置 keep；保留它只为兼容既有调用面与测试，别再往新配置里加。
 //
-// 时序：预设是 profile 加载时 eager 挂载的，平台全局工具（官方插件/宿主注册）可能还没注册。
+// 时序：预设是 profile 加载时 eager 挂载的，我们的 `task_*` 可能还没注册。
 // - DSH 0.2.x：`view()` 列出当前已知全局工具，但 `restrict` 拒绝未知名字，所以在
 //   `tools/change` 上增量补 deny（只 deny 新出现的命中项），不硬抛、不削成空表。
 // - DSH 0.3.0 起：`view()` 移除，`restrict` 接受尚未注册的 deny 名字，一次挂上即可覆盖
-//   后续注册；allow 仍要求名字已经继承（自己的工具不能列进来）。keep 只做一次声明与审计。
+//   后续注册；allow 仍要求名字已经继承（自己的工具不能列进来）。
 //
 // 审计：平台 `ctx.logger.info` 在隔离 profile 里不一定落盘，所以同时写插件自己的
 // `$DSH_HOME/state/orchestrator/logs/orchestrator-*.jsonl`，真机可查。
@@ -51,7 +45,7 @@ export const inject: string[] = ['tools']
 /** PTC 模式的保留传输工具，平台禁止出现在 restrict 里。 */
 const RUN_CODE = 'run_code'
 
-/** 插件日志目录与 index.ts 保持一致。 */
+/** 插件审计日志目录。 */
 const stateDir = (): string => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'state', 'orchestrator')
 
 /** 预设行配置（`stateDir` 可注入：测试传临时目录，别改 process.env）。 */
@@ -89,7 +83,7 @@ export function apply(ctx: Context, config: PresetToolsConfig = {}): void {
   if (allow.size === 0 && deny.size === 0 && keep.size === 0) {
     throw new Error('preset-tools: 必须给 allow（保留式）或 deny / keep（遮挡式）名单（空名单会让工具表要么全空要么全开）')
   }
-  // keep-only 也算遮挡式：不遮任何工具，只做「出生即可用」的正向声明。
+  // keep-only 也算遮挡式：不遮任何工具，只做「出生即可用」的正向声明（子会话预设就是这一形态）。
   const mode: 'allow' | 'deny' = allow.size > 0 ? 'allow' : 'deny'
   if (mode === 'allow' && keep.size > 0) {
     throw new Error('preset-tools: keep 只用于遮挡式（deny）；保留式（allow）的名单本身就是保留声明')

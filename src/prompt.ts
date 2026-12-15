@@ -2,11 +2,14 @@
 // 宿主每步重新调用 text 回调并重算整份 runtime context，但只在首次非空或整份快照相对上次保留值变化时
 // 追加 runtime-context 消息；整份内容不变不重复注入。流程细节归 Skills，这里只保证压缩或重启后不丢当前编排约束。
 import type { Context } from './context.ts'
-import { COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, cwdOf, presetOf } from './guards.ts'
+import {
+  COORDINATOR_PRESET, EXECUTOR_PRESET, MANAGED_PRESETS, VERIFIER_PRESET, cwdOf, effectiveScopes, isManagedPreset, presetOf,
+  writablePathsOf,
+} from './guards.ts'
 import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState } from './state.ts'
 
-const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, 'orch-explorer', 'orch-planner'])
+const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, ...MANAGED_PRESETS])
 
 const ROLE_HINT: Record<string, string> = {
   [COORDINATOR_PRESET]: '禁止写文件/Shell；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；计划/汇报先结论、只留改变决策的信息，报告落 .dsh-orch/reports/；验收先看证据，高风险或自证不足才派 orch-verifier。',
@@ -14,18 +17,24 @@ const ROLE_HINT: Record<string, string> = {
   [VERIFIER_PRESET]: '只读复查改动面与直接依赖；验证必须发生在最后一次写入之后；报告先给 PASS 或 FAIL（环境阻塞标 ENV-BLOCKED），再列证据。',
 }
 
-export function renderStatusCard(state: OrchState, preset: string | undefined): string {
+export function renderStatusCard(state: OrchState, preset: string | undefined, agentId?: string): string {
   if (!state.active || preset === undefined || !ORCH_PRESETS.has(preset)) return ''
   const fresh = state.evidence.filter(item => !item.stale && (state.lastWriteAt === undefined || item.at >= state.lastWriteAt))
   const stale = state.evidence.filter(item => item.stale).length
+  const managed = isManagedPreset(preset)
   const lines = [
     '## 编排状态（v1 Hook）',
     `- 阶段：${state.phase}`,
     `- 写域：${state.writeScopes.length} 条`,
     `- 验证证据：${fresh.length} 条新鲜 / ${stale} 条失效${state.lastWriteAt === undefined ? '' : '（最后一次写入后需重新验证）'}`,
   ]
+  if (managed) {
+    const paths = writablePathsOf(effectiveScopes(state, preset, agentId))
+    lines.push(`- 有效写域：${paths.length === 0 ? '只读（无授权）' : paths.join('、')}`)
+  }
   const hint = ROLE_HINT[preset]
   if (hint !== undefined) lines.push(`- 本角色护栏：${hint}`)
+  if (managed) lines.push('- 工具可用≠有授权：越界改动会让调用失败，且不会回滚。')
   return lines.join('\n')
 }
 
@@ -50,7 +59,8 @@ export function registerPrompt(ctx: Context, memoryMissing = false): void {
       if (preset === undefined) return ''
       const cwd = cwdOf(agent)
       const state = readStateAt(stateFileForRoot(findStateRoot(cwd)))
-      const card = renderStatusCard(state, preset)
+      const id = agent?.id
+      const card = renderStatusCard(state, preset, typeof id === 'string' && id !== '' ? id : undefined)
       return memoryMissing && card !== '' ? `${card}\n${MEMORY_MISSING_LINE}` : card
     },
   })

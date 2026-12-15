@@ -33,13 +33,13 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - 调研一次只派一个 `orch-explorer`，追问和深挖走续派；只有问题之间互不依赖、且每个问题都要读一批互不重叠的资料时，才并发多个。
 
 2. **按角色选择 `agent_preset`**
-   - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（零写权限）。
+   - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（默认只读；越界写会事后失败且不回滚）。
    - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + worktree 工具：0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。
-   - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（零写文件工具，仅读与跑验证命令，详见 `orch-verify`）。
+   - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（默认只读，只读文件与跑只读验证命令；越界调用事后失败且不回滚，详见 `orch-verify`）。
    - 如需按复杂度选模型，先用 `list_subagent_models` 查看可用模型，再在 `subagent` 中传入 `provider` + `model`（`reasoning_effort` 可选，且依赖前两者）。
 
 3. **每个写任务各自隔离（先选 base，再写 name/from）**
-   - 写任务（`orch-executor`）一律在派发前定好隔离方案，不靠执行者猜。主分支保护始终对执行者生效（除非用户显式关闭 `protectDefaultBranch`），漏进 worktree 直接改 `main`/`master` 会被 `tools.guard` 拒绝；协调者自己不调用 worktree 工具、不先进入 worktree。
+   - 写任务（`orch-executor`）一律在派发前定好隔离方案，不靠执行者猜。主分支保护始终对受管子代理生效（除非用户显式关闭 `protectDefaultBranch`），漏进 worktree 直接改 `main`/`master` 会在执行后被写域后检判失败（`ORCH_WRITE_VIOLATION`）且改动不回滚；协调者自己不调用 worktree 工具、不先进入 worktree。
    - **先选 base**：调用 `workspace_active_branches`（传 `workspace_id` 或 `workspace_path`；`days` 默认 7，可按需调大）看活跃分支。唯一候选可直接采用；多个候选或不确定时先用 `ask_user_question` 让用户选（列出分支名与最近提交时间）；用户明确指定的 base 优先；0 个候选时可基于当前 HEAD 新建（`from` 省略）或先询问用户。官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
    - **每个写任务写清 name/from/复用**：给每个写任务一个 name，格式 `<type>/<slug>`（`type` 取 feat/fix/docs/refactor/chore/test/perf/build/ci/style/revert，`slug` 小写 ASCII 连字符，如 `fix/login-retry`；`name` 同时是分支名与检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`），并在派发提示的隔离要求里写明：
      - 基于选定 base 新建：先在自己的会话调用 `enter_worktree({ name: '<name>', from: '<base>' })`（0.2.x 为 `create_worktree`，参数相同）再改文件。`from` 只在新建时生效；同名 worktree 已存在、或分支已存在但 worktree 不在时会报错，由模型换唯一 name 或处理。
@@ -47,6 +47,7 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - **并行 name 唯一、同一 worktree 不并发**：同波次并行写任务的 name 必须互不相同；同一 worktree 不允许两个写任务同时修改——需要复用同一 worktree 继续改时，先等前一个任务结束，再用 `send_message` 续派给原执行者并在消息里再次写明隔离要求。插件不加锁，正确性靠这里的派发约定。
    - **失败处理**：官方 worktree 工具报错（同名已存在、分支已存在但 worktree 不在、创建失败等）时，由模型换唯一 name 或回报处理；失败可能保留半成品 worktree 或分支，不要自动清理，也不要假装已进入。实际分支/路径与预期不符时，执行者停下来报告。
    - 报告不算源码改动：写 `.dsh-orch/reports/` 不需要进 worktree，也不会被主分支保护拦截。
+   - worktree 池目录约定：目标仓库的 `.gitignore` 必须包含 `.dsh-orch/` 与 `.agents/worktrees/`；池目录未被忽略时，在主分支上调 worktree 工具创建的池文件会被后检判 `protected-branch`，且不会自动回滚。
    - 执行者回报必须是实际结果：分支名、worktree 路径、改动文件列表、实测命令输出。
 
 4. **派发 Prompt 必含 5 要素**
@@ -81,5 +82,5 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 - **不主动阻塞**：协调者工具面已禁用 `wait_agent`，用户随时可以输入新消息。需要查看全局活跃子代理时用 `list_agents`；确需在同一回合收齐结果时，结束回合让完成消息接力，不要把等待塞回工具调用。
 - **追问与纠偏**：子代理汇报缺项、跑偏或需要补充测试时，优先用 `send_message` 在原会话继续；明确走错方向且无法挽回时，用 `interrupt_agent` 及时止损。
 - **同步任务板**：每次派发/完成/失败后，用 `team_task_update` 更新任务状态与最新 `revision`；每波完成后立刻派发新解锁的下游波次。
-- **严防主会话 `read-only` 沙箱误伤**：若 `orch-executor` 回报 `sandbox: file access denied under read-only mode`，说明当前会话被切到了只读权限预设，请立刻提示用户将主会话切回 `workspace-write`（协调者自身只读已由无写工具与 Hook 护栏保证）。
+- **严防主会话 `read-only` 沙箱误伤**：若 `orch-executor` 回报 `sandbox: file access denied under read-only mode`，说明当前会话被切到了只读权限预设，请立刻提示用户将主会话切回 `workspace-write`（协调者自身只读由预设不挂写工具保证）。
 - **沙箱拒绝不是代码失败**：执行者或验收者回报 `EPERM`、`Access is denied`、命名管道等拒绝时，不要重试或改代码绕过；用 `ask_user_question` 让用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，再复验。

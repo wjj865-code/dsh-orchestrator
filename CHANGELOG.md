@@ -1,22 +1,22 @@
 # Changelog
 
-## 1.9.0（2026-12-16）—— M1：通用活跃分支工具 + worktree 隔离下沉回执行者
+## 1.9.0（2026-12-16）—— M1 活跃分支工具 + worktree 隔离下沉；子代理写域改为执行后 Git 后检
 
-**一句话**：新增根作用域只读工具 `workspace_active_branches` 回答「这个工作区近 N 日哪些本地分支活跃」；助理不再在服务端检测写冲突、预建 worktree 或替模型挑 base，改为把选定的 worktree name/from 写进任务消息，由执行者在自己的会话调用官方 worktree 工具隔离；执行者主分支保护不再依赖编排开启。
+**一句话**：新增根只读工具 `workspace_active_branches`，助理不再在服务端检测写冲突或预建 worktree，改为把选定的隔离要求写进任务消息、由执行者自己进入 worktree；四个受管子代理统一文件/Shell 工具面并默认只读，写域与主分支保护改为执行后 Git 净变化后检；auto-memory 同名工具冲突时整插件跳过。
 
 **改了什么**：
 
-- **新工具 `workspace_active_branches`（root / worktree）**：`workspace_id?` 或 `workspace_path?`（绝对路径 / 相对会话有效 cwd / 默认有效 cwd）选工作区，`days?` 为整数 1–365、默认 7；窗口 `lastCommit >= now - days*86400000`（含边界）。只列本地 `refs/heads`，按 `lastCommitAt` 降序、并列按 name 升序；`worktree list --porcelain` 第一块主检出分支不带 `worktreePath`，被 linked worktree 检出的分支带该路径且不排除；最多 50 条，超过带 `truncated: true`。输出 `{ workspace, branches: [{ name, lastCommitAt, worktreePath? }], truncated? }`；非 git / 路径错误 / 未知工作区 / id 与路径不一致 / git 不可用、超时或非零退出返回可读中文错误文本。根作用域注册，六个预设默认可见，不在任何 `preset-tools` deny 名单；不写状态。
-- **助理不再做派发期隔离（assistant / worktree / context）**：删除 `DispatchState`、在途写者、串行队列、`agents.list` 冲突检测、`planIsolation`、服务端 `worktrees.create/enter` 预建与基准决策；不再调用 `ctx.worktrees` / `agents.list`。`src/worktree.ts` 只保留新工具所需分支发现与解析；`src/context.ts` 删除 `worktreesOf`。
-- **`isolation` 入参（assistant）**：新建 `orch-executor` 可传 `isolation?: { name, from? }`（transport-only，服务端不查 git、不预建、不挑 base、不校验分支存在性）；有 `from` 时任务消息要求执行者 `enter_worktree({ name, from })` 新建；省略 `from` 时只传 `name`，表示复用已有同名 worktree。未传 `isolation` 的 executor 仍追加兜底隔离要求（先查 `workspace_active_branches`，base 以任务正文或用户确认为准，不猜）；新建 coordinator 追加协调者隔离要求（自己不进入、每个写子任务写清 name/from 与复用规则）；explorer 不追加；reuse / coordinator / explorer 传 `isolation` 报参数错误。任务正文保持开头，隔离块居中，汇报要求最后。assistant persona、`isolation` 参数描述与执行者隔离块都写明 D2 规则（并行写任务 name 唯一、同一 worktree 不得并发写、复用先等前一任务结束、失败换唯一 name 或回报）；带 `isolation` 新建 executor 后 prompt 失败的错误文案提示 reuse 不能传 isolation，重试必须把同样的 worktree name/base 指令写进 task 正文。
-- **D1 主分支保护始终生效（guards / prompt）**：`orch-executor` 写工具保护去掉 `state.active` 条件，只由 `protectDefaultBranch`（默认 true，显式 false 才放行）驱动；逐目标判分支，多目标 `apply_patch` 任一目标在 `main`/`master` 即拒绝；属于 git 仓库但 detached HEAD / HEAD 缺失或损坏时 fail-closed 拒绝（非 git 目录保持放行）；`.dsh-orch/` 豁免收窄到仓库根与 linked worktree 根（嵌套 `src/.dsh-orch/` 不豁免）；写域校验仍只在编排开启时生效。执行者 ROLE_HINT 改为按任务先在自己会话进入独立 worktree。
-- **D1 补丁目标提取加固（guards）**：`apply_patch` / `applyPatch` 按官方 `dsh-fs-patch` 头语法从 `input`（兼容旧 `patch`，并存取并集）提取目标——允许头部前导空白，收集 Add / Update / Delete 与 Update 的 `*** Move to:` 目的（目的地同样参与逐目标分支保护与写域）；update 内缩进标记仍按官方语义视为上下文。`write` / `edit` 同时收集 `file_path` / `path` / `filePath`，并存时逐个纳入保护与写域。补丁有内容却提取不到目标时，在 git 工作区且 `protectDefaultBranch` 开启时 fail-closed（空 patch 与非 git 目录不误伤）。未传 `isolation` 的 executor prompt 失败也提示 reuse 重试须把 worktree 隔离要求写进 task 正文。
-- **D2 指令约定（persona / 技能）**：插件不加锁；约定并行写任务 name 唯一、同一 worktree 不得并发写、复用先等前一任务结束再续派；官方报错由模型换唯一 name 或处理，失败可能保留半成品 worktree/分支，不自动清理、不合并。
-- **D3 兼容影响（assistant）**：移除 `worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段，strict schema 对旧字段直接报参数非法；`isolation` 取代旧参数。D4：`workspace_path` 兼容绝对路径与当前会话有效 cwd、`workspace_id` 经 `ctx.get` 可选；D5：默认只执行者挂 `tool-worktree`，协调者/只读角色不挂，`orch-worktree-service` 行与执行者 `tool-worktree` 行保留。
-- **废弃字段与公开状态（不兼容）**：`orch_mode status` 不再返回 `requireWorktreeOnParallel`；`start`/`cancel` 不再按 config 写入或同步它（新 state 仍由 `defaultState` 带 true 占位，旧 state 经展开原样保留），guard 也不再读取它；`src/state.ts` 的 schema/类型/default/读取保留以兼容旧 state。它只是废弃持久化兼容位，不再更新/返回/驱动保护，也不是保护开关。
-- **文档、测试与基线**：新增 `test/kernel/workspace-active-branches.test.ts` 12 个真实临时 git 仓行为测试；改写 assistant / guards / prompt / index / cordis-patch-yaml / auto-memory 测试；删除旧 `test/assistant/worktree.test.ts`。围栏回归新增多目标 `apply_patch`、detached HEAD、HEAD 缺失/损坏、嵌套 `.dsh-orch/`、D2 消息规则与 isolation 失败重试指引。同步 ARCHITECTURE / TOOLS / LIMITATIONS / CONFIG / CONTRIBUTING / testing / compat / DSH-BUILTINS / DEVELOPMENT-STANDARDS §2.3 / ROADMAP；契约 `toolMentions` 新增 `workspace_active_branches`；metrics 基线冻结；probe 增加六预设可见并真机调用新工具、无编排直派执行者写 main 被拒。
+- **执行后写域后检（guards / index / state / prompt，#42）**：`src/guards.ts` 在 `tools/execute` 取前后 Git 快照、`tools/post-execute` 把越界/只读/主分支/后检不可用的净变化 `block` 成 `ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE`（工具已执行、改动不回滚）；违规按 `outside-scope` / `protected-branch` / `readonly-repo-state` 记入 `state.violations` 与 `violations.jsonl`，任一变更加旧证据失效；执行者/验收者成功前台验证且本次无净变化时发布新鲜证据；删除 `src/observer.ts` 与旧 `tools.guard` 前置拦截，`complete` 过证据门禁后清空写域。
+- **工具面与权限（cordis / preset-tools）**：四个受管子代理（探索者/计划者/执行者/验收者）统一 `read` / `write` / `edit` / `apply_patch` + 平台 Shell（后台与 promote 关闭、不挂 `tool-jobs`），共用窄 deny `&managedRootDeny` 只遮根作用域外部工具；协调者保留 `&readOnlyDeny`、助理保留原名单；`working_directory` 对协调者与四个受管子代理隐藏；仅执行者挂 worktree 工具。受管角色默认只读，写权限由 `orch_mode scope` 授予；`protectDefaultBranch` 始终对受管子代理生效（仅显式 `false` 关闭）。
+- **M1.1 通用只读工具 `workspace_active_branches`（worktree / index）**：根作用域注册，六个预设默认可见；`workspace_id?`（经 `ctx.get('workspaceRegistry')` 的 `list` 可选查询）/ `workspace_path?`（绝对或当前会话有效 cwd）/ `days?` 1–365 默认 7；只列本地 `refs/heads`、窗口含边界、按提交时间降序并列按名、linked worktree 带 `worktreePath` 不排除、最多 50 条带 `truncated`；全部错误返回可读中文文本。
+- **M1.2 worktree 隔离下沉（assistant / worktree / context / persona / 技能）**：删除 `DispatchState`、在途写者、串行队列、`agents.list` 冲突检测、服务端 `worktrees.create/enter` 预建与基准决策；`src/worktree.ts` 只保留新工具；`src/assistant.ts` 新增 transport-only `isolation?: { name, from? }` 任务消息隔离要求，未传时给 executor 兜底指引；不再有 `worktree_branch` / `base_branch` / `worktree` 字段（strict schema 拒绝旧参数）。插件不加锁，并行 name 唯一、同一 worktree 不并发、复用先等前一任务结束，靠任务消息/persona/技能约定。
+- **兼容位与状态**：`requireWorktreeOnParallel` 保留为废弃持久化兼容位（schema/读旧 state 保留，`start`/`cancel` 不再更新、`status` 不返回、不驱动保护）；`start` 与 `complete` 清空写域，`cancel` 重置；`violations` 历史在 start/complete/cancel 都保留；`orch_mode status` 对协调者返回违规数量、对受管子代理返回自己的有效写域与近期违规。
+- **自动记忆整插件跳过（#36 / #39）**：`orch-auto-memory` 改经本包薄包装入口加载上游；任一记忆工具与本行激活时已注册的全局工具同名冲突，回滚本次已注册工具并跳过整个插件（零工具/零路由/零监听，行保持 ACTIVE，`warn` 点名冲突工具）；README 记录与官方 forge bundle 共存现象。
+- **文档与测试**：#41 修正文档漂移并对齐实际行为；#40 的测试审计与精简、`workspace_active_branches` 12 个真实 git 仓用例、执行后写域后检、assistant/guards/index/prompt/cordis-patch-yaml/auto-memory 回归；probe 真机覆盖新工具可见与调用、默认只读、授权 worktree 写入、独立验收与违规后 stale 复验；契约/度量/断言账本基线同步。
 
-**验证**：`pnpm test` 211/211 全绿（类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run check:version`、`pnpm run check:docs` 均通过；`pnpm run probe` PASS（六预设可见新工具、协调者真机调用新工具、无编排直派执行者写 main 被拒、编排开启后写 main 被拒、worktree E2E 与单次装卸全部通过）。
+**兼容影响**：`worktree_branch` / `base_branch` 入参与 `worktree` 返回字段移除；受管子代理默认只读且写域/主分支为执行后判定（不再前置拒绝、不回滚）；`orch_mode status` 不再返回 `requireWorktreeOnParallel`；旧 `tools.guard` / `observer.ts` 不再存在。
+
+**验证**：`pnpm test` 210/210 全绿（类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run check:version`、`pnpm run check:docs` 均通过；`pnpm run probe` PASS（六预设、新工具可见与真机调用、默认只读与执行后违规判定、授权 worktree 写入、独立验收与违规后 stale 复验、单次装卸全部通过）。
 
 ## 1.8.2（2026-12-15）—— 看门狗改为汇报超时提醒，写域按会话目录解析
 

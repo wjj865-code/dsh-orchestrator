@@ -89,7 +89,7 @@ const createParameters: Record<string, unknown> = {
     reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建' },
     agent_preset: {
       type: 'string',
-      description: '目标会话 preset（可选）：默认 orch-coordinator；简单只读任务用 orch-explorer，简单改动用 orch-executor。与 reuse_session_id 互斥',
+      description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读任务可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略本参数交给协调者，由协调者 start/scope 授权后派执行者。与 reuse_session_id 互斥',
     },
     isolation: {
       type: 'object',
@@ -331,7 +331,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator；简单任务可用 agent_preset 派 orch-explorer（只读查证）或 orch-executor（改文件）直接完成，不必绕协调者。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。隔离由模型选定、任务消息传达：给新建 orch-executor 传 isolation 对象（name 为 <type>/<slug>，from 为选定的 base 分支；有 from 时任务消息要求执行者调用 enter_worktree({ name, from }) 新建，省略 from 时只传 name 复用已有同名 worktree）；未传 isolation 时执行者收到兜底隔离要求（先查 workspace_active_branches，base 以任务正文或用户确认为准，不猜）。新建 coordinator 的任务消息会附带协调者隔离要求；isolation 不能用于 coordinator、explorer 或复用。隔离指令同时提醒：并行写任务 name 必须唯一，同一 worktree 不得并发写，复用先等前一任务结束，失败换唯一 name 或回报。服务端不查 git、不预建 worktree、不校验分支存在性。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator：仅纯只读查证可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略 agent_preset 交给协调者，由协调者 start/scope 授权后派执行者，不直接派 orch-executor。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。隔离由模型选定、任务消息传达：给新建 orch-executor 传 isolation 对象（name 为 <type>/<slug>，from 为选定的 base 分支；有 from 时任务消息要求执行者调用 enter_worktree({ name, from }) 新建，省略 from 时只传 name 复用已有同名 worktree）；未传 isolation 时执行者收到兜底隔离要求（先查 workspace_active_branches，base 以任务正文或用户确认为准，不猜）。新建 coordinator 的任务消息会附带协调者隔离要求；isolation 不能用于 coordinator、explorer 或复用。隔离指令同时提醒：并行写任务 name 必须唯一，同一 worktree 不得并发写，复用先等前一任务结束，失败换唯一 name 或回报。服务端不查 git、不预建 worktree、不校验分支存在性。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

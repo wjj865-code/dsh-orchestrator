@@ -41,11 +41,27 @@ test('状态读写：缺文件回落默认值，写入后可完整读回', () =>
   assert.deepEqual(missing, defaultState(7))
   assert.equal(missing.active, false)
   assert.equal(missing.phase, 'idle')
+  assert.deepEqual(missing.violations, [])
 
   const state = { ...defaultState(1), active: true, phase: 'execute' as const }
   writeStateAt(path, state)
   assert.deepEqual(readStateAt(path), state)
   assert.match(readFileSync(path, 'utf8'), /"phase": "execute"/)
+})
+
+test('旧状态文件缺少 violations 时按默认空列表读取，违规记录可往返', () => {
+  const repo = makeRepo()
+  const path = stateFileForRoot(repo)
+  mkdirSync(join(repo, '.dsh-orch'), { recursive: true })
+  const { violations: _violations, ...legacy } = defaultState(1)
+  writeFileSync(path, JSON.stringify(legacy), 'utf8')
+  assert.deepEqual(readStateAt(path).violations, [])
+  const recorded = {
+    ...defaultState(1),
+    violations: [{ time: 9, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'outside-scope' }],
+  }
+  writeStateAt(path, recorded)
+  assert.deepEqual(readStateAt(path).violations, recorded.violations)
 })
 
 test('updateStateAt：更新体只改业务字段，version/updatedAt 统一收口', () => {
@@ -72,7 +88,7 @@ test('损坏状态：改名留证并回落默认值，不抛错', () => {
 
 test('zod 边界：缺 agent 归属的写域、非法阶段与错误字段类型都被拒绝', () => {
   assert.equal(writeScopeSchema.safeParse({ paths: ['src'] }).success, false)
-  assert.equal(writeScopeSchema.safeParse({ agentPreset: 'orch-executor', paths: [] }).success, false)
+  assert.equal(writeScopeSchema.safeParse({ agentPreset: 'orch-executor', paths: [] }).success, true)
   assert.equal(writeScopeSchema.safeParse({ agentId: 'a-1', paths: ['src'] }).success, true)
   const poisoned = { ...defaultState(1), active: 'yes' }
   assert.equal(readStateAt((() => {

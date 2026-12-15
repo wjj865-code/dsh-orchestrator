@@ -3,7 +3,7 @@
 // 缩进错层不会红。这里用只看结构的极简解析器（不依赖 `yaml`，锁两条硬规则）：
 //   1. 同一父节点下的兄弟必须同列（`All mapping items must start at the same column`）；
 //   2. 标量 / 序列项不能再带子行（缩进错层的另一半表现）。
-// 再做两处 preset-tools 的 config 形状断言（deny / keep 都是字符串数组）。
+// 再断言 preset-tools 的 deny 名单、六个静态预设的工具面与 deny 锚点复用。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -111,8 +111,8 @@ const rowsWhereId = (id: string): YamlRow[] => findAll(
 test('cordis.patch.yml 整文件结构可解析（同层键同列、标量不带子行）', () => {
   const tree = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
   assert.ok(tree.children.length > 0, '整份文件必须解析出顶层节点（不能是空的）')
-  // 五个角色预设各一条 preset-tools（四个只读角色 + 助理）；执行者不收窄工具面。
-  assert.equal(rowsWhereId('preset-tools').length, 5, '助理与四个只读角色各一条 preset-tools 行')
+  // 助理、协调者各一份完整遮罩；四个受管子代理共用只挡根作用域外部工具的窄遮罩。
+  assert.equal(rowsWhereId('preset-tools').length, 6, '六个角色预设各一条 preset-tools 行')
 })
 
 test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () => {
@@ -195,7 +195,7 @@ test('协调者、探索者与执行者预设各挂一条官方 session_send_mes
   }
 })
 
-test('preset-tools 的 config 形状：deny 是非空字符串数组，五个预设都不暴露 wait_agent', () => {
+test('preset-tools 的 config 形状：deny 是非空字符串数组，六个预设都不暴露 wait_agent', () => {
   const rows = rowsWhereId('preset-tools')
   for (const row of rows) {
     const config = childOf(row, 'config')
@@ -209,34 +209,83 @@ test('preset-tools 的 config 形状：deny 是非空字符串数组，五个预
   }
 })
 
-test('只读角色的名称级边界：四个预设共用一份 deny 名单，写与 Shell 只在这里声明', () => {
-  const denyOf = (preset: string): string[] => {
-    const row = rowsWhereId(preset)[0]
-    assert.ok(row !== undefined, `缺少 ${preset}`)
-    const plugins = childOf(childOf(row, 'config') as YamlRow, 'plugins')
-    assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
-    const presetTools = findAll(plugins, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'preset-tools')[0]
-    assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
-    return listOf(childOf(presetTools, 'config') as YamlRow, 'deny')
+const presetPlugins = (preset: string): YamlRow[] => {
+  const row = rowsWhereId(preset)[0]
+  assert.ok(row !== undefined, `缺少 ${preset}`)
+  const plugins = childOf(childOf(row, 'config') as YamlRow, 'plugins')
+  assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
+  return plugins.children
+}
+
+const pluginById = (plugins: readonly YamlRow[], id: string): YamlRow | undefined =>
+  plugins.find(node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === id)
+
+const configValue = (plugin: YamlRow, key: string): string | undefined => {
+  const config = childOf(plugin, 'config')
+  const entry = config === undefined ? undefined : childOf(config, key)
+  return entry === undefined ? undefined : keyOf(entry.text)?.value
+}
+
+const MANAGED_ROOT_DENY = [
+  'exec_command', 'write_stdin', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_list',
+  'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'cua_run_code',
+  'wait_agent', 'working_directory', 'plugin_manager',
+]
+
+test('四个受管子代理统一文件/Shell 工具面：读写改齐全、按平台 Shell 后台关闭、不挂 tool-jobs，worktree 仅执行者', () => {
+  for (const preset of ['orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
+    const plugins = presetPlugins(preset)
+    const fs = pluginById(plugins, 'tool-fs')
+    assert.ok(fs !== undefined, `${preset} 缺 tool-fs`)
+    for (const key of ['read', 'write', 'edit', 'applyPatch']) {
+      assert.equal(configValue(fs, key), 'true', `${preset} tool-fs.${key}`)
+    }
+    const shells = [
+      ['tool-bash', "process.platform === 'win32'"],
+      ['tool-pwsh', "process.platform !== 'win32'"],
+    ] as const
+    for (const [id, platformCheck] of shells) {
+      const shell = pluginById(plugins, id)
+      assert.ok(shell !== undefined, `${preset} 缺 ${id}`)
+      const disabled = childOf(shell, 'disabled')
+      assert.ok(disabled !== undefined && disabled.text.includes(platformCheck), `${preset} ${id} 按平台禁用`)
+      assert.equal(configValue(shell, 'enableRunInBackground'), 'false', `${preset} ${id} 后台关闭`)
+      assert.equal(configValue(shell, 'promoteOnTimeout'), 'false', `${preset} ${id} 超时转后台关闭`)
+    }
+    assert.equal(pluginById(plugins, 'tool-jobs'), undefined, `${preset} 不挂 tool-jobs`)
+    const rootTools = pluginById(plugins, 'preset-tools')
+    assert.ok(rootTools !== undefined, `${preset} 缺 preset-tools 窄遮罩`)
+    assert.deepEqual(listOf(childOf(rootTools, 'config') as YamlRow, 'deny'), MANAGED_ROOT_DENY, `${preset} 只挡根作用域外部工具`)
+    assert.equal(pluginById(plugins, 'tool-worktree') !== undefined, preset === 'orch-executor-preset', `${preset} worktree 仅执行者`)
   }
-  const coordinator = denyOf('orch-coordinator-preset')
-  const expected = [
+})
+
+test('协调者与助理的工具行和 deny 名单原样保留', () => {
+  const coordinator = presetPlugins('orch-coordinator-preset')
+  const coordinatorTools = pluginById(coordinator, 'preset-tools')
+  assert.ok(coordinatorTools !== undefined, '协调者缺 preset-tools')
+  assert.deepEqual(listOf(childOf(coordinatorTools, 'config') as YamlRow, 'deny'), [
     'write', 'edit', 'apply_patch', 'applyPatch', 'multiedit', 'bash', 'pwsh',
     'exec_command', 'write_stdin', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_list',
     'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'cua_run_code',
     'wait_agent', 'working_directory', 'plugin_manager',
-  ]
-  for (const tool of expected) {
-    assert.ok(coordinator.includes(tool), `只读 deny 名单必须包含 ${tool}`)
+  ])
+  const assistant = presetPlugins('orch-assistant-preset')
+  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-ask-user', 'assistant', 'preset-tools'])
+  const assistantTools = pluginById(assistant, 'preset-tools')
+  assert.ok(assistantTools !== undefined, '助理缺 preset-tools')
+  assert.deepEqual(listOf(childOf(assistantTools, 'config') as YamlRow, 'deny'), [
+    'write', 'edit', 'apply_patch', 'applyPatch', 'bash', 'pwsh', 'exec_command', 'write_stdin',
+    'terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close',
+    'user_terminal_list', 'user_terminal_read', 'cua_run_code', 'wait_agent', 'orch_mode',
+    'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
+  ])
+  for (const preset of ['orch-coordinator-preset', 'orch-assistant-preset']) {
+    const plugins = presetPlugins(preset)
+    for (const id of ['tool-fs', 'tool-bash', 'tool-pwsh', 'tool-jobs', 'tool-worktree']) {
+      assert.equal(pluginById(plugins, id), undefined, `${preset} 不应挂 ${id}`)
+    }
   }
-  assert.deepEqual(denyOf('orch-explorer-preset'), coordinator, '探索者与协调者必须逐字同名单')
-  assert.deepEqual(denyOf('orch-planner-preset'), coordinator, '计划者与协调者必须逐字同名单')
-  // 验收者自己挂载 bash / pwsh，deny 只遮继承来的同名工具，不能遮掉自己挂的。
-  assert.deepEqual(denyOf('orch-verifier-preset'), coordinator.filter(tool => tool !== 'bash' && tool !== 'pwsh'))
-  // 运行期 tools.guard 不再重复名称级边界。
-  const guards = readFileSync(new URL('../../src/guards.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(guards, /COORDINATOR_PRESET\) \{/, 'guard 不应再有协调者分支')
-  assert.doesNotMatch(guards, /独立验收者禁止修改文件/, 'guard 不应再有验收者写工具分支')
 })
 
 test('协调者 persona 带技能路由：官方技能目录不会自动加载正文', () => {
