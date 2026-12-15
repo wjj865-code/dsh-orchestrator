@@ -28,7 +28,7 @@
 
 派发写会话前会检查同工作区活跃写会话（顶层会话自身或任一后代子代理在跑；`orch-explorer` / `orch-planner` / `orch-verifier` / `orch-assistant` 视为只读）。有冲突时：非 git 工作区直接拒绝并提示等活跃会话结束或改派探索者；git 工作区取近 7 日有提交且未检出到 linked worktree 的本地分支作为 worktree 基准——唯一候选自动采用，多个则返回按最新提交排序的候选并要求先用 `ask_user_question` 问用户，再用 `base_branch` 重试（此时不创建会话），显式 `base_branch` 不在候选内同样拒绝；无候选分支时从当前 HEAD 建。冲突时服务端在新建会话后调用宿主官方 `worktrees.create(agent, { name: worktree_branch, from: base_branch })` 创建 worktree 并切换该会话工作目录；若 `worktree_branch` 同名的 worktree 已存在则直接 `enter` 复用（`reused: true`）。`worktree_branch` 由模型按任务语义提供，格式 `<type>/<slug>`（type 白名单 feat/fix/docs/refactor/chore/test/perf/build/ci/style/revert，slug 小写 ASCII 连字符，如 `fix/login-retry`；同时是分支名与目录名）；省略时由宿主 worktree 服务生成。服务端不向任务插入隔离提示。
 
-`workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
+`workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`；助理实际可见的是本插件注册的两个助理工具、预设挂载的 `ask_user_question` 等工具，以及未被 deny 的根全局工具（如 `memory_*`）。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
 
 协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
 
@@ -47,7 +47,7 @@
 | `write` / `edit` / `apply_patch` | — | — | — | ✓ | — | `dsh-tool-fs` |
 | `glob` / `grep` | — | ✓ | ✓ | ✓ | ✓ | `dsh-tool-fs-search` |
 | `bash` / `pwsh` | — | — | — | ✓ | ✓ | `dsh-tool-bash` / `dsh-tool-pwsh` |
-| 终端类、`plugin_manager` | — | — | — | ✓ | — | 根作用域工具；四个只读角色用 `preset-tools` deny 遮掉，执行者不挂 `preset-tools`、按宿主实际注册原样继承 |
+| 终端类、`plugin_manager` | — | — | — | — | — | 是否注册由宿主版本与组合决定：当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，五个编排角色均不可见；四个只读角色另用 `preset-tools` deny 遮掉这些名字，执行者不挂 `preset-tools`，仅在宿主根作用域实际注册这些工具时才继承 |
 | `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | — | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
 | `web_fetch` / `web_search` | — | ✓ | ✓ | ✓ | — | `dsh-tool-web` |
 | `skill` | ✓ | — | ✓ | ✓ | — | `dsh-tool-skill` |

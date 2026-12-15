@@ -51,7 +51,7 @@ dsh-orchestrator-bundle (cordis:group)
 
 ## 助理会话
 
-`orch-assistant` 是主会话，不参与编排状态卡。本插件给它注册两个工具（另有 `ask_user_question` 等预设挂载的工具）：
+`orch-assistant` 是主会话，不参与编排状态卡。本插件给它注册两个工具（另有 `ask_user_question` 等预设挂载的工具，以及未被 deny 的根全局工具，如 `memory_*`）：
 
 - `assistant_list_workspaces`：把 `workspaceRegistry.list()` 的 `{ id, title, path }` 摊平给模型（最多 100 条），不做标题/路径匹配。
 - `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 可选 `orch-coordinator`（默认）/ `orch-explorer` / `orch-executor`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。
@@ -168,7 +168,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 | `orch-executor` | persona、agent-instructions、time-context、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`tool-skill`、`present`、`tool-session-control`、compaction |
 | `orch-verifier` | persona、agent-instructions、time-context、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、`preset-tools` deny 名单、compaction |
 
-只读靠两层声明：挂载面不提供写路径（协调者没有任何文件读写或 Shell 工具；探索者、计划者、验收者只挂只读 `tool-fs`），`preset-tools` 再用遮挡式 `deny` 过滤 Agent 的可见工具——`restrict` 在 preset scope 生效，覆盖同一 preset 其它行注册的工具（协调者的 `wait_agent` 就这样被遮掉）以及从根作用域继承来的写/Shell/终端/插件管理类工具。四个只读角色共用一份名单：协调者行是唯一真源（`&readOnlyDeny`），探索者、计划者用 YAML 锚点引用，验收者去掉自己挂载的 `bash` / `pwsh`（否则自己的 Shell 也会被遮）；`test/platform/cordis-patch-yaml.test.ts` 解析锚点并锁定差集。0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`tools.guard` 不再重复这些名字。
+只读靠两层声明：挂载面不提供写路径（协调者没有任何文件读写或 Shell 工具；探索者、计划者、验收者只挂只读 `tool-fs`），`preset-tools` 再用遮挡式 `deny` 过滤 Agent 的可见工具——`restrict` 在 preset scope 生效，覆盖同一 preset 其它行注册的工具（协调者的 `wait_agent` 就这样被遮掉）以及宿主实际在根作用域注册的写/Shell/终端/插件管理类工具。四个只读角色共用一份名单：协调者行是唯一真源（`&readOnlyDeny`），探索者、计划者用 YAML 锚点引用，验收者去掉自己挂载的 `bash` / `pwsh`（否则自己的 Shell 也会被遮）；`test/platform/cordis-patch-yaml.test.ts` 解析锚点并锁定差集。0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`tools.guard` 不再重复这些名字。
 
 ## 随包技能
 
