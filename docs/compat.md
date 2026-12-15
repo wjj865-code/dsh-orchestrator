@@ -49,7 +49,7 @@ pnpm run probe       # 真机 E2E：plan → 并行 worktree 执行 → 独立�
 | 能力 | 用途 | 缺失时 |
 |---|---|---|
 | `tools`：`register` / `guard` | `orch_mode` 注册、分支/写域硬拦、验收者命令检查 | `inject` 硬依赖，插件不激活；仅 `guard` 缺失时 warn，护栏缺失 |
-| `systemPrompt` 与 `systemPrompt.context` | 每回合状态卡 | `inject` 硬依赖；方法缺失时 warn，状态卡不注入 |
+| `systemPrompt` 与 `systemPrompt.context` | 编排状态卡（宿主每步重算整份 runtime context，首次非空或整份快照变化时追加 runtime-context 消息） | `inject` 硬依赖；方法缺失时 warn，状态卡不注入 |
 | `on`（事件）＋`tools/result`、`subagent/start`、`subagent/end` | 证据观察、汇报超时看门狗 | `on` 不可用 warn，观察器/看门狗不注册，`complete` 因无证据拒绝 |
 | `sessionController`、`workspaceRegistry` | 助理建会话/投递、指挥舱 | 对应模块 `inject` 硬依赖，不激活 |
 | `permissionPresets`、`agents`、`worktrees`、`workingDirectory`、`loader` | 完整权限、父会话反查、worktree 判定与隔离、目录投影、记忆探测 | 运行时 `ctx.get` 可选，缺失只 warn/按模块降级 |

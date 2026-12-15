@@ -50,8 +50,8 @@ sequenceDiagram
 - 会话/子代理怎样选中 preset：`sessionController.create({ agentPreset })`；`subagent({ agent_preset })` 或 tool-subagent 的 `config.agentPreset` 默认；未选且未配默认时子代理继承父 agent 当时的 preset。
 - **工具可见性三层**：
   1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell；执行者才挂 `tool-worktree`）。
-  2. 继承：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`team_task_*`、`memory_*`、终端类与插件管理类工具）；`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
-  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库 `preset-tools.ts` 只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补），名单收敛在 `cordis.patch.yml` 的 YAML 锚点 `&readOnlyDeny`：协调者行用同一名单顺带遮掉同预设 `subagent-control` 的 `wait_agent`，验收者则要从名单里去掉自己挂的 `bash` / `pwsh` 才保得住 Shell。
+  2. 继承与按 Agent 下发：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`memory_*`；终端类与插件管理类是否在根注册取决于宿主版本与组合——当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，不能从安装目录存在源码推定当前根注册）；`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 用 `AgentToolRegistry` 按 Agent 下发——根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）根及其后代子代理都可见，preset 的 `deny` 仍可遮掉（助理行就显式 deny 了 `team_task_*`）。`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
+  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库当前五条 `preset-tools` 行只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补）；实现里另保留 `allow`（兼容旧 profile 与探针）和 `keep`（仅声明与审计，当前没有预设配置它），名单收敛在 `cordis.patch.yml` 的 YAML 锚点 `&readOnlyDeny`：协调者行用同一名单顺带遮掉同预设 `subagent-control` 的 `wait_agent`，验收者则要从名单里去掉自己挂的 `bash` / `pwsh` 才保得住 Shell。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
 - 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、只读角色复用 `&readOnlyDeny`、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。
 
@@ -73,7 +73,7 @@ sequenceDiagram
 | 记录证据、失效、结果审计 | `tools/result` | emit 只读，不能阻断；监听器异常被隔离；按 `exec.agent` 过滤；本插件 `src/observer.ts` |
 | 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；非必要不用 |
 | 超时、重试、指标 | `tools/execute` | around dispatch；普通插件不用 |
-| 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
+| 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算整份 runtime context；宿主只在首次非空或整份快照相对上次保留值变化时追加一条 runtime-context 用户消息，整份内容不变不重复发送；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
 

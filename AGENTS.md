@@ -78,4 +78,4 @@ flowchart TD
 - [ ] 缺少 `tools.guard`、`on` 或 `systemPrompt` 时，只验证不崩溃且明确说明降级，不模拟成功。
 - [ ] 重构时只解除测试对实现细节的依赖，不删除行为断言、不放宽错误文案要求、不跳过用例。
 - [ ] 不新增 `test.skip`、`test.only` 或 TODO 占位；报告中列出未覆盖的路径。
-- [ ] 每个阶段结束时运行全量 `pnpm test`，其中 `pretest` 包含全部静态检查。
+- [ ] 每个阶段结束时运行全量 `pnpm test`，其中 `pretest` 依次运行 typecheck、构建与 client 语法检查、check:metrics、check:boundaries、check:contracts、check:docs、check:docrefs；`check:version` 不在 pretest 内，由 `pnpm run check:version` 或 `prepublishOnly` 单独覆盖。
