@@ -1,6 +1,6 @@
 # dsh-orchestrator · 开发指南
 
-[开发标准](docs/DEVELOPMENT-STANDARDS.md) · [测试与真机验证](docs/testing.md) · [架构设计](docs/ARCHITECTURE.md) · [用户首页](README.md)
+[开发标准](docs/DEVELOPMENT-STANDARDS.md) · [DSH 内置机制与 Hook](docs/DSH-BUILTINS.md) · [路线图](docs/ROADMAP.md) · [测试与真机验证](docs/testing.md) · [架构设计](docs/ARCHITECTURE.md) · [用户首页](README.md)
 
 dsh-orchestrator 让多个 AI 在 DSH 里分工完成同一个开发任务。用户在一个会话里提需求、看结果，不必在多个对话之间传话。
 

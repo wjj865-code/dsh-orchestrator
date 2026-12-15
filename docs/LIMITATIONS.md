@@ -16,6 +16,7 @@
 - `apply_patch` 只从补丁头的 `*** … File:` 行提取目标；没有该头的补丁拿不到路径，主分支保护与写域都不生效。
 - guard 只看当前入参；一次工具调用里批量改多个文件时，每个目标都应出现在入参中，否则判定不完整。
 - 只读角色不挂写工具、`preset-tools` 遮掉已知名字，都是**预设层事实**，不是权限锁。第三方插件在根作用域注册了名单外的新工具名，或用户自行改 profile 加工具，它仍会出现在只读角色面前；`tools.guard` 不再兜底拦名字。
+- 角色判定（`src/guards.ts` 的 `presetOf`、看门狗）读 `session.header.agentPreset` 这一创建时值；若空白会话被复用并切换了 preset（写 `agent-preset/selected` 事件），护栏与看门狗可能仍按旧 preset 判定。当前助理新建会话后立即投递，不触发空白切换路径；改用 `agentPreset` 投影 / `presetForSession` 前需补行为测试。
 
 ## 证据门禁
 
@@ -37,7 +38,7 @@
 
 - 子代理、任务板、worktree、技能、文件与 Shell 工具全部来自官方插件。某个官方插件被裁掉或版本不兼容时，对应能力直接消失；本插件没有替代实现。
 - `team_task_*` 需要官方 `dsh-agent-team`。Team 未启用时协调者没有任务板，只能靠 `subagent` 直接派活。
-- worktree 工具只在执行者预设挂载（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`），目录固定为 `<repo>/.agents/worktrees`。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
+- worktree 工具只在执行者预设挂载（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`），本包配置的目录为 `<repo>/.agents/worktrees`（宿主可改 worktree 行的 `directory`）。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
 - 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。
 
 ## 助理与会话入口
@@ -46,7 +47,7 @@
 - 完整权限只在**新建**协调者会话时设置，复用已有会话沿用其当前权限；手动新建的协调者会话也是默认权限，需要在会话权限里自行切到 `danger-full-access`。
 - 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。执行者仍受 `tools.guard` 的主分支保护与写域限制约束。
 - 助理只判断「哪个工作区、复用还是新建、要不要问用户」，不做任务拆解；任务图仍归协调者与官方 Team 板。
-- 同工作区写冲突只在派发时检查一次。`agents` 服务缺失时跳过检查（保持旧行为）；git 不可用导致分支列表读不到、或宿主缺官方 `worktrees` 服务时拒绝派发。新会话的 worktree 由服务端在创建后调用官方 worktree 服务建立并切换工作目录；worktree 创建失败时会话已创建但不会投递任务，需要带 `reuse_session_id` 重试或手动处理。冲突判定读的是会话创建时的 `header.cwd`（进入 worktree 不改变它），已进入 worktree 的会话仍算在原工作区名下。
+- 同工作区写冲突只在派发时检查一次。`agents` 服务缺失时跳过检查（保持旧行为）；git 不可用导致分支列表读不到、或宿主缺官方 `worktrees` 服务时拒绝派发。新会话的 worktree 由服务端在创建后调用官方 worktree 服务建立并切换工作目录；worktree 创建失败时会话已创建但不会投递任务，需要带 `reuse_session_id` 重试或手动处理。冲突判定读的是会话创建时的 `header.cwd`（进入 worktree 不改变它），已进入 worktree 的会话仍算在原工作区名下。这套派发期冲突逻辑是[开发标准 §2.3](DEVELOPMENT-STANDARDS.md#23-判例worktree-隔离下沉回官方工具v181-过重)记录的过重判例，目标形态改为执行者经官方 `enter_worktree({ name, from })` 隔离；迁移前以本条为准。
 - 左栏「主会话」只在浏览器 `localStorage` 记一个会话 id。换浏览器、清缓存或另一端打开时，会查找「指挥舱」工作区并重建助理会话；记录失效但对应会话仍在时，旧会话不会被识别。
 - 「指挥舱」是全局固定目录（`~/.dsh/state/orchestrator/workspace`），所有主会话共用；服务端启动时登记，登记失败只 `warn`，此时左栏显示重试提示，不会回落到当前会话 cwd。
 - 投递走宿主远程门面 `prompt(request, AbortSignal)`，来源显示为 `user`，不是 agent relay；候选更重的 `resolveAgent` + `agent.steer` 需要自行构造消息，本版不采用。
@@ -60,7 +61,7 @@
 
 ## 平台与 Windows
 
-- worktree 路径是 `<repo>/.agents/worktrees/<name>`。Windows 长路径、杀毒软件句柄与文件锁可能导致建树或清理失败；失败由官方 worktree 插件报错。并发 `git` 写操作会争 `.git` 锁；多个 worktree 各自提交时可能偶发锁冲突，需要重试或串行。
+- 本包配置的 worktree 路径是 `<repo>/.agents/worktrees/<name>`（`directory` 可被宿主配置）。Windows 长路径、杀毒软件句柄与文件锁可能导致建树或清理失败；失败由官方 worktree 插件报错。并发 `git` 写操作会争 `.git` 锁；多个 worktree 各自提交时可能偶发锁冲突，需要重试或串行。
 - `bash` 与 `pwsh` 按平台二选一挂载（Windows 只有 `pwsh`）。验收者的危险命令正则同时覆盖两种语法，但只按文本匹配。
 - `workspace-write` 的 Windows ACL 受限令牌会拒绝命名管道和管道 stdio：tsgo 的 `\\.\pipe\tsgo-sync-*` 报 `Access is denied`，`child_process.spawn(..., { stdio: 'pipe' })` 报 `EPERM`。这类失败是环境限制，不是代码回归；切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access`）或在本地终端重跑，再复验。
 - 状态文件与证据日志写在仓库内，会被某些工具链的 watcher 观察到；建议加入 `.gitignore`。
