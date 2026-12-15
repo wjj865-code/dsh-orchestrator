@@ -4,7 +4,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { brandId, workingDirectoryOf, type Context, type HostTool, type HostToolOutput, type HostWorkspace } from './context.ts'
+import { workingDirectoryOf, type Context, type HostTool, type HostToolOutput } from './context.ts'
 import { cwdOf } from './guards.ts'
 
 const DAY_MS = 86_400_000
@@ -46,19 +46,13 @@ const registryOf = (ctx: Context): Context['workspaceRegistry'] | undefined => {
 
 const lookupWorkspace = (ctx: Context, workspaceId: string): Resolved => {
   const registry = registryOf(ctx)
-  if (registry === undefined || registry === null) {
+  const list = registry === undefined || registry === null ? undefined : Reflect.get(registry, 'list')
+  if (typeof list !== 'function') {
     return { kind: 'error', message: '宿主 workspaceRegistry 不可用，无法按 workspace_id 查找工作区；请改用 workspace_path 指定路径。' }
-  }
-  const list = Reflect.get(registry, 'list')
-  const get = Reflect.get(registry, 'get')
-  if (typeof list !== 'function' && typeof get !== 'function') {
-    return { kind: 'error', message: '宿主 workspaceRegistry 不支持按 id 查询，无法解析 workspace_id；请改用 workspace_path 指定路径。' }
   }
   let row: unknown
   try {
-    row = typeof list === 'function'
-      ? list.call(registry).find((item: unknown) => fieldOf(item, 'id') === workspaceId)
-      : get.call(registry, brandId<HostWorkspace['id']>(workspaceId))
+    row = list.call(registry).find((item: unknown) => fieldOf(item, 'id') === workspaceId)
   } catch (error) {
     return { kind: 'error', message: `读取工作区列表失败：${error instanceof Error ? error.message : String(error)}` }
   }

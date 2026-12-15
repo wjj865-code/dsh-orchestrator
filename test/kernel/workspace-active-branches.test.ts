@@ -236,7 +236,7 @@ test('workspace_path：绝对路径、相对会话有效 cwd（workingDirectory 
   assert.equal(defaultEffectiveCwd.workspace, expectedWorkspace)
 })
 
-test('workspace_id：仅 list 的 registry 可查；未知 id、registry 缺失或 ctx.get 缺失都返回可读错误，路径调用不受影响', async t => {
+test('workspace_id：经 registry.list 查询；未知 id、registry 缺失或 ctx.get 缺失都返回可读错误，路径调用不受影响', async t => {
   const repo = tempDir(t)
   initRepo(repo)
   commit(repo, 'main-work', NOW - 30 * 60_000)
@@ -258,12 +258,9 @@ test('workspace_id：仅 list 的 registry 可查；未知 id、registry 缺失�
   const byPath = parseOutput(await noRegistry({ workspace_path: repo }))
   assert.equal(byPath.workspace, normalized(repo))
 
-  const getFailures: string[] = []
-  const bareTool = createActiveBranchesTool(asContext({}), { now: () => NOW })
   const bareCall = async (args: unknown): Promise<string> =>
-    String(await bareTool.execute(args, { agent: undefined } as unknown as ToolRunContext))
-  getFailures.push(await bareCall({ workspace_id: 'ws-one' }))
-  assert.match(getFailures[0] ?? '', /workspaceRegistry 不可用/)
+    String(await createActiveBranchesTool(asContext({}), { now: () => NOW }).execute(args, { agent: undefined } as unknown as ToolRunContext))
+  assert.match(await bareCall({ workspace_id: 'ws-one' }), /workspaceRegistry 不可用/)
   const barePath = parseOutput(await bareCall({ workspace_path: repo }))
   assert.equal(barePath.workspace, normalized(repo))
 })

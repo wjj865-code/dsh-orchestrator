@@ -220,8 +220,6 @@ export const isDestructiveShell = (command: string): boolean =>
     return target !== undefined && !target.startsWith('&') && target !== '/dev/null' && target.toUpperCase() !== 'NUL'
   })
 
-const deny = (message: string): string => message
-
 /**
  * 单次工具执行的前置判定。返回字符串即拒绝（作为工具错误展示），undefined 放行。
  * options 仅供单测注入夹具；生产路径从入参与状态文件推导。
@@ -246,7 +244,7 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   if (preset === VERIFIER_PRESET && SHELL_TOOLS.has(name)) {
     const command = commandOf(exec.arguments) ?? ''
     if (isDestructiveShell(command)) {
-      return deny('独立验收者只允许读命令与测试/类型检查；禁止写仓、提交、推送、删除或重定向写文件。')
+      return '独立验收者只允许读命令与测试/类型检查；禁止写仓、提交、推送、删除或重定向写文件。'
     }
     return undefined
   }
@@ -259,17 +257,17 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
     if (config.protectDefaultBranch) {
       // 补丁有内容却提取不到任何目标（畸形/未来语法）：git 工作区内 fail-closed；空 patch 与非 git 目录不误伤。
       if (patchInfo !== undefined && patchInfo.paths.length === 0 && patchInfo.unresolved && existsSync(join(findRepoRoot(cwd), '.git'))) {
-        return deny('无法从补丁中解析出任何写入目标（补丁格式畸形或不受支持），不能直接执行。请检查补丁格式；或先调用 worktree 工具进入独立 worktree 再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）。')
+        return '无法从补丁中解析出任何写入目标（补丁格式畸形或不受支持），不能直接执行。请检查补丁格式；或先调用 worktree 工具进入独立 worktree 再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）。'
       }
       for (const target of codeTargets) {
         const repo = findRepoRoot(dirname(target.resolved))
         const branch = options.branch === undefined ? branchOf(repo) : options.branch
         if (branch !== undefined && DEFAULT_BRANCHES.has(branch)) {
-          return deny(`当前在受保护分支 ${branch} 上修改文件（目标：${target.raw}）。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）；状态与报告请写 .dsh-orch/。`)
+          return `当前在受保护分支 ${branch} 上修改文件（目标：${target.raw}）。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）；状态与报告请写 .dsh-orch/。`
         }
         // 属于 git 仓库但无法解析当前分支（detached HEAD、HEAD 缺失或损坏）时 fail-closed；非 git 目录保持原行为。
         if (branch === undefined && options.branch === undefined && existsSync(join(repo, '.git'))) {
-          return deny(`无法判定目标 ${target.raw} 所在仓库的当前分支（detached HEAD 或 HEAD 不可读），不能直接修改默认检出。请先调用 worktree 工具进入独立 worktree 再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree），或切回工作分支；状态与报告请写 .dsh-orch/。`)
+          return `无法判定目标 ${target.raw} 所在仓库的当前分支（detached HEAD 或 HEAD 不可读），不能直接修改默认检出。请先调用 worktree 工具进入独立 worktree 再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree），或切回工作分支；状态与报告请写 .dsh-orch/。`
         }
       }
     }
@@ -278,7 +276,7 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
       if (hasScope) {
         const outside = codeTargets.filter(target => !withinAnyScope(state, preset, agentId, target.absolute))
         if (outside.length > 0) {
-          return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在编排写域（orch_mode scope 登记）内。只改分配给你的文件。`)
+          return `写域越界：${outside.map(target => target.raw).join('、')} 不在编排写域（orch_mode scope 登记）内。只改分配给你的文件。`
         }
       }
     }

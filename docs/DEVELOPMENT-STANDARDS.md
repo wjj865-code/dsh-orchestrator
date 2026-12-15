@@ -55,7 +55,7 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 - **base 由用户选择**：唯一活跃候选可采用；多个候选或不确定先问用户，用户指定优先；官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
 - **通用只读工具（M1.1）**：根作用域 `workspace_active_branches`（`src/worktree.ts` 的 `createActiveBranchesTool`）：`workspace_id?` / `workspace_path?` / `days?`（1–365 默认 7）；`workspace_path` 绝对或相对当前会话有效 cwd（都不传用有效 cwd），id+path 同时传按规范化绝对路径严格相等；`workspaceRegistry` 经 `ctx.get` 可选。只列近窗口本地 `refs/heads`（含边界），按最后提交降序并列按名称升序；第一块主检出分支不带 `worktreePath`，linked worktree 分支带路径且不排除；最多 50 条带 `truncated`；错误返回可读中文文本；不写状态，六个预设可见且不在任何 deny 名单。
 - **强制力兜底（D1②）与兼容（D3）**：`guard` 对执行者写工具始终启用主分支保护，只看 `protectDefaultBranch`（默认 true，显式 false 才放行）；逐目标判分支，detached HEAD / HEAD 不可读 fail-closed（非 git 不误伤）；`.dsh-orch/` 仅豁免仓库根/worktree 根（嵌套不豁免）；写域校验仍只在 `state.active` 时生效。`state.requireWorktreeOnParallel` 是废弃持久化兼容位（schema 保留读旧 state，但 `start`/`cancel` 不更新、`orch_mode status` 不返回、不驱动 guard）。`worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段已移除，strict schema 拒绝旧字段。
-- **验收**：`pnpm test` 211/211、`pnpm run probe` PASS；`NATIVE_TOOL_MENTIONS` 已加入 `workspace_active_branches`，契约/度量基线已更新；新增行为测试让断言数 705→943（未登记 rewrite-removed）。
+- **验收**：`pnpm test` 211/211、`pnpm run probe` PASS；`NATIVE_TOOL_MENTIONS` 已加入 `workspace_active_branches`，契约/度量基线已更新；有效断言 705→943（raw 863 + ledger `rewrite-removed` 80）。
 ### 2.4 插件依赖与加载
 
 - 依赖官方插件时优先复用宿主共享服务，在根作用域补一行，不加 `isolate`；共享服务（`tools` / `agents` / `subagents` / `systemPrompt` / `worktrees` / `agentTeams`）重复注册同名 service 会让整行激活失败。细节见 [DSH-BUILTINS 的依赖与加载](DSH-BUILTINS.md#依赖与加载)。
