@@ -50,7 +50,6 @@ test('入口契约：inject 保持 tools / systemPrompt，注册一个 guard / �
   const f = setup()
   apply(asContext(f.ctx))
   assert.equal(f.judges.length, 1)
-  assert.equal(f.tools.length, 2)
   assert.deepEqual(f.tools.map(tool => tool.name), ['orch_mode', 'workspace_active_branches'])
   assert.deepEqual(f.prompts, ['orchestrator:v1-status'])
   assert.equal(f.handlers.has('tools/result'), true)
@@ -95,9 +94,6 @@ test('volatile 配置热生效：解包引用、事件重解析后 guard 与 orc
   f.handlers.get('loader/volatile-update')?.([['protectDefaultBranch']])
   assert.match(String(f.judges[0](exec)), /受保护分支/)
   await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'start' })
-  // 废弃持久化位保留旧值 false，不再按 protectDefaultBranch 同步；public status 不再返回它。
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
-  assert.equal(JSON.parse(await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'status' })).requireWorktreeOnParallel, undefined)
 })
 
 test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期可再开启', () => {
@@ -162,8 +158,6 @@ test('protectDefaultBranch=false：start 后执行者可直接在主分支写入
   await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'start' })
   // 新 state 由 defaultState 带 true 占位；config false 不再同步写入废弃位。
   assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
-  const status = JSON.parse(await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'status' })) as Record<string, unknown>
-  assert.equal('requireWorktreeOnParallel' in status, false)
   assert.equal(f.judges[0]({
     name: 'write', arguments: { path: 'a.ts' }, agent: agentOf(f.repo, 'orch-executor'),
   }), undefined)

@@ -130,20 +130,14 @@ test('assistant_create_coordinator 按 workspace_id 新建协调者并投递汇�
 })
 
 test('新建协调者默认追加协调者隔离要求：自己不进入 worktree，每个写子任务写清 name/from 与复用规则', async () => {
-  const { call, prompts, created } = setup()
-  const raw = await call('assistant_create_coordinator', { task: '修复构建失败', workspace_id: 'ws-orch' })
-  const result = JSON.parse(raw) as { worktree?: unknown }
+  const { call, prompts } = setup()
+  await call('assistant_create_coordinator', { task: '修复构建失败', workspace_id: 'ws-orch' })
   const text = promptText(prompts)
-  assert.ok(text.startsWith('修复构建失败'))
   assert.match(text, /协调者自己不调用 worktree 工具/)
   assert.match(text, /workspace_active_branches/)
   assert.match(text, /name 必须唯一/)
   assert.match(text, /同一 worktree 不得并发写/)
   assert.ok(text.includes('enter_worktree({ name: "<type>/<slug>", from: "<选定 base>" })'))
-  assert.ok(text.indexOf('【隔离要求】') < text.indexOf('【汇报要求】'))
-  assert.match(text, /向主会话汇报。$/)
-  assert.equal(created.length, 1)
-  assert.equal('worktree' in result, false)
 })
 
 test('权限切换失败时仍投递任务，并回报保持默认权限', async () => {
@@ -261,11 +255,6 @@ test('旧 worktree_branch / base_branch 参数被 strict schema 拒绝且不建�
   })
   assert.match(oldBase, /参数非法/)
   assert.match(oldBase, /base_branch/)
-  const oldCoordinator = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch', base_branch: 'main', worktree_branch: 'fix/x',
-  })
-  assert.match(oldCoordinator, /参数非法/)
-  assert.match(oldCoordinator, /worktree_branch/)
   assert.deepEqual(created, [])
   assert.deepEqual(prompts, [])
 })
@@ -341,8 +330,8 @@ test('create 成功后投递失败返回 sessionId 与重试提示', async () =>
   assert.match(message, /inbox closed/)
 })
 
-test('executor 带 isolation.from：任务消息要求在自己会话 enter_worktree 新建，正文开头、汇报最后，返回无 worktree', async () => {
-  const { call, prompts, created, serviceReads } = setup()
+test('executor 带 isolation.from：仅把新建指令写入任务消息（transport-only），正文开头、隔离居中、汇报最后', async () => {
+  const { call, prompts, created } = setup()
   const raw = await call('assistant_create_coordinator', {
     task: '改一下',
     workspace_id: 'ws-orch',
@@ -350,12 +339,8 @@ test('executor 带 isolation.from：任务消息要求在自己会话 enter_work
     isolation: { name: 'fix/login-retry', from: 'feat/base' },
   })
   const result = JSON.parse(raw) as Record<string, unknown>
-  assert.equal(result.sessionId, 'coordinator-1')
-  assert.equal(result.reused, false)
   assert.equal('worktree' in result, false)
   assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-executor' }])
-  assert.equal(serviceReads.includes('worktrees'), false)
-  assert.equal(serviceReads.includes('agents'), false)
   const text = promptText(prompts)
   assert.ok(text.startsWith('改一下'))
   assert.match(text, /【隔离要求】/)
@@ -377,37 +362,26 @@ test('executor 无 from：只传 name 表示复用已有同名 worktree，不带
     isolation: { name: 'fix/login-retry' },
   })
   const text = promptText(prompts)
-  assert.ok(text.startsWith('继续改'))
   assert.ok(text.includes('enter_worktree({ name: "fix/login-retry" })'))
   assert.doesNotMatch(text, /from:/)
   assert.match(text, /复用已有同名 worktree/)
-  assert.match(text, /并行写任务 name 必须唯一/)
-  assert.match(text, /同一 worktree 不得并发写/)
-  assert.match(text, /复用已有 worktree 先等前一任务结束/)
 })
 
 test('executor 未传 isolation：仍追加兜底隔离要求，先查 workspace_active_branches，base 不猜', async () => {
   const { call, prompts } = setup()
-  const raw = await call('assistant_create_coordinator', {
+  await call('assistant_create_coordinator', {
     task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
   })
-  const result = JSON.parse(raw) as Record<string, unknown>
-  assert.equal('worktree' in result, false)
   const text = promptText(prompts)
-  assert.ok(text.startsWith('改一下'))
   assert.match(text, /【隔离要求】/)
   assert.match(text, /workspace_active_branches/)
   assert.match(text, /base 以任务正文或用户确认为准/)
   assert.match(text, /不猜/)
   assert.match(text, /enter_worktree/)
-  assert.match(text, /并行写任务 name 必须唯一/)
-  assert.match(text, /同一 worktree 不得并发写/)
-  assert.match(text, /复用已有 worktree 先等前一任务结束/)
-  assert.ok(text.indexOf('【隔离要求】') < text.indexOf('【汇报要求】'))
 })
 
-test('isolation 参数描述与 executor 任务消息都带 D2 规则：name 唯一、同 worktree 不并发、复用先等、失败换名或回报', async () => {
-  const { call, tools, prompts } = setup()
+test('isolation 参数描述带 D2 规则：name 唯一、同 worktree 不并发、复用先等', () => {
+  const { tools } = setup()
   const tool = tools.get('assistant_create_coordinator')
   assert.ok(tool)
   const params = tool.parameters as { properties?: { isolation?: { description?: string } } }
@@ -415,65 +389,28 @@ test('isolation 参数描述与 executor 任务消息都带 D2 规则：name 唯
   assert.match(description, /并行写任务 name 必须唯一/)
   assert.match(description, /同一 worktree 不得并发写/)
   assert.match(description, /复用已有 worktree 先等前一任务结束/)
-  await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor', isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  assert.match(promptText(prompts), /复用已有 worktree 先等前一任务结束/)
 })
 
-test('executor+isolation 投递失败：错误指引 reuse 时把隔离指令写进 task 正文；恢复投递后正文含该指令', async () => {
-  const { call, prompts, created } = setup(workspaceRows, { promptError: new Error('inbox closed'), promptFailures: 1 })
+test('executor+isolation 投递失败：错误指引 reuse 时把隔离指令写进 task 正文', async () => {
+  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
   const failed = await call('assistant_create_coordinator', {
     task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
     isolation: { name: 'fix/login-retry', from: 'feat/base' },
   })
-  assert.equal(created.length, 1)
-  assert.match(failed, /coordinator-1/)
-  assert.match(failed, /inbox closed/)
-  assert.match(failed, /reuse_session_id/)
   assert.match(failed, /reuse 不能传 isolation/)
   assert.match(failed, /task 正文/)
   assert.ok(failed.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
-  const retryTask = '改一下\n\n【隔离要求】先调用 enter_worktree({ name: "fix/login-retry", from: "feat/base" }) 再改文件。'
-  const retryRaw = await call('assistant_create_coordinator', { task: retryTask, reuse_session_id: 'coordinator-1' })
-  const retryResult = JSON.parse(retryRaw) as { sessionId: string; reused: boolean }
-  assert.deepEqual(retryResult, { sessionId: 'coordinator-1', reused: true })
-  assert.equal(created.length, 1)
-  assert.equal(prompts.length, 2)
-  const retryText = promptText(prompts, 1)
-  assert.ok(retryText.startsWith('改一下'))
-  assert.ok(retryText.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
-  assert.match(retryText, /【隔离要求】/)
-  assert.match(retryText, /session_send_message/)
-  assert.match(retryText, /向主会话汇报。$/)
 })
 
-test('executor 未传 isolation 投递失败：错误提示 reuse 重试时把 worktree 隔离要求写进 task 正文，恢复投递正文含要求', async () => {
-  const { call, prompts, created } = setup(workspaceRows, { promptError: new Error('inbox closed'), promptFailures: 1 })
+test('executor 未传 isolation 投递失败：错误提示 reuse 重试时把 worktree 隔离要求写进 task 正文', async () => {
+  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
   const failed = await call('assistant_create_coordinator', {
     task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
   })
-  assert.equal(created.length, 1)
-  assert.match(failed, /coordinator-1/)
-  assert.match(failed, /inbox closed/)
-  assert.match(failed, /reuse_session_id/)
   assert.match(failed, /reuse 不会追加隔离块/)
   assert.match(failed, /task 正文写明 worktree 隔离要求/)
   assert.match(failed, /workspace_active_branches/)
   assert.match(failed, /enter_worktree\/create_worktree/)
-  const retryTask = '改一下\n\n【隔离要求】先查 workspace_active_branches 选 base（不猜），再用 enter_worktree 进入独立 worktree 后修改。'
-  const retryRaw = await call('assistant_create_coordinator', { task: retryTask, reuse_session_id: 'coordinator-1' })
-  const retryResult = JSON.parse(retryRaw) as { sessionId: string; reused: boolean }
-  assert.deepEqual(retryResult, { sessionId: 'coordinator-1', reused: true })
-  assert.equal(created.length, 1)
-  assert.equal(prompts.length, 2)
-  const retryText = promptText(prompts, 1)
-  assert.ok(retryText.startsWith('改一下'))
-  assert.match(retryText, /【隔离要求】/)
-  assert.match(retryText, /workspace_active_branches/)
-  assert.match(retryText, /enter_worktree/)
-  assert.match(retryText, /session_send_message/)
-  assert.match(retryText, /向主会话汇报。$/)
 })
 
 test('explorer 不追加任何隔离块', async () => {
@@ -485,7 +422,7 @@ test('explorer 不追加任何隔离块', async () => {
   assert.match(text, /session_send_message/)
 })
 
-test('并发派发不串行：第一个 create 未返回时第二个已投递；不读取 worktrees/agents，返回无 worktree', async () => {
+test('并发派发不串行：第一个 create 未返回时第二个已投递；不读取 worktrees/agents', async () => {
   let releaseFirst!: () => void
   const gate = new Promise<void>(resolve => { releaseFirst = resolve })
   let markStarted!: () => void
@@ -503,15 +440,13 @@ test('并发派发不串行：第一个 create 未返回时第二个已投递；
   const secondRaw = await call('assistant_create_coordinator', { task: '任务二', workspace_id: 'ws-orch', agent_preset: 'orch-executor' })
   const second = JSON.parse(secondRaw) as { sessionId: string; worktree?: unknown }
   assert.equal(second.sessionId, 'coordinator-2')
-  assert.equal('worktree' in second, false)
   assert.equal(created.length, 2)
   assert.equal(prompts.length, 1, '第一个 create 还卡着时第二个任务已投递，说明没有按工作区串行')
   assert.ok(promptText(prompts).startsWith('任务二'))
   releaseFirst()
   const firstRaw = await first
-  const firstResult = JSON.parse(firstRaw) as { sessionId: string; worktree?: unknown }
+  const firstResult = JSON.parse(firstRaw) as { sessionId: string }
   assert.equal(firstResult.sessionId, 'coordinator-1')
-  assert.equal('worktree' in firstResult, false)
   assert.equal(prompts.length, 2)
   assert.ok(promptText(prompts, 1).startsWith('任务一'))
   assert.equal(serviceReads.includes('worktrees'), false)

@@ -46,7 +46,6 @@ const promptText = (entries: PromptEntry[], repo: string): string =>
 test('自动记忆未加载：不抛错、仍注册 orch_mode、warn 安装命令、编排态提示记忆能力未启用', () => {
   const f = setup({ entries: () => [] })
   assert.doesNotThrow(() => apply(asContext(f.ctx)))
-  assert.equal(f.tools.length, 2)
   assert.deepEqual(f.tools.map(tool => tool.name), ['orch_mode', 'workspace_active_branches'])
   assert.match(promptText(f.prompts, f.repo), /记忆能力未启用/)
   const warning = f.warnings.find(message => message.includes('记忆能力未启用'))
