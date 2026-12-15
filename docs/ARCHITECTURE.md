@@ -191,6 +191,6 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 ## 官方依赖的加载与降级
 
-- 共享宿主服务在根作用域补位，不加 `isolate`；用户已装同名插件时跳过本插件的行：`orch-worktree-service` 用 `ctx.loader.entries()` 在组合阶段判断（不能查 `ctx.get('worktrees')`：同级行并发激活，服务可能尚未注册）；`orch-auto-memory` 用「已有行跳过 + `createRequire(baseUrl)` 可解析才启用」，缺失时本插件照常加载，只在状态卡提示记忆未启用（`src/auto-memory.ts`）。
+- 共享宿主服务在根作用域补位，不加 `isolate`；用户已装同名插件时跳过本插件的行：`orch-worktree-service` 用 `ctx.loader.entries()` 在组合阶段判断（不能查 `ctx.get('worktrees')`：同级行并发激活，服务可能尚未注册）；`orch-auto-memory` 用「已有行跳过 + `createRequire(baseUrl)` 可解析才启用」，缺失时本插件照常加载，只在状态卡提示记忆未启用（`src/auto-memory.ts`）。`orch-auto-memory` 激活时若发现任一记忆工具已被其他插件注册，薄包装入口会回滚本次已注册工具并跳过整个插件（零工具、零面板路由、零监听），不做逐工具降级（`src/auto-memory-plugin.ts`）。
 - 硬依赖进 `inject`（根 `tools` / `systemPrompt`；助理 `tools` / `sessionController` / `workspaceRegistry`；指挥舱 `workspaceRegistry`）；可选增强走 `ctx.get`：`agents`、`worktrees`、`workingDirectory`、`permissionPresets`、`loader` 缺失或失败只 `warn` 降级，对应工具或能力可能缺席，但插件不崩。
 - `!!js` 求值、重复 service、预设内 `isolate`、手动排障与测试覆盖见 [DSH-BUILTINS 的依赖与加载](DSH-BUILTINS.md#依赖与加载)。

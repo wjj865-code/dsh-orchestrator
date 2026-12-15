@@ -11,7 +11,7 @@
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）与 skills/planner（plan-protocol）
-//      - 自动记忆：loader 里只有 orch-auto-memory 一行 dsh-auto-memory；协调者具备 memory_search/read/write/list/delete/prune
+//      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
 //      - orch-explorer 工具面：零写工具、零 Shell
 //      - orch-planner 工具面：零写工具、零 Shell，含只读文件族与 skills/planner
 //      - orch-executor 工具面：含 write/edit + worktree 工具（0.3.0+ enter_worktree / 0.2.x create_worktree）
@@ -283,7 +283,7 @@ export function apply(ctx) {
       const autoMemoryEntries = (() => {
         try {
           const entries = Array.from(ctx.loader.entries())
-          return entries.filter(entry => entry?.options?.name === 'dsh-auto-memory').map(entry => entry.options?.id ?? '(no id)')
+          return entries.filter(entry => entry?.options?.name === '@wjj865-code/dsh-orchestrator/auto-memory').map(entry => entry.options?.id ?? '(no id)')
         } catch (err) {
           return 'error: ' + (err?.message ?? String(err))
         }
@@ -326,11 +326,11 @@ export function apply(ctx) {
       }
       report.checks.memory = { autoMemoryEntries, memoryTools: report.checks.coordinator.memoryTools }
       if (!Array.isArray(autoMemoryEntries)) {
-        report.errors.push('cannot inspect loader entries for dsh-auto-memory: ' + autoMemoryEntries)
+        report.errors.push('cannot inspect loader entries for auto-memory wrapper: ' + autoMemoryEntries)
       } else if (autoMemoryEntries.length !== 1) {
-        report.errors.push('expected exactly one dsh-auto-memory loader entry, got ' + JSON.stringify(autoMemoryEntries))
+        report.errors.push('expected exactly one auto-memory wrapper loader entry, got ' + JSON.stringify(autoMemoryEntries))
       } else if (autoMemoryEntries[0] !== 'orch-auto-memory') {
-        report.errors.push('dsh-auto-memory should come from orch-auto-memory, got ' + JSON.stringify(autoMemoryEntries))
+        report.errors.push('auto-memory wrapper should come from orch-auto-memory, got ' + JSON.stringify(autoMemoryEntries))
       }
       if (missingMemoryTools.length > 0) {
         report.errors.push('coordinator missing memory tools: ' + missingMemoryTools.join(', '))

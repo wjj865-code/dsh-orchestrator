@@ -8,6 +8,7 @@
   "exports": {
     ".": "./lib/src/index.js",
     "./assistant": "./lib/src/assistant.js",
+    "./auto-memory": "./lib/src/auto-memory-plugin.js",
     "./cabin": "./lib/src/cabin.js",
     "./client": "./dist/client.js",
     "./preset-tools": "./lib/preset-tools.js",

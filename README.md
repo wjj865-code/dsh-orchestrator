@@ -52,6 +52,10 @@ DSH 本身就能让多个 AI 一起工作，也有团队任务板。这个插件
 - 旧任务记录不会自动导入，也不会被删除。需要查看旧记录时，仍要使用 `0.55.x`。
 - 新开任务时，从「主会话」或项目里的 `orch-coordinator` 会话开始。旧版预设和任务命令不再可用。
 
+## 已知现象
+
+同时安装带官方 forge bundle 的 DSH 时，插件页可能出现 `service "worktrees" has been registered at ...`，对应行会一直显示 failed，但 worktree 功能仍可用。这是已知的共存现象，不影响使用。
+
 ## 需要更多帮助？
 
 - [配置选项](docs/CONFIG.md) · [权限、工作区和已知限制](docs/LIMITATIONS.md) · [版本更新记录](CHANGELOG.md)

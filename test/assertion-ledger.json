@@ -1,4 +1,25 @@
 {
   "version": 1,
-  "entries": []
+  "entries": [
+    {
+      "removed": {
+        "file": "test/kernel/auto-memory-degrade.test.ts",
+        "line": 153,
+        "count": 8,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "重复证明：fakeHost 的 root 文案单冲突用例与同文件真实 Cordis + ToolsService 的 memory_read 冲突用例同场景；真实用例已覆盖回滚、零工具零路由、单条跳过 warn、fiber ACTIVE、第三方工具保留与卸载。fakeHost 只保留真实宿主不易构造的 scope 文案与最后工具全量回滚。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/auto-memory-degrade.test.ts",
+        "line": 179,
+        "count": 7,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "重复证明：多冲突用例验证的首个冲突即中止与单条跳过 warn 已由真实 Cordis 的 memory_read 冲突用例覆盖（只剩第三方工具、零路由、单条 warn）；attempted.length===1 还绑定 dsh-auto-memory 的注册顺序，改为由 scope 文案的最后工具用例证明 6 个已注册工具全部回滚。"
+    }
+  ]
 }
