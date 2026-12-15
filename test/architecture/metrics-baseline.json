@@ -7,19 +7,19 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 12,
-    "totalLines": 1755,
-    "codeLines": 1496,
-    "commentLines": 93,
-    "blankLines": 166,
-    "astStatements": 1118
+    "files": 11,
+    "totalLines": 1843,
+    "codeLines": 1595,
+    "commentLines": 80,
+    "blankLines": 168,
+    "astStatements": 1216
   },
   "type": {
-    "asExpressions": 11,
+    "asExpressions": 8,
     "asConst": 23,
-    "questionTokens": 104,
-    "conditionalExpressions": 66,
-    "catchClauses": 32,
+    "questionTokens": 110,
+    "conditionalExpressions": 79,
+    "catchClauses": 36,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 0,
@@ -29,9 +29,9 @@
     "sites": [
       {
         "file": "src/state.ts",
-        "line": 105,
-        "classification": "validated",
-        "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
+        "line": 111,
+          "classification": "validated",
+          "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       }
     ],
     "unvalidatedCount": 0
@@ -77,20 +77,20 @@
     }
   ],
   "assertions": {
-    "raw": 705,
-    "adjusted": 705,
+    "raw": 809,
+    "adjusted": 800,
     "implementationLock": 0,
-    "duplicateScenario": 0,
+    "duplicateScenario": 9,
     "rewriteRemoved": 0,
-    "ledgerEntries": 0,
+    "ledgerEntries": 2,
     "skipped": 0
   },
   "tests": {
-    "files": 23,
-    "lines": 3128
+    "files": 22,
+    "lines": 3600
   },
   "docs": {
-    "files": 9,
-    "lines": 672
+    "files": 11,
+    "lines": 1102
   }
 }

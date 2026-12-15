@@ -12,11 +12,10 @@
 ## 仓库结构
 
 ```text
-src/index.ts      插件入口：配置、guard、状态卡、观察器、orch_mode
+src/index.ts      插件入口：配置、执行后写域后检接线、状态卡、orch_mode
 src/context.ts    宿主 ctx 类型面：官方包声明合并 + 0.2.x 兼容补丁
 src/state.ts      状态 schema 与原子读写
-src/guards.ts     验收者命令内容 / 分支 / 写域判定（名称级边界在 preset-tools）
-src/observer.ts   证据记录与失效
+src/guards.ts     执行后写域后检：Git 快照、写域/主分支/只读判定、证据与违规提交
 src/prompt.ts     每回合状态卡
 src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
 src/worktree.ts   同工作区写冲突判定、worktree 基准分支与隔离（待下沉回官方工具，见开发标准 §2.3）
@@ -71,7 +70,7 @@ dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator
 | 测试 | `pnpm test`（含全部静态门禁） |
 | 文档 | `pnpm run check:docs` / `check:docrefs` |
 | 版本 | `pnpm run check:version` |
-| 真机 | `pnpm run probe`（改 guard / 状态 / 预设后必跑） |
+| 真机 | `pnpm run probe`（改写域后检 / 状态 / 预设后必跑） |
 
 契约或度量基线只在确认是设计变更时更新：
 
@@ -85,7 +84,7 @@ node scripts/check-metrics.ts --update
 - `cordis.patch.yml` 的 group 只增不减地复用官方插件；新增共享服务时不要加 `isolate`。
 - 新增预设行要同步 `preset-tools` 的 `deny` 与 `scripts/check-contracts.ts` 的工具提及清单。
 - 状态 schema 变更必须兼容旧文件：新字段给默认值，不能直接让旧 `state.json` 解析失败。
-- guard 是同步纯判定，不要在里面引入异步服务调用或网络 IO。
+- 写域后检在 `tools/execute` 里取 Git 快照、按检出根串行，并通过 `tools/post-execute` 的 `block` 把结果改成失败；除现有的 `workingDirectory` 投影读取、按检出根串行锁与 `receipts` 回执外，不要新增网络或额外宿主服务调用。`.dsh-orch` 无条件豁免，其它忽略文件按用户的 Git ignore 口径豁免。
 - 改了文档里的 `.js` / `.mjs` 路径后跑 `check:docrefs`（不校验 `.ts` 路径与符号；源码符号引用靠人工与类型检查同步）。
 
 ## 发版

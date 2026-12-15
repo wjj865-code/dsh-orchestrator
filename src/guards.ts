@@ -15,13 +15,14 @@ import type { Evidence, OrchState, Violation, WriteScope } from './state.ts'
 export const COORDINATOR_PRESET = 'orch-coordinator'
 export const EXECUTOR_PRESET = 'orch-executor'
 export const VERIFIER_PRESET = 'orch-verifier'
-const MANAGED_PRESETS: ReadonlySet<string> = new Set(['orch-explorer', 'orch-planner', EXECUTOR_PRESET, VERIFIER_PRESET])
+export const MANAGED_PRESETS: ReadonlySet<string> = new Set(['orch-explorer', 'orch-planner', EXECUTOR_PRESET, VERIFIER_PRESET])
 export const isManagedPreset = (preset: string | undefined): preset is string =>
   preset !== undefined && MANAGED_PRESETS.has(preset)
 
 const MAX_EVIDENCE = 50
 const MAX_VIOLATIONS = 50
 const GIT_TIMEOUT_MS = 10_000
+const INFRA_DIR = '.dsh-orch'
 const VIOLATION_INFO: ToolErrorInfo = { name: 'OrchestratorWriteViolation', code: 'ORCH_WRITE_VIOLATION' }
 const UNAVAILABLE_INFO: ToolErrorInfo = { name: 'OrchestratorPostcheckUnavailable', code: 'ORCH_POSTCHECK_UNAVAILABLE' }
 
@@ -97,7 +98,7 @@ const fingerprintOf = (absolute: string): string => {
 }
 
 interface RepoSnapshot {
-  /** 非 ignored 的脏/未跟踪路径 → Git 状态头 + 内容指纹。 */
+  /** 计入受管的脏/未跟踪路径 → Git 状态头 + 内容指纹（已剔除 ignore 命中与插件产物）。 */
   readonly paths: ReadonlyMap<string, string>
   readonly headRef: string | null
   readonly headOid: string | null
@@ -106,7 +107,7 @@ interface RepoSnapshot {
   readonly masterTip: string | null
 }
 
-/** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；已跟踪但命中 ignore 的路径用 check-ignore 排除。 */
+/** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；ignore 命中与插件自身产物目录不计入受管改动。 */
 const takeSnapshot = (root: string): RepoSnapshot => {
   const status = git(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all'])
   if (status.status !== 0) throw new Error(`git status 失败：${status.stderr.trim()}`)
@@ -125,7 +126,7 @@ const takeSnapshot = (root: string): RepoSnapshot => {
   const ignored = new Set(checked.stdout.split('\0'))
   const paths = new Map<string, string>()
   for (const item of parsed) {
-    if (ignored.has(item.path)) continue
+    if (ignored.has(item.path) || item.path.split('/').includes(INFRA_DIR)) continue
     paths.set(item.path, `${item.header} ${fingerprintOf(resolve(root, item.path))}`)
   }
   const head = git(root, ['symbolic-ref', '-q', 'HEAD'])
@@ -161,7 +162,7 @@ interface CheckResult {
   readonly entries: readonly { readonly path: string; readonly reason: string }[]
 }
 
-/** 对比前后快照：非 ignored 路径按写域判定；只读时 Git 状态变化也是违规；保护分支只认 main/master。 */
+/** 对比前后快照：受管路径按写域判定；只读时 Git 状态变化也是违规；保护分支只认 main/master。 */
 const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapshot): CheckResult => {
   const entries: Array<{ path: string; reason: string }> = []
   const onProtected = start.protectionOn && (isProtectedRef(before.headRef) || isProtectedRef(after.headRef))
@@ -263,12 +264,13 @@ const formatUnavailable = (reason: string, result: ToolExecutionResult | undefin
   '无法确认改动是否越界；旧验证证据已作废。请修复后重新验证。',
 ].join('\n')
 
+const staleAll = (evidence: readonly Evidence[]): Evidence[] =>
+  evidence.map(item => item.stale ? item : { ...item, stale: true })
+
 const invalidate = (target: Pick<CallStart, 'stateRoot' | 'statePath'>, warn: (message: string) => void): void => {
   const now = Date.now()
   try {
-    updateStateAt(target.statePath, state => ({
-      ...state, evidence: state.evidence.map(item => item.stale ? item : { ...item, stale: true }), lastWriteAt: now,
-    }), now)
+    updateStateAt(target.statePath, state => ({ ...state, evidence: staleAll(state.evidence), lastWriteAt: now }), now)
     appendLog(evidenceFileForRoot(target.stateRoot), { event: 'stale', at: now })
   } catch (error) { warn(`作废旧证据失败：${describeError(error)}`) }
 }
@@ -280,7 +282,7 @@ const commitOutcome = (
   const latest = readStateAt(start.statePath)
   const invalidated = check.changed || check.entries.length > 0
   let next = invalidated
-    ? { ...latest, evidence: latest.evidence.map(item => item.stale ? item : { ...item, stale: true }), lastWriteAt: now }
+    ? { ...latest, evidence: staleAll(latest.evidence), lastWriteAt: now }
     : latest
   const added: Evidence | undefined = verifiedCommand !== undefined && !invalidated && latest.active && start.active
     ? { command: verifiedCommand, at: now, exitCode: 0, stale: false } : undefined

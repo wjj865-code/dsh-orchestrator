@@ -3,7 +3,7 @@
 // 缩进错层不会红。这里用只看结构的极简解析器（不依赖 `yaml`，锁两条硬规则）：
 //   1. 同一父节点下的兄弟必须同列（`All mapping items must start at the same column`）；
 //   2. 标量 / 序列项不能再带子行（缩进错层的另一半表现）。
-// 再做两处 preset-tools 的 config 形状断言（deny / keep 都是字符串数组）。
+// 再断言 preset-tools 的 deny 名单、六个静态预设的工具面与 deny 锚点复用。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -111,8 +111,8 @@ const rowsWhereId = (id: string): YamlRow[] => findAll(
 test('cordis.patch.yml 整文件结构可解析（同层键同列、标量不带子行）', () => {
   const tree = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
   assert.ok(tree.children.length > 0, '整份文件必须解析出顶层节点（不能是空的）')
-  // 只有助理与协调者保留 preset-tools 遮罩；四个受管子代理统一文件/Shell 工具面，由执行后写域后检判定。
-  assert.equal(rowsWhereId('preset-tools').length, 2, '仅助理与协调者各一条 preset-tools 行')
+  // 助理、协调者各一份完整遮罩；四个受管子代理共用只挡根作用域外部工具的窄遮罩。
+  assert.equal(rowsWhereId('preset-tools').length, 6, '六个角色预设各一条 preset-tools 行')
 })
 
 test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () => {
@@ -195,7 +195,7 @@ test('协调者、探索者与执行者预设各挂一条官方 session_send_mes
   }
 })
 
-test('preset-tools 的 config 形状：deny 是非空字符串数组，两个预设都不暴露 wait_agent', () => {
+test('preset-tools 的 config 形状：deny 是非空字符串数组，六个预设都不暴露 wait_agent', () => {
   const rows = rowsWhereId('preset-tools')
   for (const row of rows) {
     const config = childOf(row, 'config')
@@ -226,6 +226,12 @@ const configValue = (plugin: YamlRow, key: string): string | undefined => {
   return entry === undefined ? undefined : keyOf(entry.text)?.value
 }
 
+const MANAGED_ROOT_DENY = [
+  'exec_command', 'write_stdin', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_list',
+  'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'cua_run_code',
+  'wait_agent', 'working_directory', 'plugin_manager',
+]
+
 test('四个受管子代理统一文件/Shell 工具面：读写改齐全、按平台 Shell 后台关闭、不挂 tool-jobs，worktree 仅执行者', () => {
   for (const preset of ['orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
     const plugins = presetPlugins(preset)
@@ -247,7 +253,9 @@ test('四个受管子代理统一文件/Shell 工具面：读写改齐全、按�
       assert.equal(configValue(shell, 'promoteOnTimeout'), 'false', `${preset} ${id} 超时转后台关闭`)
     }
     assert.equal(pluginById(plugins, 'tool-jobs'), undefined, `${preset} 不挂 tool-jobs`)
-    assert.equal(pluginById(plugins, 'preset-tools'), undefined, `${preset} 不挂 preset-tools`)
+    const rootTools = pluginById(plugins, 'preset-tools')
+    assert.ok(rootTools !== undefined, `${preset} 缺 preset-tools 窄遮罩`)
+    assert.deepEqual(listOf(childOf(rootTools, 'config') as YamlRow, 'deny'), MANAGED_ROOT_DENY, `${preset} 只挡根作用域外部工具`)
     assert.equal(pluginById(plugins, 'tool-worktree') !== undefined, preset === 'orch-executor-preset', `${preset} worktree 仅执行者`)
   }
 })

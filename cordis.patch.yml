@@ -1,6 +1,6 @@
 # DSH Orchestrator v1 轻量化编排 Bundle 补丁（Cordis Group + 官方内置底座 + 静态 Presets）
 #
-# 单次安装/启停/卸载：全部编排服务与 5 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
+# 单次安装/启停/卸载：全部编排服务与 6 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
 # 注意：不要在顶层 group 上 isolate 共享宿主服务（tools / agents / subagents / systemPrompt / worktrees / agentTeams）。
 
 # 开启官方 dsh-agent-team 的新会话默认启用，使 orch-coordinator 与子代理出生即可使用 team_task_* 任务板。
@@ -14,7 +14,7 @@
       name: cordis:group
       group: true
       config:
-        # 1) v1 Hook 内核（包唯一入口）：写域护栏 / 状态卡 / 证据观察器 / orch_mode。
+        # 1) v1 Hook 内核（包唯一入口）：执行后写域后检 / 状态卡 / 证据门禁 / orch_mode。
         #    旧的重台账运行时已退役，工具面全部来自官方 Preset 行，本插件只保留这层轻 Hook。
         - id: orchestrator
           name: '@wjj865-code/dsh-orchestrator'
@@ -168,9 +168,8 @@
               - id: preset-tools
                 name: '@wjj865-code/dsh-orchestrator/preset-tools'
                 config:
-                  # 只读角色的名称级边界只有这一份 YAML 锚点（&readOnlyDeny），协调者直接引用。
-                  # 自带能力靠挂载面收窄；根作用域挂载的写/Shell/终端/插件管理类工具靠这里遮掉。
-                  # 四个受管子代理统一文件/Shell 工具面，不挂 preset-tools，由执行后写域后检判定。
+                  # 协调者名称级边界：根作用域挂载的写/Shell/终端/插件管理类工具靠这里遮掉。
+                  # 四个受管子代理只共用 &managedRootDeny（见探索者），文件/Shell 由挂载面给出、写域由执行后后检判定。
                   deny: &readOnlyDeny
                     - write
                     - edit
@@ -199,13 +198,13 @@
           config:
             id: orch-explorer
             name: 只读探索者
-            description: 检索代码、阅读文档与分析根因，零写入权限。
+            description: 检索代码、阅读文档与分析根因；默认只读，越界写入事后判失败且不回滚。
             order: 81
             plugins:
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: 你是只读探索子代理，负责查清代码结构、定位根因与返回带文件路径和行号的证据；每条发现标证据级别（verified 复现命令/mechanism 调用链能证/static 只读推理/ruled out 排除+理由），待确认分叉单列，不复述整文件。不修改任何文件。
+                  prefix: 你是只读探索子代理，负责查清代码结构、定位根因与返回带文件路径和行号的证据；每条发现标证据级别（verified 复现命令/mechanism 调用链能证/static 只读推理/ruled out 排除+理由），待确认分叉单列，不复述整文件。默认只读，只做被授权的写入或只读命令；越界调用事后失败且不回滚，不主动修改文件。
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:
@@ -242,6 +241,25 @@
                   searchTimeoutMs: 60000
               - id: tool-session-control
                 name: '@deepseek-ai/dsh-tool-session-control'
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  # 四受管子代理共用的窄名单：只挡根作用域继承的终端/外部控制工具（不经过本预设挂载面，可能留下后台或宿主外副作用）。
+                  deny: &managedRootDeny
+                    - exec_command
+                    - write_stdin
+                    - terminal_open
+                    - terminal_read
+                    - terminal_send
+                    - terminal_list
+                    - terminal_signal
+                    - terminal_close
+                    - user_terminal_list
+                    - user_terminal_read
+                    - cua_run_code
+                    - wait_agent
+                    - working_directory
+                    - plugin_manager
               - id: compaction
                 name: cordis:group
                 group: true
@@ -266,13 +284,13 @@
           config:
             id: orch-planner
             name: 计划者
-            description: 只读探索并产出机制分析与决策完备的计划草稿，不修改文件。
+            description: 探索代码并产出机制分析与决策完备的计划草稿；默认只读，越界写入事后判失败且不回滚。
             order: 84
             plugins:
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: 你是计划子代理：只读探索，按 plan-protocol 产出带证据分级（verified/mechanism/static/ruled out）的机制分析、不变量与入口矩阵、接缝与排除项，以及决策完备的计划草稿；不改文件、不跑命令，不确定的分叉单列并给建议默认值，不替用户拍板。
+                  prefix: 你是计划子代理：只读探索，按 plan-protocol 产出带证据分级（verified/mechanism/static/ruled out）的机制分析、不变量与入口矩阵、接缝与排除项，以及决策完备的计划草稿；默认只读，只做被授权的写入或只读命令，越界调用事后失败且不回滚，不主动修改文件；不确定的分叉单列并给建议默认值，不替用户拍板。
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:
@@ -314,6 +332,10 @@
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/planner')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  deny: *managedRootDeny
               - id: compaction
                 name: cordis:group
                 group: true
@@ -344,7 +366,7 @@
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: "你是代码执行子代理。并行改码前用 worktree 工具隔离分支：DSH 0.3.0+ 调 enter_worktree，0.2.x 调 create_worktree，参数都是 { name: '<type>/<slug>' }（name 同时是分支名与检出目录，没有 branch 参数）；严守指派的写域并给出真实命令验证结果。回报按「结论 → 改了什么/哪些文件（含分支与 worktree 路径）→ 怎么验证的（命令、退出码、关键输出）→ 未做/风险/待确认」，只报真堵塞项；需要文件的报告写 .dsh-orch/reports/，不写进源码树。遇到 EPERM、Access is denied、命名管道等沙箱拒绝时，停止重试并报告环境限制，不要改代码绕过。"
+                  prefix: "你是代码执行子代理。默认只读，只在被授权的写域内写入；越界调用事后失败且不回滚。并行改码前用 worktree 工具隔离分支：DSH 0.3.0+ 调 enter_worktree，0.2.x 调 create_worktree，参数都是 { name: '<type>/<slug>' }（name 同时是分支名与检出目录，没有 branch 参数）；严守指派的写域并给出真实命令验证结果。回报按「结论 → 改了什么/哪些文件（含分支与 worktree 路径）→ 怎么验证的（命令、退出码、关键输出）→ 未做/风险/待确认」，只报真堵塞项；需要文件的报告写 .dsh-orch/reports/，不写进源码树。遇到 EPERM、Access is denied、命名管道等沙箱拒绝时，停止重试并报告环境限制，不要改代码绕过。"
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:
@@ -396,6 +418,10 @@
                 name: '@deepseek-ai/dsh-tool-present'
               - id: tool-session-control
                 name: '@deepseek-ai/dsh-tool-session-control'
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  deny: *managedRootDeny
               - id: compaction
                 name: cordis:group
                 group: true
@@ -426,7 +452,7 @@
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: 你是独立验收子代理：核查实际 diff 与测试输出，报告先给 VERDICT（PASS/FAIL/ENV-BLOCKED）与阻塞项，再列命令证据，不写过程叙事；禁止修改源码。沙箱拒绝（EPERM、Access is denied、命名管道）记为 ENV-BLOCKED，建议用户切 danger-full-access 后复验，不要当代码失败。
+                  prefix: 你是独立验收子代理：核查实际 diff 与测试输出，报告先给 VERDICT（PASS/FAIL/ENV-BLOCKED）与阻塞项，再列命令证据，不写过程叙事；默认只读，只做被授权的写入或只读验证命令，越界调用事后失败且不回滚，不主动修改源码。沙箱拒绝（EPERM、Access is denied、命名管道）记为 ENV-BLOCKED，建议用户切 danger-full-access 后复验，不要当代码失败。
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:
@@ -456,6 +482,10 @@
                 config:
                   enableRunInBackground: false
                   promoteOnTimeout: false
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  deny: *managedRootDeny
               - id: compaction
                 name: cordis:group
                 group: true

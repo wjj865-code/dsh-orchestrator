@@ -33,15 +33,16 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - 调研一次只派一个 `orch-explorer`，追问和深挖走续派；只有问题之间互不依赖、且每个问题都要读一批互不重叠的资料时，才并发多个。
 
 2. **按角色选择 `agent_preset`**
-   - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（零写权限）。
+   - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（默认只读；越界写会事后失败且不回滚）。
    - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + worktree 工具：0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。
-   - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（零写文件工具，仅读与跑验证命令，详见 `orch-verify`）。
+   - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（默认只读，只读文件与跑只读验证命令；越界调用事后失败且不回滚，详见 `orch-verify`）。
    - 如需按复杂度选模型，先用 `list_subagent_models` 查看可用模型，再在 `subagent` 中传入 `provider` + `model`（`reasoning_effort` 可选，且依赖前两者）。
 
 3. **并行写强制 Worktree 隔离**
    - 当同波次有 **2 个及以上写任务**，或用户/项目规范要求不在默认分支（`main`/`master`）直接修改时，必须在派发 prompt 中明确要求 `orch-executor`：
      > 动手修改任何源码前，先进入隔离 worktree：DSH 0.3.0+ 调用 `enter_worktree({ name: '<type>/<slug>' })`（已有同名 worktree 则直接进入，否则新建；回到源检出用 `exit_worktree`），0.2.x 调用 `create_worktree({ name: '<type>/<slug>' })`。工具只接受 `name` 和 `from`，没有 `branch` 参数；`name` 同时是分支名和检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`。在新 worktree 内完成改动与自测，汇报实际分支名、worktree 路径、改动文件列表与实测命令输出；实际分支与预期不符时停下来报告。
    - 报告不算源码改动：写 `.dsh-orch/reports/` 不需要进 worktree，也不会被主分支保护拦截。
+   - worktree 池目录约定：目标仓库的 `.gitignore` 必须包含 `.dsh-orch/` 与 `.agents/worktrees/`；池目录未被忽略时，在主分支上调 worktree 工具创建的池文件会被后检判 `protected-branch`，且不会自动回滚。
    - 单个串行小改动且允许在当前特性分支直接改时，可省略 worktree 隔离，但仍必须遵守任务的 `writeScopes`。
    - **同一 worktree 不允许两个写任务同时修改**；需要复用同一分支继续改时，先等前一个任务结束，再用 `send_message` 续派给原执行者。
 
@@ -77,5 +78,5 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 - **不主动阻塞**：协调者工具面已禁用 `wait_agent`，用户随时可以输入新消息。需要查看全局活跃子代理时用 `list_agents`；确需在同一回合收齐结果时，结束回合让完成消息接力，不要把等待塞回工具调用。
 - **追问与纠偏**：子代理汇报缺项、跑偏或需要补充测试时，优先用 `send_message` 在原会话继续；明确走错方向且无法挽回时，用 `interrupt_agent` 及时止损。
 - **同步任务板**：每次派发/完成/失败后，用 `team_task_update` 更新任务状态与最新 `revision`；每波完成后立刻派发新解锁的下游波次。
-- **严防主会话 `read-only` 沙箱误伤**：若 `orch-executor` 回报 `sandbox: file access denied under read-only mode`，说明当前会话被切到了只读权限预设，请立刻提示用户将主会话切回 `workspace-write`（协调者自身只读已由无写工具与 Hook 护栏保证）。
+- **严防主会话 `read-only` 沙箱误伤**：若 `orch-executor` 回报 `sandbox: file access denied under read-only mode`，说明当前会话被切到了只读权限预设，请立刻提示用户将主会话切回 `workspace-write`（协调者自身只读由预设不挂写工具保证）。
 - **沙箱拒绝不是代码失败**：执行者或验收者回报 `EPERM`、`Access is denied`、命名管道等拒绝时，不要重试或改代码绕过；用 `ask_user_question` 让用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，再复验。

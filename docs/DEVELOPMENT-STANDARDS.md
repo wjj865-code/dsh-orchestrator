@@ -26,7 +26,7 @@
 | 需求形态 | 首选做法 | 例 |
 |---|---|---|
 | 官方工具已能做 | 写进角色提示、任务消息或技能，让模型直接调官方工具；不包装 | `subagent`、`team_task_*`、`session_send_message`、`enter_worktree` / `exit_worktree`、`skill`、`present` |
-| 官方服务/事件可扩展 | 在官方事件或服务上挂薄 Hook（`tools.guard`、`tools/result`、`subagent/start` / `subagent/end`、`systemPrompt.context`、`tools.restrict`） | 本插件 `src/**` 的写域护栏、证据门禁、状态卡、看门狗 |
+| 官方服务/事件可扩展 | 在官方事件或服务上挂薄 Hook（`tools/execute`、`tools/post-execute`、`subagent/start` / `subagent/end`、`systemPrompt.context`、`tools.restrict`） | 本插件 `src/**` 的执行后写域后检、证据门禁、状态卡、看门狗 |
 | 缺的是通用查询/计算 | 做一个轻量、通用、无状态（或只读）工具，参数显式、可被多个预设调用 | 按工作区 id 与时间范围查活跃分支 |
 | 官方确实没有、且必须由宿主保证的正确性约束 | 才在插件里持有最小状态或串行化；在变更说明里写清官方为何不够、删除成本与失效边界 | `orch_mode` 的阶段/写域/证据状态 |
 
@@ -54,7 +54,7 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 - 复用与冲突交给官方工具语义：只有 `name` 且已有同名 worktree → 直接进入（`from` 被忽略，可能变成两个任务共享同一 worktree）；带 `from` 同名已存在，或分支已存在但 worktree 不在 → 报错，由模型换名/处理；重试或要复用已有同名 worktree 时，不带 `from` 调 `enter_worktree({ name })`，要基于选定 base 新建就换一个唯一 name。任务名由协调者/执行者保证唯一（必要时串行派发）；插件不再维护 in-flight 写者表或串行队列，不直接调 `worktrees`，不替模型挑或校验基准分支。进入已有 worktree 后实际分支可能与选定 base 不符，执行者应核实并回报。
 - base 分支由用户选择：唯一活跃候选可采用，多个候选先问用户（先查分支、问清 base，再创建会话或投递任务，避免留下半成品会话）；官方 `from` 接受任意本地 commit / branch / tag，不再把 7 日窗口当硬限制。
 - 「发现近 N 日活跃分支」抽成**通用只读工具**（暂名 `workspace_active_branches`）：入参含工作区（`workspace_id`，或路径/当前会话 cwd 解析）与时间范围（`days`，默认 7）；返回活跃分支名、最近提交时间、是否已检出到 worktree 等；无状态，不依赖助理会话；注册为根作用域工具或挂到需要它的多个预设（根注册则默认所有预设可见，需要限制时用 deny 或挂载面控制）。用途不限于写冲突：多个读任务的 git 工作区存在多个活跃分支、用户想读特定分支时，也可用它确认分支，再由具备 worktree 工具的会话 `enter_worktree({ name, from: branch })` 后阅读。
-- 强制力兜底：迁移后隔离靠任务消息与执行者遵守，而 `tools.guard` 的主分支保护只在编排开启时生效——助理直派 `orch-executor` 时没有协调者调 `orch_mode.start`。迁移必须先决定并测试：写会话的任务消息一律带隔离指令，并在执行者预设或 guard 层保留最低保护（例如直派写会话也要求开启编排/登记写域），否则会出现直接写 `main` 的回退。
+- 强制力兜底：迁移后隔离靠任务消息与执行者遵守，而执行后写域后检的主分支保护只在编排开启时生效，且受管子代理默认只读——助理直派 `orch-executor` 时没有协调者调 `orch_mode.start`，写调用会在执行后失败但不回滚。迁移必须先决定并测试：写会话的任务消息一律带隔离指令，并在执行者预设或后检层保留最低保护（例如直派写会话也要求开启编排/登记写域），否则会出现直接写 `main` 的回退。
 - 体量（估算）：现状 `src/worktree.ts` 309 行，`src/assistant.ts` 的派发状态、worktree 参数与放置约 100–125 行；迁移后约 90–105 行分支发现变为通用工具，源码净减约 300 行（测试与文档另计）。`orch-worktree-service` 服务行仍须保留（最小 profile 下 `enter_worktree` 依赖它）；`dsh-experimental-tool-worktree` 工具行按实际调用者挂载。
 - 迁移验收：删除派发侧冲突检测、队列、in-flight 与基准决策及 `worktree_branch` / `base_branch` 契约；新增通用工具的行为测试（时间范围、工作区解析、非 git、无候选、多候选、排除已检出）；隔离测试改为断言任务消息含 base 指令、执行者经官方 `enter_worktree` 进入指定 base、无协调者的直派写会话仍有主分支保护；同步 `ARCHITECTURE` / `TOOLS` / `LIMITATIONS` / persona / 技能与 `CHANGELOG`，全量 `pnpm test` 与 `pnpm run probe`。
 

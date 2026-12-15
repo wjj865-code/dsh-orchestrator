@@ -51,9 +51,9 @@ sequenceDiagram
 - **工具可见性三层**：
   1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell；执行者才挂 `tool-worktree`）。
   2. 继承：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`team_task_*`、`memory_*`、终端类与插件管理类工具）；`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
-  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库 `preset-tools.ts` 只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补），名单收敛在 `cordis.patch.yml` 的 YAML 锚点 `&readOnlyDeny`：协调者行用同一名单顺带遮掉同预设 `subagent-control` 的 `wait_agent`，验收者则要从名单里去掉自己挂的 `bash` / `pwsh` 才保得住 Shell。
+  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库 `preset-tools.ts` 只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补），名单收敛在 `cordis.patch.yml` 的两个 YAML 锚点：`&readOnlyDeny` 只给协调者（原完整遮罩，顺带遮掉同预设 `subagent-control` 的 `wait_agent`）；`&managedRootDeny` 给四个受管子代理共用，只遮根作用域外部工具（`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`），不遮自己挂的文件/Shell 工具。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
-- 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、只读角色复用 `&readOnlyDeny`、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。
+- 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、按角色复用对应 deny 锚点（协调者 `&readOnlyDeny`；四个受管子代理 `&managedRootDeny`）、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。
 
 ## 工具与 Hook
 
@@ -68,18 +68,16 @@ sequenceDiagram
 | 想做什么 | 用哪个 | 说明 |
 |---|---|---|
 | 按角色隐藏工具 | 预设挂载面 + `ctx.tools.restrict({ deny })` | 预设 scope 内调用，过滤该 preset 下 Agent 的全部可见工具（含同预设其它行注册的）；返回 disposer；不要用 allow 抄全平台工具名 |
-| 必须成立、同步可判的拒绝（写域、主分支、验收者危险命令） | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件 `src/index.ts` 注册 |
+| 同步、单调的前置拒绝 | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件现在不用它（写域改为执行后后检） |
 | 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；不适合做本插件的同步硬拦 |
-| 记录证据、失效、结果审计 | `tools/result` | emit 只读，不能阻断；监听器异常被隔离；按 `exec.agent` 过滤；本插件 `src/observer.ts` |
-| 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；非必要不用 |
-| 超时、重试、指标 | `tools/execute` | around dispatch；普通插件不用 |
+| 只观察最终结果 | `tools/result` | emit 只读，不能阻断；本插件已不订阅（证据/失效在 `tools/execute` 后自行提交） |
+| 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
+| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`） |
 | 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
 
-```ts
-ctx.tools.guard(exec => guardExecution(exec, getConfig(), { cwd: workingDirectoryOf(ctx, exec.agent) }))
-```
+本插件实际组合：`tools/execute` 包住 `next()`，before 快照失败直接返回失败结果；after 快照后提交证据/违规，并把要 block 的反馈记在 `WeakMap<ToolExecution, Receipt>`；`tools/post-execute` 取回执返回 `{ kind: 'block', feedback, info }`。前检替代品 `ctx.tools.guard` 不再用于写域。
 
 取工作目录用 `ctx.get('workingDirectory').get(session)`（投影），不要用 `session.header.cwd`：后者是会话创建时的原始项目，`enter_worktree` 不会改它（见下）。
 
@@ -140,7 +138,7 @@ ctx.tools.guard(exec => guardExecution(exec, getConfig(), { cwd: workingDirector
 
 - **路径与名字**：新建在 `<当前 checkout 根>/<directory>/<name>`；`name` 同时是新分支名与相对目录。`create` 做相对路径校验（允许 `/`，如 `fix/login-retry`；拒绝 `\`、`:`、空段、`.`/`..`、以 `-` 开头）加 `git check-ref-format refs/heads/<name>`，空串不算省略，不合法报 `WORKTREE_INVALID_ARGUMENT`；`enter` 只做相对路径加「在当前 pool 内且已登记」检查，不跑分支名校验。pool 首次创建时写入内容为 `*` 的 `.gitignore`（之后该目录下的未跟踪文件不算「不干净」）。官方工具描述建议用连字符名（`fix-login-retry`），但本仓库 `<type>/<slug>` 在 0.3.0 上可用。
 - **工具**（`@deepseek-ai/dsh-experimental-tool-worktree`；`src/index.ts:44-85`）：`enter_worktree({ name?, from? })` → `{ path, branch?, baseCommit?, repositoryRoot, created }`。仅给 `name`：先 `worktrees.enter({ name })`，`WORKTREE_NOT_FOUND` 时回退 `create({ name })`（`created: true`）；给了 `from` 或没给 `name`：直接 `create({ name?, from })`（同名已存在则失败，**不会**自动 enter 旧 worktree）。`exit_worktree({})` → `{ path, branch?, baseCommit?, repositoryRoot }`。`from` 在 `0.3.0-rc.1`、`0.3.0-rc.2` 以及 `0.2.2-rc.5` 的 `create_worktree({ name, from })` 中都存在（npm 包核对；0.2.x 无 `exit_worktree`）。工具没有暴露 `fetch`。工具行只挂在 `orch-executor` 预设；谁要调用就挂到谁的预设（协调者要统一进入，就给协调者行加 `tool-worktree`）。
-- **对会话/子代理的影响**：`enter_worktree` / `exit_worktree` 只经 `workingDirectory.set` 改当前会话的目录投影（追加 durable `workspace-root/change` + 注入 `working-directory` 通知），`session.header.cwd` 不变；之后 spawn 的子代理继承父当前 workingDirectory（见 Subagent 节）；已派出的子代理不受影响。写域 guard 应以 `workingDirectory.get(session)` 解析路径、以 `findStateRoot` 回主仓共享状态。worktree 内 `git add` / `git commit` 会写共享 git 目录，官方靠 `sandbox-policy-git` 的 linked-worktree grant 放行（Windows 进程忽略该 grant，需要完整权限）。
+- **对会话/子代理的影响**：`enter_worktree` / `exit_worktree` 只经 `workingDirectory.set` 改当前会话的目录投影（追加 durable `workspace-root/change` + 注入 `working-directory` 通知），`session.header.cwd` 不变；之后 spawn 的子代理继承父当前 workingDirectory（见 Subagent 节）；已派出的子代理不受影响。写域后检应以 `workingDirectory.get(session)` 取当前检出根、以 `findStateRoot` 回主仓共享状态。worktree 内 `git add` / `git commit` 会写共享 git 目录，官方靠 `sandbox-policy-git` 的 linked-worktree grant 放行（Windows 进程忽略该 grant，需要完整权限）。
 - **清理与事件**：归档会话且 `retainOnArchive=false` 时，服务只考察该会话**自己创建的第一个**（owned，非 fork 继承）`create` 记录并登记后台清理；`entered` 进来的 worktree 不会因归档被删；仍被未归档会话引用、git 工作区不干净、有子模块、locked、detached HEAD、分支不匹配或池外路径时保留；只非 force `git worktree remove`，不删分支和提交，失败可能留半成品。**「不干净」看不到 ignored 文件与 skip-worktree/assume-unchanged 改动**，归档清理会连同目录一并删除（分支仍在）——别把 ignored 文件当安全。`worktree/cleanup`（emit）载荷 `{ sessionId, path, cleanup: { revision, status: 'scheduled' | 'retained' | 'removed' | 'failed' } }`：有候选时准入发一次 `scheduled`、结算再发最终态（无候选或 `retainOnArchive=true` 不发）。**没有 worktree 开始/进入事件**；要感知目录变化用 `working-directory/access`（`set`/`ensure` 时的 waterfall，但每次 fs/Shell 的 `ensure` 都会触发，别当变更通知或做重活）或 `session/event` 里的 `workspace-root/change`。同名 worktree 并发创建没有按路径的锁，可能一成一败，失败落在 `WORKTREE_ALREADY_EXISTS` 或 `WORKTREE_COMMAND_FAILED`（推断），需要重试或串行。
 
 ## 事件与 Hook 速查
@@ -150,13 +148,13 @@ ctx.tools.guard(exec => guardExecution(exec, getConfig(), { cwd: workingDirector
 | 事件 | 模式 | 载荷 / 关键签名 | 能拦？ | 典型用途与本插件用法 |
 |---|---|---|---|---|
 | `tools/pre-execute` | waterfall | `(exec, next) → PreToolDecision` | 可 allow/deny/ask/cancel | 异步策略、询问用户；不拥有决定时 `return next()` |
-| `ctx.tools.guard(fn)` | 同步单调 | `(exec) → string \| { reason, info? } \| undefined` | 拒绝后不可翻案 | 写域/主分支/验收者命令检查（`src/guards.ts`） |
-| `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 超时、重试、指标 |
-| `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 结果转换、附加上下文 |
-| `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 证据记录与旧证据失效（`src/observer.ts`） |
+| `ctx.tools.guard(fn)` | 同步单调 | `(exec) → string \| { reason, info? } \| undefined` | 拒绝后不可翻案 | 官方前置同步拒绝；本插件未用 |
+| `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 写域后检：按检出根串行、前后 Git 快照、证据与违规提交（`src/guards.ts`） |
+| `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
+| `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 本插件已不订阅 |
 | `tools/change` | emit | 无载荷 | 否 | 工具注册/遮挡变化；0.2.x `preset-tools` 增量补 deny |
 | `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`） |
-| `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档；observer 记 `lastSubagentEndAt` |
+| `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档（不再写 `lastSubagentEndAt`） |
 | `subagent/provider-added` / `-removed` | emit | `SubagentProvider` / `name` | `provider-added` 同步抛错会使 provider 注册失败并回滚；`-removed` 否 | tool-subagent 随 provider 注册/卸载工具 |
 | `agent/created` | serial | `{ agent, source, signal? }` | 可 await | per-agent 初始化（在 `agent.ctx` 注册行为，建议按 practices 包装 effect） |
 | `agent/status` | emit | `{ agent, status: 'idle' \| 'running' }` | 否 | 只观察；不要轮询 |
@@ -195,7 +193,7 @@ ctx.tools.guard(exec => guardExecution(exec, getConfig(), { cwd: workingDirector
 - **运行期再确认**：`src/auto-memory.ts` 的 `autoMemoryLoaded(ctx)` 先 duck-type 读 `ctx.loader?.entries?.()` 找 name；拿不到时回退 `createRequire(import.meta.url).resolve('dsh-auto-memory')`；任何异常都算未加载。未加载时只在状态卡附一行提示并 `warn`，插件照常加载（`dsh-auto-memory` 的工具由该插件自己注册，本插件不实现记忆）。注意 `entries()` 也包含 disabled/失败行，所以它可能对一条被禁用的行误报 `true`——包括补位行因模块不可解析被 disabled 的情况，此时状态卡不显示「记忆未启用」提示；目前只影响提示文案，属已知缺陷，精确判断需看 `entry.disabled` / fiber 状态。
 - **本机 Desktop 实测（2026-12-15）**：`include:worktree` 活跃、`include:orch-worktree-service` inactive（forge bundle 先提供 service）；`include:orch-auto-memory` 活跃、没有其它 `dsh-auto-memory` 行。
 - **工具行与 service 行的分工**：`dsh-experimental-tool-worktree` 只挂在执行者预设行，`inject: ['tools', 'worktrees']`；它依赖根作用域 `worktrees` service（本插件补位或宿主提供）。service 缺失时该 preset 行会 pending（`waiting for worktrees`），`enter_worktree` 不出现——这是配置错误或依赖缺失，不是运行时降级；插件其余部分仍加载。
-- **排障与验证边界**：看 Plugins 页该行的 `enabled` / `fiberPhase`，或 `cordis_inspect` 的 `Config.listConfigs`；`pnpm run probe` 覆盖真机装载/卸载、6 个预设与 worktree E2E；`test/platform/cordis-patch-yaml.test.ts` 锁 preset 挂载、deny 锚点差集与依赖行条件；`test/kernel/index.test.ts` 覆盖服务缺失时的 warn 降级。**已知边界**：两处 `!!js` 条件目前只有 `cordis-patch-yaml` 的结构/正则断言与运行态实测，单测与 probe 并不直接求值「宿主已装」分支（probe 走未装时由本插件补位的路径）；改条件行或升级宿主后，用 `Config.listConfigs` 确认实际 active/inactive，并补相应测试。新增依赖行时补对应断言，并在文档里登记。
+- **排障与验证边界**：看 Plugins 页该行的 `enabled` / `fiberPhase`，或 `cordis_inspect` 的 `Config.listConfigs`；`pnpm run probe` 覆盖真机装载/卸载、6 个预设、窄 deny 与执行后写域后检 E2E；`test/platform/cordis-patch-yaml.test.ts` 锁 preset 挂载、deny 名单/锚点复用与依赖行条件；`test/kernel/index.test.ts` 覆盖服务缺失时的 warn 降级。**已知边界**：两处 `!!js` 条件目前只有 `cordis-patch-yaml` 的结构/正则断言与运行态实测，单测与 probe 并不直接求值「宿主已装」分支（probe 走未装时由本插件补位的路径）；改条件行或升级宿主后，用 `Config.listConfigs` 确认实际 active/inactive，并补相应测试。新增依赖行时补对应断言，并在文档里登记。
 
 ## 常用内置插件速查
 
@@ -205,10 +203,10 @@ ctx.tools.guard(exec => guardExecution(exec, getConfig(), { cwd: workingDirector
 | `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只写角色边界与流程路由，不复制技能正文 |
 | `@deepseek-ai/dsh-agent-instructions` | 读取 `AGENTS.md` 等指令 | `maxBytes: 65536` |
 | `@deepseek-ai/dsh-time-context` | 时间上下文 | 无配置 |
-| `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；只读预设只开 `read` |
+| `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；四个受管子代理全开，写边界靠执行后后检 |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob` / `grep` | `sampleOverCapGlobResults: false` |
 | `@deepseek-ai/dsh-tool-bash` / `dsh-tool-pwsh` | Shell | 按平台 `disabled` 二选一（Windows 只有 pwsh） |
-| `@deepseek-ai/dsh-tool-jobs` / `dsh-tool-todo` | 后台任务 `jobs` / 待办 `todo` | `todo.allowParallelInProgress: true` |
+| `@deepseek-ai/dsh-tool-jobs` / `dsh-tool-todo` | 后台任务 `jobs`（本插件不挂）/ 待办 `todo`（仅执行者） | `todo.allowParallelInProgress: true`；受管子代理 Shell 后台与 `promoteOnTimeout` 关闭 |
 | `@deepseek-ai/dsh-tool-web` | `web_search` / `web_fetch` | `fetch: true`、`searchTimeoutMs: 60000` |
 | `@deepseek-ai/dsh-skill-filesystem` + `dsh-tool-skill` | 技能目录与 `skill` 工具 | `customSkillDirs` 指向包内 `skills/<group>`；目录只露名称/描述，正文按需加载 |
 | `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | 见「会话创建与投递」 |

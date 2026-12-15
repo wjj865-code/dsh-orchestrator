@@ -12,7 +12,7 @@ v1 只保留「官方插件做不了的编排正确性」这一层：
 | 任务图、依赖、写域声明 | 官方 `dsh-agent-team` + `team_task_*` |
 | worktree 创建与回收 | 官方 `dsh-experimental-worktree` / `dsh-experimental-tool-worktree` |
 | 技能发现与加载 | 官方 `dsh-skill-filesystem` / `dsh-tool-skill` |
-| 写域硬拦、主分支保护、证据门禁、状态卡 | 本插件 `src/**` |
+| 执行后写域后检、主分支保护、证据门禁、状态卡 | 本插件 `src/**` |
 | 任务台账、队列、面板、能力包、跨项目记忆 | **已删除**，不再提供 |
 
 判断标准：官方能力能覆盖的，一律不自己实现；本插件只加「执行期判定」与「每回合不丢的约束」。
@@ -21,12 +21,12 @@ v1 只保留「官方插件做不了的编排正确性」这一层：
 
 从用户提需求到交付的完整链路（每条官方机制的契约见 [DSH-BUILTINS](DSH-BUILTINS.md)）：
 
-1. **主会话助理**（`orch-assistant`）：用户消息进入后，助理按 persona 判级，调 `assistant_list_workspaces` 选工作区，再调 `assistant_create_coordinator`（`src/assistant.ts`）。默认新建 `orch-coordinator` 会话，简单任务可直派 `orch-explorer` / `orch-executor`；延续任务用 `reuse_session_id`。
+1. **主会话助理**（`orch-assistant`）：用户消息进入后，助理按 persona 判级，调 `assistant_list_workspaces` 选工作区，再调 `assistant_create_coordinator`（`src/assistant.ts`）。默认新建 `orch-coordinator` 会话；仅纯只读查证可直派 `orch-explorer`，任何可能写文件的任务交给协调者授权后派执行者；延续任务用 `reuse_session_id`。
 2. **建会话与投递**：`ctx.sessionController.create({ workspaceId, agentPreset })` 建会话，`permissionPresets.setPreset(danger-full-access)` 切完整权限（失败只告警），`prompt(...)` 投递首条任务；任务尾部固定附「用 `session_send_message` 向助理汇报」。助理不拆任务、不写文件。
 3. **派发隔离（现状）**：新建写会话前，`src/worktree.ts` 检查同工作区活跃写会话；冲突且是 git 仓库时按近 7 日活跃分支选 base，由服务端调用官方 `worktrees.create` / `enter` 预建或进入 worktree，新会话在其中工作。该逻辑是[开发标准 §2.3](DEVELOPMENT-STANDARDS.md#23-判例worktree-隔离下沉回官方工具v181-过重)记录的过重判例，目标形态由官方 `enter_worktree` 承担。
 4. **协调者**（`orch-coordinator`）：`orch_mode({ action: "start" })` 开启编排 → `team_task_*` 建任务图（官方 Team 板）→ `orch_mode({ action: "scope" })` 登记全部写域 → 按角色用 `subagent` 派发（`allowedAgentPresets`：explorer / planner / executor / verifier），同角色同上下文用 `send_message` 续派。协调者无文件与 Shell 工具。
-5. **子代理执行**：各角色预设挂自己的工具面；执行者按任务消息与 persona 决定是否调用 `enter_worktree({ name, from })`——已被父会话带进 worktree 时继承同一目录，再调用会在该 worktree 内建嵌套 pool；目标形态则由每个执行者在自己的会话里进入自己的 worktree。改动受 `tools.guard` 写域与主分支保护；探索者、计划者只读；验收者只读加受限 Shell。子代理结果自动回投协调者。
-6. **证据与状态**：`tools/result` 观察器（`src/observer.ts`）在成功 Shell 验证后记证据，源码写入让旧证据失效；`systemPrompt.context` 每回合注入状态卡（`src/prompt.ts`）；`subagent/start` / `subagent/end` 驱动汇报超时看门狗（`src/watchdog.ts`）。
+5. **子代理执行**：四个受管子代理统一挂 `read` / `write` / `edit` / `apply_patch` 与平台 Shell（后台与 promote 关闭、不挂 `tool-jobs`，根作用域外部工具由窄 deny 遮掉）；仅执行者挂 worktree 工具。它们**默认只读**：每次根调用由 `src/guards.ts` 在 `tools/execute` 取前后 Git 快照，`tools/post-execute` 把越界或只读时的净变化改成失败（工具已执行、改动不回滚）。执行者按任务消息与 persona 决定是否调用 `enter_worktree({ name, from })`——已被父会话带进 worktree 时继承同一目录，再调用会在该 worktree 内建嵌套 pool；要独立隔离则每个执行者在自己的会话里进入自己的 worktree。子代理结果自动回投协调者。
+6. **证据与状态**：同一次后检把真实 Git 净变化记为 `lastWriteAt` 并作废旧证据；执行者/验收者的成功前台验证（`exitCode: 0`、未超时、未中止）且本次调用无净变化时追加新证据；越界写入记入 `state.violations` 与 `.dsh-orch/violations.jsonl`。`systemPrompt.context` 每回合注入状态卡（`src/prompt.ts`）；`subagent/start` / `subagent/end` 驱动汇报超时看门狗（`src/watchdog.ts`）。
 7. **回报与交付**：协调者验收后 `orch_mode({ action: "complete" })` 过证据门禁，用 `session_send_message` 向助理回报；助理向用户汇总。任何角色的完成回报都靠这条消息，宿主没有完成监听（[LIMITATIONS](LIMITATIONS.md)）。
 
 ## Bundle 拓扑
@@ -54,7 +54,7 @@ dsh-orchestrator-bundle (cordis:group)
 `orch-assistant` 是主会话，不参与编排状态卡。它只有两个工具：
 
 - `assistant_list_workspaces`：把 `workspaceRegistry.list()` 的 `{ id, title, path }` 摊平给模型（最多 100 条），不做标题/路径匹配。
-- `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 可选 `orch-coordinator`（默认）/ `orch-explorer` / `orch-executor`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。
+- `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 可选 `orch-coordinator`（默认）/ `orch-explorer` / `orch-executor`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）。白名单兼容旧调用，工具描述与 persona 只引导纯只读任务传 `orch-explorer`，可能写文件的任务交协调者授权后派执行者。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。
 
 工作区归属、独立任务还是延续、何时问用户，全部由 persona 策略与模型判断；服务端没有启发式路由、没有会话映射表、没有完成监听。新建时在首条任务尾部追加固定汇报要求，协调者、探索者与执行者用官方 `session_send_message` 把结论发回助理会话。掉这条汇报的风险见 [LIMITATIONS](LIMITATIONS.md)。
 
@@ -77,65 +77,68 @@ dsh-orchestrator-bundle (cordis:group)
 | 文件 | 职责 | 依赖 |
 |---|---|---|
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
-| `src/index.ts` | `apply()`：解析配置、注册 guard、状态卡、观察器和 `orch_mode` | 其余内核模块、zod |
+| `src/index.ts` | `apply()`：解析配置、注册执行后写域后检、状态卡、看门狗和 `orch_mode` | 其余内核模块、zod |
 | `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者会话并投递首条任务 | `tools` / `sessionController` / `workspaceRegistry`、zod、worktree |
 | `src/worktree.ts` | 同工作区写冲突判定、近 7 日基准分支筛选、官方 worktree 创建/复用与输出 | `agents` / `worktrees`、state、zod |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
-| `src/state.ts` | 状态 schema、`findRepoRoot` / `findStateRoot`、原子读写、损坏恢复 | `node:fs`、zod |
-| `src/guards.ts` | `tools.guard` 的同步纯规则：验收者命令内容、主分支保护、写域 | `node:fs` / `node:path` |
-| `src/observer.ts` | 订阅 `tools/result` 与 `subagent/end`，维护证据与失效标记 | state、guards 的工具名 |
+| `src/state.ts` | 状态 schema（写域、证据、违规）、`findRepoRoot` / `findStateRoot`、原子读写、损坏恢复 | `node:fs`、zod |
+| `src/guards.ts` | 执行后写域后检：Git 快照、写域/主分支/只读判定、证据与违规提交、`tools/execute` 串行与 `tools/post-execute` block | `node:fs` / `node:child_process` / `node:crypto` / `node:path` |
 | `src/prompt.ts` | 每回合注入状态卡（阶段 / 写域 / 证据 / 角色护栏） | state、guards |
 | `src/watchdog.ts` | 汇报超时提醒：`subagent/start` 建档、`subagent/end` 销档，定时巡检后向协调者 `followup` | `agents`、state 无关、`timer` |
 | `src/agents.ts` | 宿主 `agents` 服务与 `subagent/*` 载荷的通用反查（`agentById` / `parentSessionIdOf`） | 无（duck-typing） |
 | `src/auto-memory.ts` | 运行期探测 `dsh-auto-memory` 是否加载（loader entries → `createRequire` 回退） | `loader`（可选）、`node:module` |
 
-内核不注册任何 `task_*`、不写 SQLite、不维护队列、不监听 `agent/steer`。模块边界：`state` / `guards` 是同步纯判定加文件读写；`observer` / `watchdog` / `prompt` 是事件或每步接线；`assistant` / `worktree` / `cabin` 负责异步会话、git 与宿主服务调用。除 `orch_mode` 等显式入口外，失败只 `warn`，不阻断宿主工具链。
+内核不注册任何 `task_*`、不写 SQLite、不维护队列、不监听 `agent/steer`。模块边界：`state` 是 zod 边界与原子读写；`guards` 用 Git 子进程取前后快照、提交证据/违规并接线两条工具 Hook；`watchdog` / `prompt` 是事件或每步接线；`assistant` / `worktree` / `cabin` 负责异步会话、git 与宿主服务调用。除 `orch_mode` 与后检的 fail-closed 结果外，失败只 `warn`，不阻断宿主工具链。
 
 ## 状态与状态根
 
 ```text
 <repo>/.dsh-orch/
-  state.json      # 阶段、开关、写域、证据、lastWriteAt、lastSubagentEndAt
-  evidence.jsonl  # verify / stale 审计（追加写，失败忽略）
+  state.json       # 阶段、开关、写域、证据、违规、lastWriteAt
+  evidence.jsonl   # verify / stale 审计（追加写，失败 warn）
+  violations.jsonl # 违规审计，每条 { time, agent, reason, paths }
 ```
 
 ```ts
 { version: 1, active, phase, requireWorktreeOnParallel, writeScopes,
-  evidence: [{ command, at, exitCode, stale }], lastWriteAt?, lastSubagentEndAt?, updatedAt }
+  evidence: [{ command, at, exitCode, stale }],
+  violations: [{ time, agent, reason, paths }], lastWriteAt?, lastSubagentEndAt?, updatedAt }
 ```
 
-- `phase`：`idle` / `plan` / `execute` / `verify` / `deliver`。`start` 把 `active` 置真并回到 `plan`，清空证据、`lastWriteAt` 与旧写域；`complete` 成功后 `active=false, phase=deliver`；`cancel` 重置为默认。
+- `phase`：`idle` / `plan` / `execute` / `verify` / `deliver`。`start` 把 `active` 置真并回到 `plan`，清空证据、`lastWriteAt` 与旧写域；`complete` 成功后 `active=false, phase=deliver`；`cancel` 重置其余状态。三者都**保留** `violations` 历史。
 - **状态根是主仓根**。`findRepoRoot` 向上找 `.git`；worktree 的 `.git` 是指向 `<主仓>/.git/worktrees/<name>` 的文件，`findStateRoot` 解析这个指针回到主仓。协调者与 worktree 里的执行者因此共享同一份状态与证据。
 - 原子写：先写 `state.json.tmp` 再 `rename`。读失败或 schema 不合法时把原文件改名为 `state.json.corrupt-<ts>`，回落默认值，不抛错。
-- 写域是 `{ agentPreset?, agentId?, paths[] }`，至少给一个匹配键；`paths` 相对仓库根。`orch_mode({ action: "scope" })` 只在编排开启时可用，并且**整表覆盖**——并行任务必须一次传入全部写域。
-- 任务板任务里的 `writeScopes` 只是规划声明，运行期硬拦只读 `.dsh-orch/state.json` 的 `writeScopes`；两者由协调者在建图后显式同步。
+- 写域是 `{ agentPreset?, agentId?, paths[] }`，至少给一个匹配键；`paths` 为空数组表示只读，非空项相对目标检出根或为绝对路径。`orch_mode({ action: "scope" })` 只在编排开启时可用，并且**整表覆盖**——并行任务必须一次传入全部写域。
+- 有效写域是 `state.active` 时命中当前预设的默认条目与精确 `agentId` 条目的并集（旧并集语义未改）；未开启、没有条目或 `paths: []` 时都只读。
+- 任务板任务里的 `writeScopes` 只是规划声明，运行期后检只读 `.dsh-orch/state.json` 的 `writeScopes`；两者由协调者在建图后显式同步。
+- `violations` 最多 50 条，超过丢最旧；只存 `{ time, agent, reason, paths }`，不存命令或文件内容。`lastSubagentEndAt` 仅为旧文件兼容保留，本版不再写入。
 
-## 护栏（`tools.guard`）
+## 执行后写域后检
 
-guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 之外的服务调用。返回字符串即拒绝。名称级边界（只读角色不暴露哪些工具）只在各预设的 `preset-tools` deny 里声明，guard 不重复。
+`src/guards.ts` 只包四个受管子代理（`orch-explorer` / `orch-planner` / `orch-executor` / `orch-verifier`）的根调用；协调者、助理与未知角色直通。`tools/execute` 按检出根串行（不同根并行）并在调用前后各取一次只读 Git 快照；`tools/post-execute` 在净变化越界或后检不可用时把调用 `block` 成 `isError`（`ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE`）。工具已执行，文件、提交与其它副作用都不回滚。
 
-| 预设 | 规则 |
-|---|---|
-| `orch-verifier` | Shell 命中破坏性模式拒绝（`git commit/push/pull/merge/rebase/reset/clean/checkout/switch/stash/apply/am/cherry-pick/tag`、`git branch -d/-D`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix`、写文件重定向） |
-| `orch-executor` | 仅当编排开启且是写工具：目标所在分支是 `main`/`master` 且保护开启 → 拒绝并提示先用 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；登记了写域则逐目标校验，越界拒绝；目标全在 `.dsh-orch/` 时两项都豁免 |
+快照与判定：
 
-分支判定按**写入目标**所在仓库，而不是会话 cwd：worktree 子代理的会话 cwd 可能仍是主仓，但目标路径在 `.agents/worktrees/<name>` 下，分支必须以那份检出为准。主分支保护由 `protectDefaultBranch`（默认 true）或状态里的 `requireWorktreeOnParallel` 触发。`isStatePath` 把 `<任意目录>/.dsh-orch/` 视为本地编排产物：报告、状态与证据不入库，写它们不需要 worktree，也不占写域——避免「报告写 main 被拒后又迁移」的往返。
+- `git status --porcelain=v2 -z --no-renames --untracked-files=all` 列出脏/未跟踪路径，对每个路径取 `lstat` + 内容指纹（符号链接取目标串）；再加 HEAD ref/OID、index 哈希、本地 `refs/heads/main` 与 `refs/heads/master` tip。前后快照不同即净变化，同内容重写不算；已脏文件同调用内再改写也会被指纹抓到。
+- **所有被 `.gitignore` 忽略的路径都豁免**（对 status 条目跑 `check-ignore --no-index -z --stdin`）。已跟踪但匹配 ignore 的文件也按用户口径豁免，见 [LIMITATIONS](LIMITATIONS.md)。
+- 路径段含 `.dsh-orch` 的文件**永远豁免**，不依赖仓库是否忽略该目录：插件状态、证据、违规日志与子代理报告都不算受管写入，共享 `state.json` 的更新也不会误伤只读调用。
+- 非豁免路径的变化逐条判因：不在有效写域内记 `outside-scope`（只读时任何净变化都记它）；保护开启时调用前后任一侧 HEAD 在 `main`/`master`、或本地 main/master tip 变化记 `protected-branch`；只读时 HEAD/index 变化另记 `readonly-repo-state`。
+- 保护开关 `protectionOn = state.active && (protectDefaultBranch || state.requireWorktreeOnParallel)`。`start` / `cancel` 把当时的 `protectDefaultBranch` 同步进 `requireWorktreeOnParallel`。
+- 写域按**目标检出根**解析：`originOf` 先用宿主 `workingDirectory` 投影取会话当前目录（worktree 内即 worktree 根），状态根仍经 `findStateRoot` 回主仓共享。相对 scope 因此相对当前检出根，绝对 scope 直接使用。
+- 四个受管角色都挂文件读写与 Shell；名称级边界只挡根作用域继承的终端/外部控制工具（`&managedRootDeny`；不经过本预设挂载面，可能留下后台或宿主外副作用），不再前置拦截命令内容。`enter_worktree` 等只在被仓库 ignore 的池目录写文件时不算受管变化；池目录未 ignore 时在主分支上调用会因池文件被判 `protected-branch`，见 [LIMITATIONS](LIMITATIONS.md)。
 
-`isDestructiveShell` 还有一条结构化规则：命令里出现 `>` 且目标不是 `&…`、`/dev/null`、`NUL`，即视为写文件。正则匹配的是命令文本，绕过方式客观存在，见 [LIMITATIONS](LIMITATIONS.md)。
+提交结果（`commitOutcome`，与快照同在根锁内）：
 
-## 证据观察器
+- 有净变化或违规：把全部旧证据标 `stale` 并更新 `lastWriteAt`。违规按 reason 分组追加到 `state.violations`（上限 50）和 `.dsh-orch/violations.jsonl`；失败反馈保留原结果状态与输出，再列角色、有效写域、违规路径/原因、不回滚与重新验证提示。
+- 无净变化的成功前台 Shell 验证（调用方是执行者或验收者、命令命中验证模式、`exitCode === 0`、未超时、未中止、非后台参数）：追加一条 `{ command, at, exitCode: 0, stale: false }`，最多 50 条；编排已关闭时不记。
+- 审计日志写入失败只 `warn`，不改变工具结果。
+- before 快照失败（非 Git 目录、git 启动失败等）：工具**不执行**，直接返回 `ORCH_POSTCHECK_UNAVAILABLE` 并作废旧证据。after 快照或状态提交失败：保留已执行的原结果但由 post-execute 改成该失败码，旧证据作废。后检不可用一律 fail-closed。
 
-`tools/result` 的折叠规则（`applyToolResult`）：
+识别的验证命令：`pnpm [-r] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn run test|typecheck|build|lint`、`bun test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`。正则只用于识别证据，不用于拦截。
 
-- 编排未开启、结果失败：不记。
-- 成功写入源码（`WRITE_TOOLS`）：把所有未失效证据标 `stale`，更新 `lastWriteAt`。目标全在 `.dsh-orch/` 的写入（状态、证据、报告）不算源码改动，不使证据失效；混合或无法识别目标时保守失效。
-- 成功 Shell 且调用方是执行者/验收者、命令命中验证模式：追加一条 `{ command, at, exitCode: 0, stale: false }`，最多保留 50 条。
+## 证据门禁
 
-识别的验证命令：`pnpm [-r] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn run test|typecheck|build|lint`、`bun test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`。
-
-`evidenceGate` 要求存在「未失效且 `at >= lastWriteAt`」的证据；否则 `orch_mode complete` 拒绝，并区分「从未验证」与「最后一次写入后未重新验证」。证据写入失败只写日志，不影响工具结果。
-
-`subagent/end` 只带 `parentSessionId`：观察器用宿主 `agents` 服务反查父 agent 的 cwd 定位状态根，更新 `lastSubagentEndAt` 供排查；不参与门禁，状态卡也不显示。查不到父 agent 时直接跳过，不写状态。
+`evidenceGate` 要求存在「未失效且 `at >= lastWriteAt`」的证据；否则 `orch_mode complete` 拒绝，并区分「从未验证」与「最后一次写入或违规后未重新验证」。证据失效由后检的净变化与违规提交触发，不再有单独的结果观察器；`subagent/end` 只用于看门狗销档，不参与门禁，也不写状态。
 
 ## 汇报超时提醒
 
@@ -152,10 +155,12 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 - 阶段：execute
 - 写域：1 条
 - 验证证据：0 条新鲜 / 2 条失效（最后一次写入后需重新验证）
+- 有效写域：只读（无授权）
 - 本角色护栏：…
+- 工具可用≠有授权：越界改动会让调用失败，且不会回滚。
 ```
 
-不在编排中、或预设不是五个编排角色时返回空串。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 另带常驻判级与技能路由（何时用 `skill` 加载 `grill-me` / `orch-plan` / `orch-execute` / `orch-verify`）：官方技能目录只有名称与描述，正文不会被自动读取，这句只负责提示主动加载，不复制流程。需求属于「先确认」时先加载 `grill-me`；`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
+不在编排中、或预设不是五个编排角色时返回空串。四个受管角色的卡片另有「有效写域」与不回滚提示（按预设与 agentId 的并集计算）。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 另带常驻判级与技能路由（何时用 `skill` 加载 `grill-me` / `orch-plan` / `orch-execute` / `orch-verify`）：官方技能目录只有名称与描述，正文不会被自动读取，这句只负责提示主动加载，不复制流程。需求属于「先确认」时先加载 `grill-me`；`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
 
 ## 官方面与预设
 
@@ -163,12 +168,12 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 |---|---|
 | `orch-assistant` | persona、time-context、`ask_user_question`、本插件 `assistant` 模块、`preset-tools` deny（写工具 / Shell / 终端类 / `cua_run_code` / `wait_agent` / `orch_mode` / `team_task_*`） |
 | `orch-coordinator` | persona、agent-instructions、time-context、`ask_user_question`、`schedule_*`、`present`、官方 `tool-session-control`（`session_send_message`）、`subagent`（spawn，允许四个子角色）、`subagent-control`、技能目录 `skills/coordinator` 与 `skills/planner`、compaction、`preset-tools` deny 名单 |
-| `orch-explorer` | persona、agent-instructions、time-context、只读 `tool-fs`、`tool-fs-search`、`tool-web`、`tool-session-control`、`preset-tools` deny 名单、compaction |
-| `orch-planner` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、技能目录 `skills/planner`、`tool-skill`、`preset-tools` deny 名单、compaction |
-| `orch-executor` | persona、agent-instructions、time-context、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`tool-skill`、`present`、`tool-session-control`、compaction |
-| `orch-verifier` | persona、agent-instructions、time-context、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、`preset-tools` deny 名单、compaction |
+| `orch-explorer` | persona、agent-instructions、time-context、`tool-fs` 全开（`read` / `write` / `edit` / `applyPatch`）、平台 Shell（`enableRunInBackground: false`、`promoteOnTimeout: false`）、`tool-fs-search`、`tool-web`、`tool-session-control`、`preset-tools` 窄 deny（`&managedRootDeny`）、compaction |
+| `orch-planner` | persona、agent-instructions、time-context、`tool-fs` 全开、平台 Shell（后台与 promote 关闭）、`tool-fs-search`、`tool-web`、技能目录 `skills/planner`、`tool-skill`、`preset-tools` 窄 deny、compaction |
+| `orch-executor` | persona、agent-instructions、time-context、`tool-fs` 全开、平台 Shell（后台与 promote 关闭）、`tool-fs-search`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`tool-skill`、`present`、`tool-session-control`、`preset-tools` 窄 deny、compaction |
+| `orch-verifier` | persona、agent-instructions、time-context、`tool-fs` 全开、`tool-fs-search`、平台 Shell（后台与 promote 关闭）、`preset-tools` 窄 deny、compaction |
 
-只读靠两层声明：挂载面不提供写路径（协调者没有任何文件读写或 Shell 工具；探索者、计划者、验收者只挂只读 `tool-fs`），`preset-tools` 再用遮挡式 `deny` 过滤 Agent 的可见工具——`restrict` 在 preset scope 生效，覆盖同一 preset 其它行注册的工具（协调者的 `wait_agent` 就这样被遮掉）以及从根作用域继承来的写/Shell/终端/插件管理类工具。四个只读角色共用一份名单：协调者行是唯一真源（`&readOnlyDeny`），探索者、计划者用 YAML 锚点引用，验收者去掉自己挂载的 `bash` / `pwsh`（否则自己的 Shell 也会被遮）；`test/platform/cordis-patch-yaml.test.ts` 解析锚点并锁定差集。0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`tools.guard` 不再重复这些名字。
+工具面靠预设挂载与 `preset-tools` 的 `restrict({ deny })` 两层声明。协调者保留 `&readOnlyDeny`（仍无任何文件/Shell 工具）；助理保留自己的内联原名单（两者不同）。四个受管子代理统一文件/Shell 工具面，只共用一份窄名单 `&managedRootDeny`：`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`——只挡根作用域继承的终端/外部控制工具（不经过本预设挂载面，可能留下后台或宿主外副作用），不挡文件/Shell。四个受管角色都不挂 `tool-jobs`，Shell 后台与超时转后台关闭；仅执行者挂 worktree 工具。`restrict` 在 preset scope 生效，覆盖同一 preset 其它行注册的工具以及从根作用域继承的全局工具；0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`test/platform/cordis-patch-yaml.test.ts` 解析锚点并锁定名单。受管角色的写边界不在名称层，而在执行后 Git 后检：**工具可见不等于有授权**，默认只读，越界调用已执行但不回滚且被判失败。权限面不是沙箱，见 [LIMITATIONS](LIMITATIONS.md)。
 
 ## 随包技能
 
@@ -182,11 +187,10 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 ## 失败与降级
 
-- `tools.guard` 不可用：warn，执行者的分支/写域与验收者命令检查缺失，其余功能照常。
-- `on` 不可用：warn，证据观察器不注册；`complete` 会因无证据而拒绝。
+- `ctx.on`（事件服务）不可用：warn，执行后写域后检与看门狗都不注册，受管子代理的越界不会被判失败；`orch_mode` 仍可注册，`complete` 会因无证据而拒绝。
 - `systemPrompt` 不可用：warn，状态卡不注入。
 - 状态文件损坏：改名留证并回落默认值，工具不报错。
-- 任何观察器异常：warn，不影响 `tools/result` 返回。
+- 后检内部异常：快照或状态提交失败一律按 `ORCH_POSTCHECK_UNAVAILABLE` fail-closed；只有审计日志追加失败与 `logger.warn` 本身被吞掉，不改变工具结果。
 - 宿主版本不在 `engines.dsh` 区间：宿主拒装或启动禁用，插件侧没有兜底。
 
 ## 官方依赖的加载与降级

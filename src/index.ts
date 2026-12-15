@@ -70,7 +70,7 @@ const parameters: Record<string, unknown> = {
     phase: { type: 'string', enum: ['plan', 'execute', 'verify', 'deliver'], description: 'action=phase 时的目标阶段' },
     writeScopes: {
       type: 'array',
-      description: 'action=scope 时的写域登记；paths 相对仓库根，空数组表示只读',
+      description: 'action=scope 时的写域登记；paths 相对目标检出根或为绝对路径，空数组表示只读',
       items: {
         type: 'object',
         properties: {
