@@ -1,4 +1,4 @@
-// 自动记忆缺失时的可观察降级：apply 不抛、仍注册 orch_mode、warn 安装命令，并在编排态状态卡里提示。
+// 自动记忆缺失时的可观察降级：apply 不抛、仍注册根工具、warn 安装命令，并在编排态状态卡里提示。
 // 已加载时不应出现任何「记忆能力未启用」文案。loader 未注入/抛错属于未注入能力，只测不崩。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -46,8 +46,8 @@ const promptText = (entries: PromptEntry[], repo: string): string =>
 test('自动记忆未加载：不抛错、仍注册 orch_mode、warn 安装命令、编排态提示记忆能力未启用', () => {
   const f = setup({ entries: () => [] })
   assert.doesNotThrow(() => apply(asContext(f.ctx)))
-  assert.equal(f.tools.length, 1)
-  assert.equal(f.tools[0].name, 'orch_mode')
+  assert.equal(f.tools.length, 2)
+  assert.deepEqual(f.tools.map(tool => tool.name), ['orch_mode', 'workspace_active_branches'])
   assert.match(promptText(f.prompts, f.repo), /记忆能力未启用/)
   const warning = f.warnings.find(message => message.includes('记忆能力未启用'))
   assert.ok(warning !== undefined, '未加载时必须 warn 一条含「记忆能力未启用」的提示')
@@ -59,7 +59,7 @@ test('自动记忆已加载：不提示缺失', () => {
   apply(asContext(f.ctx))
   assert.equal(promptText(f.prompts, f.repo).includes('记忆能力未启用'), false)
   assert.equal(f.warnings.some(message => message.includes('记忆能力未启用')), false)
-  assert.equal(f.tools.length, 1)
+  assert.equal(f.tools.length, 2)
 })
 
 test('loader.entries 返回迭代器（宿主 0.3.0 的 Iterator Helper）：按可迭代对象读取，不误报缺失', () => {
@@ -74,8 +74,8 @@ test('loader.entries 返回迭代器（宿主 0.3.0 的 Iterator Helper）：按
 test('loader 未注入或 entries 抛错：apply 不崩，orch_mode 仍注册', () => {
   const missing = setup(undefined)
   assert.doesNotThrow(() => apply(asContext(missing.ctx)))
-  assert.equal(missing.tools.length, 1)
+  assert.equal(missing.tools.length, 2)
   const broken = setup({ entries: () => { throw new Error('loader unavailable') } })
   assert.doesNotThrow(() => apply(asContext(broken.ctx)))
-  assert.equal(broken.tools.length, 1)
+  assert.equal(broken.tools.length, 2)
 })

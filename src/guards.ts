@@ -4,7 +4,7 @@
 // guard 只看执行入参，不依赖宿主服务；状态从仓库根的 `.dsh-orch/state.json` 同步读取。
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { findRepoRoot, findStateRoot, isStatePath, readStateAt, stateFileForRoot } from './state.ts'
+import { findRepoRoot, findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState, WriteScope } from './state.ts'
 
 export const COORDINATOR_PRESET = 'orch-coordinator'
@@ -73,20 +73,96 @@ const stringField = (value: unknown, key: string): string | undefined => {
 export const commandOf = (args: unknown): string | undefined =>
   stringField(args, 'command') ?? stringField(args, 'cmd') ?? stringField(args, 'script')
 
-/** 写工具的目标路径；apply_patch 从补丁头里提取全部 `*** … File:` 行。 */
-export function writePathsOf(exec: GuardExecution): string[] {
-  if (exec.name === 'apply_patch' || exec.name === 'applyPatch') {
-    const patch = stringField(exec.arguments, 'patch') ?? stringField(exec.arguments, 'input') ?? ''
-    const out: string[] = []
-    for (const line of patch.split(/\r?\n/)) {
-      const match = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line)
-      const file = match?.[1]
-      if (file !== undefined) out.push(file.trim())
-    }
-    return out
+const PATCH_BEGIN = '*** Begin Patch'
+const PATCH_END = '*** End Patch'
+const PATCH_MOVE = '*** Move to: '
+const PATCH_ADD = '*** Add File: '
+const PATCH_DELETE = '*** Delete File: '
+const PATCH_UPDATE = '*** Update File: '
+const PATCH_EOF = '*** End of File'
+const PATCH_HEREDOCS: ReadonlySet<string> = new Set(['<<EOF', "<<'EOF'", '<<"EOF"'])
+
+const trimUnicode = (value: string): string =>
+  value.replace(/^\p{White_Space}+/u, '').replace(/\p{White_Space}+$/u, '')
+const trimUnicodeEnd = (value: string): string => value.replace(/\p{White_Space}+$/u, '')
+
+interface PatchScan {
+  paths: string[]
+  unresolved: boolean
+}
+
+/** 按官方 dsh-fs-patch parsePatch 的头语法提取写入目标（含 Move to 目的、缩进头）；只读补丁文本，不执行。 */
+const scanPatch = (raw: string): PatchScan => {
+  const paths: string[] = []
+  let unresolved = false
+  let lines = trimUnicode(raw).split(/\r?\n/u)
+  const first = lines[0] ?? ''
+  const last = lines.at(-1) ?? ''
+  if (PATCH_HEREDOCS.has(first) && last.endsWith('EOF') && lines.length >= 4) lines = lines.slice(1, -1)
+  const wrapped = lines.length >= 2 && trimUnicode(lines[0] ?? '') === PATCH_BEGIN && trimUnicode(lines.at(-1) ?? '') === PATCH_END
+  const body = wrapped ? lines.slice(1, -1) : lines
+  let operation: 'none' | 'add' | 'delete' | 'update' = 'none'
+  let moveAllowed = false
+  let ended = false
+  const push = (path: string): void => {
+    if (path.trim() === '') { unresolved = true; return }
+    if (!paths.includes(path)) paths.push(path)
   }
-  const path = stringField(exec.arguments, 'path') ?? stringField(exec.arguments, 'file_path') ?? stringField(exec.arguments, 'filePath')
-  return path === undefined ? [] : [path]
+  for (let index = 0; index < body.length; index += 1) {
+    const line = body[index] ?? ''
+    const isLast = !wrapped && index === body.length - 1
+    // 官方 parser：update 内非末行只去尾部空白（缩进头在此处是上下文）；其余头去首尾空白。
+    const header = operation === 'update' && !isLast ? trimUnicodeEnd(line) : trimUnicode(line)
+    if (header === PATCH_END) { ended = true; continue }
+    if (ended) {
+      if (trimUnicode(line) !== '') unresolved = true
+      continue
+    }
+    if (header.startsWith(PATCH_ADD)) { push(header.slice(PATCH_ADD.length)); operation = 'add'; moveAllowed = false; continue }
+    if (header.startsWith(PATCH_DELETE)) { push(header.slice(PATCH_DELETE.length)); operation = 'delete'; moveAllowed = false; continue }
+    if (header.startsWith(PATCH_UPDATE)) { push(header.slice(PATCH_UPDATE.length)); operation = 'update'; moveAllowed = true; continue }
+    if (operation === 'update') {
+      if (moveAllowed && trimUnicodeEnd(line).startsWith(PATCH_MOVE)) {
+        push(trimUnicodeEnd(line).slice(PATCH_MOVE.length))
+        moveAllowed = false
+        continue
+      }
+      if (moveAllowed && trimUnicodeEnd(line) !== PATCH_EOF) moveAllowed = false
+      continue
+    }
+    if (operation === 'add' || operation === 'delete') continue
+    if (trimUnicode(line) !== '') unresolved = true
+  }
+  return { paths, unresolved }
+}
+
+const patchInfoOf = (exec: GuardExecution): PatchScan | undefined => {
+  if (exec.name !== 'apply_patch' && exec.name !== 'applyPatch') return undefined
+  const inputs: string[] = []
+  for (const key of ['input', 'patch']) {
+    const value = stringField(exec.arguments, key)
+    if (value !== undefined && !inputs.includes(value)) inputs.push(value)
+  }
+  const paths: string[] = []
+  let unresolved = false
+  for (const input of inputs) {
+    const scan = scanPatch(input)
+    unresolved = unresolved || scan.unresolved
+    for (const path of scan.paths) if (!paths.includes(path)) paths.push(path)
+  }
+  return { paths, unresolved }
+}
+
+/** 写工具的目标路径；apply_patch 按官方补丁头语法提取全部写入目标（含 Move to 目的、缩进头），write/edit 同时收集 file_path/path/filePath。 */
+export function writePathsOf(exec: GuardExecution): string[] {
+  const patch = patchInfoOf(exec)
+  if (patch !== undefined) return patch.paths
+  const out: string[] = []
+  for (const key of ['file_path', 'path', 'filePath']) {
+    const value = stringField(exec.arguments, key)
+    if (value !== undefined && !out.includes(value)) out.push(value)
+  }
+  return out
 }
 
 /** `.git/HEAD` → 当前分支名；detached HEAD 或读不到时返回 undefined。 */
@@ -118,6 +194,13 @@ export function pathWithin(base: string, target: string): boolean {
 
 const resolveTarget = (root: string, cwd: string, path: string): string =>
   normalizeCase(isAbsolute(path) ? resolve(path) : resolve(cwd, path))
+
+/** 只有仓库根（含 linked worktree 根）下的 .dsh-orch/ 是编排产物；源码子目录里的同名目录不豁免。 */
+const isOrchArtifact = (target: string, workspaceRoot: string): boolean => {
+  const repo = findRepoRoot(dirname(target))
+  const base = existsSync(join(repo, '.git')) ? repo : workspaceRoot
+  return pathWithin(join(base, '.dsh-orch'), target)
+}
 
 const scopeMatches = (scope: WriteScope, preset: string | undefined, agentId: string | undefined): boolean =>
   (scope.agentPreset === undefined || scope.agentPreset === preset)
@@ -151,14 +234,14 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   const cwd = options.cwd ?? cwdOf(exec.agent)
   const root = options.root ?? findStateRoot(cwd)
   const state = options.state ?? readStateAt(stateFileForRoot(root))
-  // 分支按真实写入目标所在的仓库判定：worktree 子代理的会话 cwd 可能仍是主仓，
+  // 分支按真实写入目标所在的仓库逐目标判定：worktree 子代理的会话 cwd 可能仍是主仓，
   // 但写入目标在 `.agents/worktrees/<name>` 下，分支要以那份检出为准。
-  const targets = writePathsOf(exec).map(target => {
+  const patchInfo = patchInfoOf(exec)
+  const targetPaths = patchInfo === undefined ? writePathsOf(exec) : patchInfo.paths
+  const targets = targetPaths.map(target => {
     const absolute = resolve(cwd, target)
     return { raw: target, absolute, resolved: normalizeCase(absolute) }
   })
-  const targetBranches = targets.map(target => branchOf(findRepoRoot(dirname(target.resolved))))
-  const branch = options.branch ?? targetBranches.find(item => item !== undefined) ?? branchOf(findRepoRoot(cwd))
 
   if (preset === VERIFIER_PRESET && SHELL_TOOLS.has(name)) {
     const command = commandOf(exec.arguments) ?? ''
@@ -168,20 +251,35 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
     return undefined
   }
 
-  if (preset === EXECUTOR_PRESET && state.active && WRITE_TOOLS.has(name)) {
-    // `.dsh-orch/` 里的报告与状态不入库，不受保护分支与写域约束。
-    const codeTargets = targets.filter(target => !isStatePath(target.resolved))
+  if (preset === EXECUTOR_PRESET && WRITE_TOOLS.has(name)) {
+    // 只有仓库根 / linked worktree 根的 .dsh-orch/ 报告与状态免保护；源码子目录里的同名目录不豁免。
+    const codeTargets = targets.filter(target => !isOrchArtifact(target.resolved, root))
     if (targets.length > 0 && codeTargets.length === 0) return undefined
-    const protect = config.protectDefaultBranch || state.requireWorktreeOnParallel
-    const protectedBranch = branch !== undefined && DEFAULT_BRANCHES.has(branch) ? branch : undefined
-    if (protect && protectedBranch !== undefined) {
-      return deny(`当前在受保护分支 ${protectedBranch} 上修改文件。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）；状态与报告请写 .dsh-orch/。`)
+    // 主分支保护始终对执行者生效，只看显式配置；每个非状态目标分别判定，写域校验仍只在编排开启时生效。
+    if (config.protectDefaultBranch) {
+      // 补丁有内容却提取不到任何目标（畸形/未来语法）：git 工作区内 fail-closed；空 patch 与非 git 目录不误伤。
+      if (patchInfo !== undefined && patchInfo.paths.length === 0 && patchInfo.unresolved && existsSync(join(findRepoRoot(cwd), '.git'))) {
+        return deny('无法从补丁中解析出任何写入目标（补丁格式畸形或不受支持），不能直接执行。请检查补丁格式；或先调用 worktree 工具进入独立 worktree 再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）。')
+      }
+      for (const target of codeTargets) {
+        const repo = findRepoRoot(dirname(target.resolved))
+        const branch = options.branch === undefined ? branchOf(repo) : options.branch
+        if (branch !== undefined && DEFAULT_BRANCHES.has(branch)) {
+          return deny(`当前在受保护分支 ${branch} 上修改文件（目标：${target.raw}）。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）；状态与报告请写 .dsh-orch/。`)
+        }
+        // 属于 git 仓库但无法解析当前分支（detached HEAD、HEAD 缺失或损坏）时 fail-closed；非 git 目录保持原行为。
+        if (branch === undefined && options.branch === undefined && existsSync(join(repo, '.git'))) {
+          return deny(`无法判定目标 ${target.raw} 所在仓库的当前分支（detached HEAD 或 HEAD 不可读），不能直接修改默认检出。请先调用 worktree 工具进入独立 worktree 再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree），或切回工作分支；状态与报告请写 .dsh-orch/。`)
+        }
+      }
     }
-    const hasScope = state.writeScopes.some(scope => scopeMatches(scope, preset, agentId))
-    if (hasScope) {
-      const outside = codeTargets.filter(target => !withinAnyScope(state, preset, agentId, target.absolute))
-      if (outside.length > 0) {
-        return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在编排写域（orch_mode scope 登记）内。只改分配给你的文件。`)
+    if (state.active) {
+      const hasScope = state.writeScopes.some(scope => scopeMatches(scope, preset, agentId))
+      if (hasScope) {
+        const outside = codeTargets.filter(target => !withinAnyScope(state, preset, agentId, target.absolute))
+        if (outside.length > 0) {
+          return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在编排写域（orch_mode scope 登记）内。只改分配给你的文件。`)
+        }
       }
     }
   }

@@ -13,7 +13,7 @@
 
 - 主分支保护、写域、验收者 Shell 禁用都是**字符串/路径判定**，不是内核级隔离。执行者仍拥有完整文件与 Shell 工具；绕过正则的写法（变量拼接、脚本内写文件、间接调用）不会被拦。
 - 写域路径按字面路径比较，不解析符号链接、bind mount、Windows junction；指向同一实体的两个路径会被当成不同目标。
-- `apply_patch` 只从补丁头的 `*** … File:` 行提取目标；没有该头的补丁拿不到路径，主分支保护与写域都不生效。
+- `apply_patch` / `applyPatch` 的目标按官方 `dsh-fs-patch` 头语法从 `input`（兼容旧 `patch`，两者并存取并集）提取：允许头部前导空白，收集 Add / Update / Delete 与 Update 的 `*** Move to:` 目的路径；update 内缩进的标记仍按官方语义视为上下文。有内容却提取不到目标的畸形 / 未来语法补丁在 git 工作区且 `protectDefaultBranch` 开启时 fail-closed 拒绝（空 patch 与非 git 目录不拒绝）。`write` / `edit` 同时收集 `file_path` / `path` / `filePath`，并存时逐个纳入保护与写域。
 - guard 只看当前入参；一次工具调用里批量改多个文件时，每个目标都应出现在入参中，否则判定不完整。
 - 只读角色不挂写工具、`preset-tools` 遮掉已知名字，都是**预设层事实**，不是权限锁。第三方插件在根作用域注册了名单外的新工具名，或用户自行改 profile 加工具，它仍会出现在只读角色面前；`tools.guard` 不再兜底拦名字。
 - 角色判定（`src/guards.ts` 的 `presetOf`、看门狗）读 `session.header.agentPreset` 这一创建时值；若空白会话被复用并切换了 preset（写 `agent-preset/selected` 事件），护栏与看门狗可能仍按旧 preset 判定。当前助理新建会话后立即投递，不触发空白切换路径；改用 `agentPreset` 投影 / `presetForSession` 前需补行为测试。
@@ -38,16 +38,19 @@
 
 - 子代理、任务板、worktree、技能、文件与 Shell 工具全部来自官方插件。某个官方插件被裁掉或版本不兼容时，对应能力直接消失；本插件没有替代实现。
 - `team_task_*` 需要官方 `dsh-agent-team`。Team 未启用时协调者没有任务板，只能靠 `subagent` 直接派活。
-- worktree 工具只在执行者预设挂载（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`），本包配置的目录为 `<repo>/.agents/worktrees`（宿主可改 worktree 行的 `directory`）。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
+- worktree 工具默认只给执行者预设挂载（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`），协调者与只读角色默认不挂（D5）；本包配置的目录为 `<repo>/.agents/worktrees`（宿主可改 worktree 行的 `directory`）。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
 - 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。
 
 ## 助理与会话入口
 
 - 完成回报完全依赖模型遵守首条任务里的固定要求：协调者必须调用 `session_send_message`。漏调时助理会话不会自动收到结论；服务端没有完成监听、看门狗或重试桥。助理会话已归档时宿主直接拒收。
 - 完整权限只在**新建**协调者会话时设置，复用已有会话沿用其当前权限；手动新建的协调者会话也是默认权限，需要在会话权限里自行切到 `danger-full-access`。
-- 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。执行者仍受 `tools.guard` 的主分支保护与写域限制约束。
+- 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。执行者写工具仍受 `tools.guard` 主分支保护（始终生效，仅 `protectDefaultBranch: false` 关闭）约束；写域限制只在编排开启时生效。
 - 助理只判断「哪个工作区、复用还是新建、要不要问用户」，不做任务拆解；任务图仍归协调者与官方 Team 板。
-- 同工作区写冲突只在派发时检查一次。`agents` 服务缺失时跳过检查（保持旧行为）；git 不可用导致分支列表读不到、或宿主缺官方 `worktrees` 服务时拒绝派发。新会话的 worktree 由服务端在创建后调用官方 worktree 服务建立并切换工作目录；worktree 创建失败时会话已创建但不会投递任务，需要带 `reuse_session_id` 重试或手动处理。冲突判定读的是会话创建时的 `header.cwd`（进入 worktree 不改变它），已进入 worktree 的会话仍算在原工作区名下。这套派发期冲突逻辑是[开发标准 §2.3](DEVELOPMENT-STANDARDS.md#23-判例worktree-隔离下沉回官方工具v181-过重)记录的过重判例，目标形态改为执行者经官方 `enter_worktree({ name, from })` 隔离；迁移前以本条为准。
+- 写任务隔离靠任务消息与执行者遵守：助理/协调者用 `workspace_active_branches` 看活跃分支并与用户确认 base，把选定的 `name`/`from` 写进任务消息（`isolation` 或协调者任务正文），执行者在自己会话调官方 `enter_worktree({ name, from })`（0.2.x `create_worktree`）进入自己的 worktree 后再改。服务端不检查同工作区活跃写会话、不预建 worktree、不挑或校验 base、不自动重试。
+- **无锁约定（D2）**：worktree 工具没有独占锁，并行写任务必须 name 唯一；同一 worktree 不允许两个写任务同时修改，复用先等前一任务结束再续派。只给 `name` 且同名已存在 → 直接进入（`from` 被忽略）；带 `from` 同名已存在、或分支已存在但 worktree 不在 → 由官方工具报错，模型换唯一 name 或回报；失败可能保留半成品 worktree/分支，插件不自动清理，也不合并改动。
+- **主分支保护（D1）**：`orch-executor` 的写工具在 `main`/`master` 上始终被拒（不论编排是否开启），仅配置 `protectDefaultBranch: false` 显式放行；逐目标判定，多目标任一命中即拒；属于 git 仓库但 detached HEAD / HEAD 缺失或损坏时 fail-closed 拒绝（非 git 目录保持放行）。`.dsh-orch/` 豁免只认仓库根与 linked worktree 根，嵌套 `src/.dsh-orch/` 不豁免。写域校验仍只在编排开启时生效；状态里的 `requireWorktreeOnParallel` 是废弃持久化兼容位（不更新/不返回/不驱动保护，不算兼容开关）。直派执行者漏调 `enter_worktree` 会被 guard 拒绝；Shell/脚本绕过见[护栏不是沙箱](#护栏不是沙箱)。
+- 任务消息与 persona/技能只能要求执行者先隔离，不能替它调用官方工具；协调者与只读角色默认不挂 worktree 工具（D5），需要它们进入时才改 `cordis.patch.yml` 给对应预设加行。
 - 左栏「主会话」只在浏览器 `localStorage` 记一个会话 id。换浏览器、清缓存或另一端打开时，会查找「指挥舱」工作区并重建助理会话；记录失效但对应会话仍在时，旧会话不会被识别。
 - 「指挥舱」是全局固定目录（`~/.dsh/state/orchestrator/workspace`），所有主会话共用；服务端启动时登记，登记失败只 `warn`，此时左栏显示重试提示，不会回落到当前会话 cwd。
 - 投递走宿主远程门面 `prompt(request, AbortSignal)`，来源显示为 `user`，不是 agent relay；候选更重的 `resolveAgent` + `agent.steer` 需要自行构造消息，本版不采用。

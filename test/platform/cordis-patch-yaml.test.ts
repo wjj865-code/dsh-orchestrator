@@ -269,6 +269,31 @@ test('dsh-auto-memory 插入行：已有实例或模块不可解析时跳过（�
   assert.match(row.text, /- id: orch-auto-memory/)
 })
 
+test('workspace_active_branches 不在任何 preset-tools deny 中；执行者保留 tool-worktree 行、service 行保留，其他角色默认不挂 tool-worktree', () => {
+  for (const row of rowsWhereId('preset-tools')) {
+    const deny = listOf(childOf(row, 'config') as YamlRow, 'deny')
+    assert.ok(!deny.includes('workspace_active_branches'), `第 ${row.lineNumber} 行 preset-tools deny 不得遮挡 workspace_active_branches`)
+  }
+  const pluginsOf = (preset: string): YamlRow => {
+    const row = rowsWhereId(preset)[0]
+    assert.ok(row !== undefined, `缺少 ${preset}`)
+    const plugins = childOf(childOf(row, 'config') as YamlRow, 'plugins')
+    assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
+    return plugins
+  }
+  const worktreeToolRows = (preset: string): YamlRow[] => findAll(
+    pluginsOf(preset),
+    node => node.text.includes("name: '@deepseek-ai/dsh-experimental-tool-worktree'"),
+  )
+  assert.equal(worktreeToolRows('orch-executor-preset').length, 1, '执行者必须保留一条 tool-worktree 行')
+  for (const preset of ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset']) {
+    assert.equal(worktreeToolRows(preset).length, 0, `${preset} 默认不挂 tool-worktree`)
+  }
+  const serviceRows = rowsWhereId('orch-worktree-service')
+  assert.equal(serviceRows.length, 1)
+  assert.ok((serviceRows[0] as YamlRow).children.some(node => node.text === "name: '@deepseek-ai/dsh-experimental-worktree'"), 'orch-worktree-service 仍指向官方 worktree 服务')
+})
+
 test('解析器能抓住阻断 1 的两种错层形态（否则这条护栏等于没写）', () => {
   // ① 同层键错列（0982678 的原样形态：`deny:` 比 `name:` / `config:` 少两格）。
   const sameColumn = [

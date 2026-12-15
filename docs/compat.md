@@ -39,10 +39,10 @@
 ```bash
 pnpm test            # 单元 / 架构 / 发布包测试
 pnpm run check:version
-pnpm run probe       # 真机 E2E：plan → 并行 worktree 执行 → 独立验收 → complete
+pnpm run probe       # 真机 E2E：workspace_active_branches → 直派主分支保护 → plan → 并行 worktree 执行 → 独立验收 → complete
 ```
 
-`probe` 用隔离的 `DSH_HOME` 加载桌面安装包，创建临时会话与 worktree 并在结束时清理；任一步报错都视为基线不成立，先核对宿主版本与安装副本再改断言。它验证六个静态预设加载、`orch_mode` start/scope/complete/cancel、协调者写文件与 Shell 被拒、执行者进入 worktree 后写入成功且 `main` 上写入被拒、验收者跑 `node --test` 取证后 `complete` 通过。
+`probe` 用隔离的 `DSH_HOME` 加载桌面安装包，创建临时会话与 worktree 并在结束时清理；任一步报错都视为基线不成立，先核对宿主版本与安装副本再改断言。它验证六个静态预设加载且都能看到根工具 `workspace_active_branches`、协调者真机调用它返回含 `main` 的合法 JSON、无编排时直派执行者写 `main` 也被拒、`orch_mode` start 后写 `main` 被拒、执行者进入 worktree 后写入成功、验收者跑 `node --test` 取证后 `complete` 通过、取消后状态干净并单次卸净。
 
 ## 4. 宿主能力依赖
 
@@ -52,7 +52,7 @@ pnpm run probe       # 真机 E2E：plan → 并行 worktree 执行 → 独立�
 | `systemPrompt` 与 `systemPrompt.context` | 每回合状态卡 | `inject` 硬依赖；方法缺失时 warn，状态卡不注入 |
 | `on`（事件）＋`tools/result`、`subagent/start`、`subagent/end` | 证据观察、汇报超时看门狗 | `on` 不可用 warn，观察器/看门狗不注册，`complete` 因无证据拒绝 |
 | `sessionController`、`workspaceRegistry` | 助理建会话/投递、指挥舱 | 对应模块 `inject` 硬依赖，不激活 |
-| `permissionPresets`、`agents`、`worktrees`、`workingDirectory`、`loader` | 完整权限、父会话反查、worktree 判定与隔离、目录投影、记忆探测 | 运行时 `ctx.get` 可选，缺失只 warn/按模块降级 |
+| `permissionPresets`、`agents`、`workingDirectory`、`workspaceRegistry`、`loader` | 完整权限、父会话反查、会话目录投影、按 id 解析工作区、记忆探测 | 运行时 `ctx.get` 可选，缺失只 warn/按模块降级（`workspaceRegistry` 缺失仅在 `workspace_active_branches` 按 id 调用时报可读错误） |
 | `dsh-auto-memory`（普通依赖包） | 跨会话记忆工具 | 随包 `dependencies` 安装；宿主已有行时跳过本插件补位行；模块缺失时补位行 disabled、状态卡提示 |
 | 官方插件（subagent、agent-team、worktree、skill、fs、shell、web、compaction） | 工具与能力 | 由 `cordis.patch.yml` 随包声明或条件补位（`agent-team` 仅按 id 覆盖宿主行 config）；宿主版本不符时按各自规则禁用，本插件没有第二套实现 |
 

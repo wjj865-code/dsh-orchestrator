@@ -40,6 +40,9 @@
       "docs/TOOLS.md",
       "docs/testing.md",
       "docs/ARCHITECTURE.md",
+      "docs/DEVELOPMENT-STANDARDS.md",
+      "docs/DSH-BUILTINS.md",
+      "docs/ROADMAP.md",
       "docs/compat.md",
       "docs/LIMITATIONS.md",
       "docs/CONTRIBUTING.md",
@@ -170,7 +173,8 @@
       "team_task_get",
       "team_task_list",
       "team_task_update",
-      "wait_agent"
+      "wait_agent",
+      "workspace_active_branches"
     ]
   },
   "skills": {
