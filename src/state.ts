@@ -11,7 +11,7 @@ export type Phase = z.infer<typeof phaseSchema>
 export const writeScopeSchema = z.object({
   agentPreset: z.string().min(1).optional(),
   agentId: z.string().min(1).optional(),
-  paths: z.array(z.string().min(1)).min(1),
+  paths: z.array(z.string().min(1)),
 }).refine(scope => scope.agentPreset !== undefined || scope.agentId !== undefined, {
   message: 'writeScope 至少要给 agentPreset 或 agentId',
 })
@@ -25,6 +25,14 @@ const evidenceSchema = z.object({
 })
 export type Evidence = z.infer<typeof evidenceSchema>
 
+const violationSchema = z.object({
+  time: z.number().int().nonnegative(),
+  agent: z.string().min(1),
+  paths: z.array(z.string().min(1)),
+  reason: z.string().min(1),
+})
+export type Violation = z.infer<typeof violationSchema>
+
 const stateSchema = z.object({
   version: z.literal(1),
   active: z.boolean(),
@@ -32,6 +40,7 @@ const stateSchema = z.object({
   requireWorktreeOnParallel: z.boolean(),
   writeScopes: z.array(writeScopeSchema),
   evidence: z.array(evidenceSchema),
+  violations: z.array(violationSchema).default([]),
   lastWriteAt: z.number().int().nonnegative().optional(),
   lastSubagentEndAt: z.number().int().nonnegative().optional(),
   updatedAt: z.number().int().nonnegative(),
@@ -41,6 +50,7 @@ export type OrchState = z.infer<typeof stateSchema>
 const STATE_DIR = '.dsh-orch'
 const STATE_FILE = 'state.json'
 const EVIDENCE_FILE = 'evidence.jsonl'
+const VIOLATIONS_FILE = 'violations.jsonl'
 
 export const defaultState = (now = Date.now()): OrchState => ({
   version: 1,
@@ -49,6 +59,7 @@ export const defaultState = (now = Date.now()): OrchState => ({
   requireWorktreeOnParallel: true,
   writeScopes: [],
   evidence: [],
+  violations: [],
   updatedAt: now,
 })
 
@@ -86,12 +97,7 @@ export function findStateRoot(start: string): string {
 const stateDirForRoot = (root: string): string => join(root, STATE_DIR)
 export const stateFileForRoot = (root: string): string => join(stateDirForRoot(root), STATE_FILE)
 export const evidenceFileForRoot = (root: string): string => join(stateDirForRoot(root), EVIDENCE_FILE)
-
-/**
- * `.dsh-orch/` 是本地编排产物（状态、证据、报告），永不入库：
- * 因此不受主分支保护与 writeScopes 约束，任何分支上都能直接写。
- */
-export const isStatePath = (path: string): boolean => path.split(/[\\/]/).includes(STATE_DIR)
+export const violationsFileForRoot = (root: string): string => join(stateDirForRoot(root), VIOLATIONS_FILE)
 
 /** 读状态：缺文件或坏内容都回落默认值；坏文件先改名留证，不阻断工具调用。 */
 export function readStateAt(path: string, now = Date.now()): OrchState {

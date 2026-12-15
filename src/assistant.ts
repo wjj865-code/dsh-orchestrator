@@ -95,7 +95,7 @@ const createParameters: Record<string, unknown> = {
     reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建' },
     agent_preset: {
       type: 'string',
-      description: '目标会话 preset（可选）：默认 orch-coordinator；简单只读任务用 orch-explorer，简单改动用 orch-executor。与 reuse_session_id 互斥',
+      description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读任务可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略本参数交给协调者，由协调者 start/scope 授权后派执行者。与 reuse_session_id 互斥',
     },
     ...worktreeFields.properties,
   },
@@ -378,7 +378,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator；简单任务可用 agent_preset 派 orch-explorer（只读查证）或 orch-executor（改文件）直接完成，不必绕协调者。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。同一工作区已有活跃写会话时：非 git 仓库直接拒绝；git 仓库由宿主官方 worktree 服务在派发前创建 worktree 并让新会话直接在其中工作（worktree_branch 按 <type>/<slug> 指定分支名（如 fix/login-retry），同名已有 worktree 直接复用）。基准分支取近 7 日有提交且未检出到 worktree 的本地分支：唯一候选自动采用，多个则返回候选要求先问用户，再用 base_branch 重试；无候选从 HEAD 建。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator：仅纯只读查证可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略 agent_preset 交给协调者，由协调者 start/scope 授权后派执行者，不直接派执行者。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。同一工作区已有活跃写会话时：非 git 仓库直接拒绝；git 仓库由宿主官方 worktree 服务在派发前创建 worktree 并让新会话直接在其中工作（worktree_branch 按 <type>/<slug> 指定分支名（如 fix/login-retry），同名已有 worktree 直接复用）。基准分支取近 7 日有提交且未检出到 worktree 的本地分支：唯一候选自动采用，多个则返回候选要求先问用户，再用 base_branch 重试；无候选从 HEAD 建。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

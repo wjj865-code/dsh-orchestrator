@@ -1,12 +1,13 @@
-// v1 Hook 内核入口：只注入 tools + systemPrompt，注册 1 个 guard、1 张状态卡、1 个 orch_mode 工具。
+// v1 Hook 内核入口：只注入 tools + systemPrompt，注册执行后写域后检、1 张状态卡、1 个 orch_mode 工具与看门狗。
 import Schema from '@deepseek-ai/schemastery'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
-import { cwdOf, guardExecution } from './guards.ts'
-import type { GuardExecution } from './guards.ts'
-import { createObserver, evidenceGate } from './observer.ts'
+import {
+  COORDINATOR_PRESET, createWriteGuard, cwdOf, effectiveScopes, evidenceGate, isManagedPreset, presetOf, writablePathsOf,
+} from './guards.ts'
 import { registerPrompt } from './prompt.ts'
 import {
   defaultState, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
@@ -65,17 +66,17 @@ type ToolArgs = z.infer<typeof toolArgsSchema>
 const parameters: Record<string, unknown> = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['status', 'start', 'phase', 'scope', 'complete', 'cancel'], description: '要执行的编排动作' },
+    action: { type: 'string', enum: ['status', 'start', 'phase', 'scope', 'complete', 'cancel'], description: '要执行的编排动作；写动作仅 orch-coordinator 可用' },
     phase: { type: 'string', enum: ['plan', 'execute', 'verify', 'deliver'], description: 'action=phase 时的目标阶段' },
     writeScopes: {
       type: 'array',
-      description: 'action=scope 时的写域登记；paths 相对仓库根',
+      description: 'action=scope 时的写域登记；paths 相对仓库根，空数组表示只读',
       items: {
         type: 'object',
         properties: {
-          agentPreset: { type: 'string' },
-          agentId: { type: 'string' },
-          paths: { type: 'array', items: { type: 'string' } },
+          agentPreset: { type: 'string', description: '按角色预设生效（agentId 缺省时的默认写域）' },
+          agentId: { type: 'string', description: '精确 agentId（session id）；与 preset 默认取并集' },
+          paths: { type: 'array', items: { type: 'string' }, description: '允许写入的相对/绝对路径；空数组=只读' },
         },
         required: ['paths'],
         additionalProperties: false,
@@ -98,27 +99,52 @@ const summaryOf = (state: OrchState): string => JSON.stringify({
   requireWorktreeOnParallel: state.requireWorktreeOnParallel,
   writeScopes: state.writeScopes,
   evidence: state.evidence.map(item => ({ command: item.command, at: item.at, stale: item.stale })),
+  violations: state.violations.length,
   lastWriteAt: state.lastWriteAt,
 }, null, 2)
 
-const stateTarget = (exec: GuardExecution | undefined): { root: string; path: string } => {
-  const root = findStateRoot(cwdOf(exec?.agent))
+const managedStatusOf = (state: OrchState, preset: string, agentId: string | undefined): string => {
+  const scopes = effectiveScopes(state, preset, agentId)
+  const writablePaths = writablePathsOf(scopes)
+  return JSON.stringify({
+    active: state.active,
+    phase: state.phase,
+    requireWorktreeOnParallel: state.requireWorktreeOnParallel,
+    preset,
+    agentId,
+    writeScopes: scopes,
+    writablePaths,
+    readOnly: writablePaths.length === 0,
+    violations: { total: state.violations.length, recent: state.violations.slice(-5) },
+  }, null, 2)
+}
+
+const stateTarget = (ctx: Context, agent: Agent | undefined): { root: string; path: string } => {
+  const root = findStateRoot(workingDirectoryOf(ctx, agent) ?? cwdOf(agent))
   return { root, path: stateFileForRoot(root) }
 }
 
-function createOrchModeTool(getConfig: () => KernelConfig): HostTool {
+function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTool {
   return {
     name: 'orch_mode',
-    description: '查询/开启/切换/结束编排模式，登记写域，并在结单前校验新鲜验证证据。',
+    description: '查询/切换编排状态、登记写域与结单门禁。写动作（start/phase/scope/complete/cancel）仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。',
     parameters,
     output,
     async execute(rawArgs, exec): Promise<string> {
-      const target = stateTarget(exec)
+      const target = stateTarget(ctx, exec?.agent)
       const parsed = toolArgsSchema.safeParse(rawArgs ?? {})
       if (!parsed.success) {
         return `orch_mode 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
       }
       const args: ToolArgs = parsed.data
+      const preset = presetOf(exec?.agent)
+      if (preset !== COORDINATOR_PRESET) {
+        if (args.action === 'status' && isManagedPreset(preset)) {
+          const id = exec?.agent?.id
+          return managedStatusOf(readStateAt(target.path), preset, typeof id === 'string' && id !== '' ? id : undefined)
+        }
+        return 'orch_mode 写动作仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。'
+      }
       switch (args.action) {
         case 'status': {
           return summaryOf(readStateAt(target.path))
@@ -133,7 +159,7 @@ function createOrchModeTool(getConfig: () => KernelConfig): HostTool {
             evidence: [],
             lastWriteAt: undefined,
           }))
-          return `编排模式已开启（阶段 ${next.phase}，旧写域已清空）。用 team_task_* 建 DAG，subagent 派角色子代理；写域用 orch_mode({ action: "scope" }) 一次登记全部任务。`
+          return `编排模式已开启（阶段 ${next.phase}，旧写域与旧证据已清空，历史违规保留 ${next.violations.length} 条）。用 team_task_* 建 DAG，subagent 派角色子代理；写域用 orch_mode({ action: "scope" }) 一次登记全部任务。`
         }
         case 'phase': {
           const phase = args.phase
@@ -148,18 +174,23 @@ function createOrchModeTool(getConfig: () => KernelConfig): HostTool {
             ? 'action=scope 需要 writeScopes 数组。'
             : !state.active
               ? '编排模式未开启，先 action=start 再登记写域。'
-              : `已登记 ${updateStateAt(target.path, current => ({ ...current, writeScopes: scopes })).writeScopes.length} 条写域（整表覆盖）；越界写会被 tools.guard 直接拒绝。`
+              : `已登记 ${updateStateAt(target.path, current => ({ ...current, writeScopes: scopes })).writeScopes.length} 条写域（整表覆盖，空 paths 表示只读）；越界改动会在执行后被判失败且不回滚。`
         }
         case 'complete': {
           const state = readStateAt(target.path)
           const gate = evidenceGate(state)
           if (!gate.ok) return `拒绝结单：${gate.reason}`
           updateStateAt(target.path, current => ({ ...current, active: false, phase: 'deliver' }))
-          return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。`
+          const note = state.violations.length > 0 ? ` 注意：历史违规记录 ${state.violations.length} 条仍保留（不会自动清除）。` : ''
+          return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。${note}`
         }
         case 'cancel': {
-          updateStateAt(target.path, () => ({ ...defaultState(), requireWorktreeOnParallel: getConfig().protectDefaultBranch }))
-          return '编排模式已取消，状态已重置。'
+          updateStateAt(target.path, state => ({
+            ...defaultState(),
+            requireWorktreeOnParallel: getConfig().protectDefaultBranch,
+            violations: state.violations,
+          }))
+          return '编排模式已取消，状态已重置（历史违规记录保留）。'
         }
       }
     },
@@ -176,29 +207,16 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   if (ctx.on !== undefined) {
     ctx.on('loader/volatile-update', () => { getConfig() })
   }
-  if (ctx.tools.guard === undefined) {
-    warn('orchestrator: tools.guard 不可用，角色护栏未注册')
+  if (ctx.on === undefined) {
+    warn('orchestrator: 事件服务不可用，写域后检未注册（受管子代理的工具调用不会被拦截）')
   } else {
-    ctx.tools.guard(exec => {
-      try {
-        // 以会话当前有效工作目录为准：enter_worktree 只改 workingDirectory，不改 header.cwd。
-        return guardExecution(exec, getConfig(), { cwd: workingDirectoryOf(ctx, exec.agent) })
-      } catch (error) {
-        warn(`orchestrator guard: ${error instanceof Error ? error.message : String(error)}`)
-        return undefined
-      }
-    })
+    createWriteGuard(ctx, { protectDefaultBranch: () => getConfig().protectDefaultBranch })
   }
   const memoryMissing = !autoMemoryLoaded(ctx)
   if (memoryMissing) {
     warn('orchestrator: dsh-auto-memory 未加载，记忆能力未启用；安装：dsh plugin --profile <profile> add dsh-auto-memory')
   }
   registerPrompt(ctx, memoryMissing)
-  if (ctx.on === undefined) {
-    warn('orchestrator: 事件服务不可用，证据观察器未注册')
-  } else {
-    createObserver(ctx)
-  }
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
   } else {
@@ -208,5 +226,5 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
       intervalMs: () => getConfig().idleWatchdogIntervalMinutes * 60_000,
     })
   }
-  ctx.tools.register(createOrchModeTool(getConfig))
+  ctx.tools.register(createOrchModeTool(getConfig, ctx))
 }

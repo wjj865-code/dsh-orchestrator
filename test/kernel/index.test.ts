@@ -6,6 +6,7 @@ import { apply, inject, name, Config, kernelConfigSchema } from '../../src/index
 import type { HostTool } from '../../src/context.ts'
 import type { GuardExecution } from '../../src/guards.ts'
 import { defaultState, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
+import type { OrchState } from '../../src/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
 
 const setup = () => {
@@ -13,7 +14,6 @@ const setup = () => {
   mkdirSync(join(repo, '.git'), { recursive: true })
   writeFileSync(join(repo, '.git', 'HEAD'), 'ref: refs/heads/feat/x\n', 'utf8')
   const tools: HostTool[] = []
-  const judges: Array<(exec: GuardExecution) => string | undefined> = []
   const prompts: string[] = []
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const warnings: string[] = []
@@ -21,33 +21,36 @@ const setup = () => {
   const ctx = {
     tools: {
       register(tool: HostTool) { tools.push(tool); return () => {} },
-      guard(judge: (exec: GuardExecution) => string | undefined) { judges.push(judge); return () => {} },
     },
     systemPrompt: { context: (entry: { name: string }) => { prompts.push(entry.name); return () => {} } },
     on(event: string, handler: (...args: unknown[]) => unknown) { handlers.set(event, handler); return () => {} },
     effect(register: () => () => void) { cleanups.push(register()) },
     logger: { warn: (message: string) => { warnings.push(message) } },
   }
-  return { repo, tools, judges, prompts, handlers, warnings, cleanups, ctx }
+  return { repo, tools, prompts, handlers, warnings, cleanups, ctx }
 }
 
-const agentOf = (repo: string, preset = 'orch-coordinator'): GuardExecution['agent'] => ({
-  id: 's-1', session: { id: 's-1', header: { agentPreset: preset, cwd: repo } },
+const agentOf = (repo: string, preset = 'orch-coordinator', id = `${preset}-1`): GuardExecution['agent'] => ({
+  id, session: { id, header: { agentPreset: preset, cwd: repo } },
 })
 
 const call = async (tool: HostTool, repo: string, args: Record<string, unknown>, preset = 'orch-coordinator'): Promise<string> =>
   String(await tool.execute(args, { agent: agentOf(repo, preset) } as unknown as Parameters<HostTool['execute']>[1]))
 
-test('入口契约：inject 保持 tools / systemPrompt，注册一个 guard / 一张状态卡 / 一个工具 / 观察器与看门狗', () => {
+const violations: OrchState['violations'] = [{ time: 1, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'outside-scope' }]
+
+test('入口契约：注册 orch_mode、状态卡、写域后检两个 Hook 与看门狗，不再有旧 guard/观察器', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
   const f = setup()
   apply(asContext(f.ctx))
-  assert.equal(f.judges.length, 1)
   assert.equal(f.tools.length, 1)
   assert.equal(f.tools[0].name, 'orch_mode')
   assert.deepEqual(f.prompts, ['orchestrator:v1-status'])
-  assert.equal(f.handlers.has('tools/result'), true)
+  assert.equal(f.handlers.has('tools/execute'), true)
+  assert.equal(f.handlers.has('tools/post-execute'), true)
+  assert.equal(f.handlers.has('tools/result'), false)
+  assert.equal(f.handlers.has('subagent/start'), true)
   assert.equal(f.handlers.has('subagent/end'), true)
   assert.equal(f.cleanups.length, 1)
   assert.deepEqual(f.warnings, [])
@@ -75,20 +78,17 @@ test('Config：4 个内核键默认值正确、标记 volatile 且可按引用�
   assert.match(JSON.stringify(Config), /"volatile":true/)
 })
 
-test('volatile 配置热生效：解包引用、事件重解析后 guard 与 orch_mode 读取最新值', async () => {
+test('volatile 配置热生效：解包引用，事件重解析后 orch_mode 读取最新保护开关', async () => {
   const f = setup()
-  writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
   const resolved = Config({ protectDefaultBranch: false, idleWatchdog: true }) as Record<string, unknown>
   apply(asContext(f.ctx), resolved)
-  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true, requireWorktreeOnParallel: false })
-  const exec = { name: 'write', arguments: { path: 'a.ts' }, agent: agentOf(f.repo, 'orch-executor') }
-  assert.equal(f.judges[0](exec), undefined)
+  await call(f.tools[0], f.repo, { action: 'start' })
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
   assert.equal(f.handlers.has('loader/volatile-update'), true)
   const ref = resolved.protectDefaultBranch as Record<symbol, (value: unknown) => void>
   ref[Symbol.for('cosmokit.volatile.write')](true)
   f.handlers.get('loader/volatile-update')?.([['protectDefaultBranch']])
-  assert.match(String(f.judges[0](exec)), /受保护分支/)
-  await call(f.tools[0], f.repo, { action: 'start' })
+  await call(f.tools[0], f.repo, { action: 'cancel' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
 })
 
@@ -100,7 +100,7 @@ test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期�
   assert.deepEqual(f.warnings, [])
 })
 
-test('orch_mode：start → phase → scope → 未验证结单拒绝 → 验证后结单通过', async () => {
+test('orch_mode：start → phase → scope → 未验证结单拒绝 → 验证后结单通过；违规历史保留并提示', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]
@@ -110,32 +110,46 @@ test('orch_mode：start → phase → scope → 未验证结单拒绝 → 验证
   assert.equal(state.phase, 'plan')
   await call(tool, f.repo, { action: 'phase', phase: 'execute' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).phase, 'execute')
-  await call(tool, f.repo, { action: 'scope', writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).writeScopes.length, 1)
+  const scoped = await call(tool, f.repo, {
+    action: 'scope',
+    writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }, { agentPreset: 'orch-verifier', paths: [] }],
+  })
+  assert.match(scoped, /已登记 2 条写域/)
+  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).writeScopes[1]?.paths, [])
   assert.match(await call(tool, f.repo, { action: 'complete' }), /拒绝结单/)
-  // 写入一次新鲜验证证据（观察器同一份状态文件），再结单。
   writeStateAt(stateFileForRoot(f.repo), {
     ...readStateAt(stateFileForRoot(f.repo)),
     evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
+    violations,
   })
-  assert.match(await call(tool, f.repo, { action: 'complete' }), /结单通过/)
+  const done = await call(tool, f.repo, { action: 'complete' })
+  assert.match(done, /结单通过/)
+  assert.match(done, /历史违规记录 1 条/)
   state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, false)
   assert.equal(state.phase, 'deliver')
+  assert.equal(state.violations.length, 1)
   assert.match(await call(tool, f.repo, { action: 'cancel' }), /已取消/)
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).evidence, [])
-  assert.match(await call(tool, f.repo, { action: 'status' }), /"active": false/)
+  state = readStateAt(stateFileForRoot(f.repo))
+  assert.deepEqual(state.evidence, [])
+  assert.deepEqual(state.violations, violations)
+  assert.match(await call(tool, f.repo, { action: 'status' }), /"violations": 1/)
   assert.match(await call(tool, f.repo, { action: 'nope' }), /参数非法/)
 })
 
-test('orch_mode：start 清空上一次的写域，避免新任务继承旧范围', async () => {
+test('orch_mode：start 清空上一次的写域与证据，但保留违规历史', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   writeStateAt(stateFileForRoot(f.repo), {
-    ...defaultState(1), writeScopes: [{ agentPreset: 'orch-executor', paths: ['old-src'] }],
+    ...defaultState(1),
+    writeScopes: [{ agentPreset: 'orch-executor', paths: ['old-src'] }],
+    violations,
   })
-  await call(f.tools[0], f.repo, { action: 'start' })
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).writeScopes, [])
+  const opened = await call(f.tools[0], f.repo, { action: 'start' })
+  assert.match(opened, /历史违规保留 1 条/)
+  const state = readStateAt(stateFileForRoot(f.repo))
+  assert.deepEqual(state.writeScopes, [])
+  assert.deepEqual(state.violations, violations)
 })
 
 test('orch_mode：未开启时拒绝登记写域，不留下会误导的拦截承诺', async () => {
@@ -147,73 +161,45 @@ test('orch_mode：未开启时拒绝登记写域，不留下会误导的拦截�
   assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).writeScopes, [])
 })
 
-test('protectDefaultBranch=false：start 后执行者可直接在主分支写入', async () => {
-  const f = setup()
-  apply(asContext(f.ctx), { protectDefaultBranch: false })
-  writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
-  await call(f.tools[0], f.repo, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
-  assert.equal(f.judges[0]({
-    name: 'write', arguments: { path: 'a.ts' }, agent: agentOf(f.repo, 'orch-executor'),
-  }), undefined)
-})
-
-test('guard 接线：验收者破坏性命令被拒，名称级边界不在 guard 里重复；judge 内部异常只 warn', () => {
+test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受管子代理只能 status 看自己的写域与近期违规', async () => {
   const f = setup()
   apply(asContext(f.ctx))
-  const judge = f.judges[0]
-  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true })
-  assert.match(String(judge({ name: 'pwsh', arguments: { command: 'git commit -m x' }, agent: agentOf(f.repo, 'orch-verifier') })), /只允许读命令/)
-  assert.equal(judge({ name: 'write', agent: agentOf(f.repo) }), undefined)
-  assert.equal(judge({ name: 'wait_agent', agent: agentOf(f.repo) }), undefined)
-  assert.equal(judge({ name: 'read', agent: agentOf(f.repo) }), undefined)
-  const broken = { get name(): string { throw new Error('boom') } } as unknown as GuardExecution
-  assert.equal(judge(broken), undefined)
-  assert.match(f.warnings.at(-1) ?? '', /guard/)
+  const tool = f.tools[0]
+  const before: OrchState = {
+    ...defaultState(1), active: true, phase: 'execute',
+    writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }, { agentPreset: 'orch-verifier', paths: ['docs'] }],
+    violations,
+  }
+  writeStateAt(stateFileForRoot(f.repo), before)
+  const writes = [
+    { action: 'start' },
+    { action: 'phase', phase: 'verify' },
+    { action: 'scope', writeScopes: [{ agentPreset: 'orch-executor', paths: ['**'] }] },
+    { action: 'complete' },
+    { action: 'cancel' },
+  ]
+  for (const preset of ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-assistant', 'standard']) {
+    for (const args of writes) {
+      assert.match(await call(tool, f.repo, args, preset), /仅 orch-coordinator 可执行/, `${preset} ${args.action}`)
+    }
+    assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), before, `${preset} 不能改状态`)
+  }
+  const executor = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
+  assert.deepEqual(executor.writablePaths, ['src'])
+  assert.equal(executor.readOnly, false)
+  assert.equal((executor.violations as { total: number }).total, 1)
+  const verifier = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-verifier')) as Record<string, unknown>
+  assert.deepEqual(verifier.writablePaths, ['docs'])
+  const explorer = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-explorer')) as Record<string, unknown>
+  assert.deepEqual(explorer.writablePaths, [])
+  assert.equal(explorer.readOnly, true)
 })
 
-test('guard 接线：优先用宿主 workingDirectory 当前目录解析相对写入，取不到回退 header.cwd', () => {
+test('缺少事件服务时降级：仍注册工具并 warn 后检与看门狗未注册', () => {
   const f = setup()
-  writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
-  const worktree = join(f.repo, '.agents', 'worktrees', 'wt-1')
-  mkdirSync(join(f.repo, '.git', 'worktrees', 'wt-1'), { recursive: true })
-  mkdirSync(worktree, { recursive: true })
-  writeFileSync(join(f.repo, '.git', 'worktrees', 'wt-1', 'HEAD'), 'ref: refs/heads/feat/wt\n', 'utf8')
-  writeFileSync(join(worktree, '.git'), 'gitdir: ../../../.git/worktrees/wt-1\n', 'utf8')
-  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true })
-  const execution = {
-    name: 'apply_patch',
-    arguments: { patch: '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch' },
-    agent: agentOf(f.repo, 'orch-executor'),
-  }
-  apply(asContext(f.ctx))
-  const fallback = f.judges.at(-1)
-  assert.ok(fallback)
-  assert.match(String(fallback(execution)), /受保护分支 main/)
-  apply(asContext({
-    ...f.ctx,
-    get: (name: string) => name === 'workingDirectory' ? { get: () => worktree } : undefined,
-  }))
-  const judge = f.judges.at(-1)
-  assert.ok(judge)
-  assert.equal(judge(execution), undefined)
-  for (const get of [() => '', () => { throw new Error('boom') }]) {
-    apply(asContext({
-      ...f.ctx,
-      get: (name: string) => name === 'workingDirectory' ? { get } : undefined,
-    }))
-    const denied = f.judges.at(-1)
-    assert.ok(denied)
-    assert.match(String(denied(execution)), /受保护分支 main/)
-  }
-})
-
-test('缺少 tools.guard 或事件服务时降级：仍注册工具并 warn', () => {
-  const f = setup()
-  const ctx = { ...f.ctx, tools: { register: f.ctx.tools.register }, on: undefined }
-  apply(asContext(ctx))
+  const { on: _on, ...rest } = f.ctx
+  apply(asContext({ ...rest, tools: { register: f.ctx.tools.register } }))
   assert.equal(f.tools.length, 1)
-  assert.ok(f.warnings.some(message => /tools\.guard 不可用/.test(message)))
-  assert.ok(f.warnings.some(message => /证据观察器未注册/.test(message)))
+  assert.ok(f.warnings.some(message => /写域后检未注册/.test(message)))
   assert.ok(f.warnings.some(message => /空闲看门狗未注册/.test(message)))
 })

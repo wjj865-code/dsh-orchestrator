@@ -31,10 +31,32 @@ test('状态卡：阶段、写域、证据新鲜度与角色护栏齐备且足�
   assert.match(card, /禁止写文件\/Shell/)
   assert.match(card, /send_message 续派/)
   assert.ok(card.length < 600, `状态卡应保持短小，实际 ${card.length}`)
-  assert.match(renderStatusCard(active(), 'orch-executor'), /create_worktree/)
-  assert.match(renderStatusCard(active(), 'orch-verifier'), /PASS 或 FAIL/)
+  assert.equal(/有效写域|工具可用≠有授权/.test(card), false, '协调者原文案不动')
+  const executor = renderStatusCard(active(), 'orch-executor', 'e-1')
+  assert.match(executor, /create_worktree/)
+  assert.match(executor, /有效写域：src/)
+  assert.match(executor, /工具可用≠有授权/)
+  const verifier = renderStatusCard(active(), 'orch-verifier', 'v-1')
+  assert.match(verifier, /PASS 或 FAIL/)
+  assert.match(verifier, /有效写域：只读/)
   assert.match(renderStatusCard(active(), 'orch-planner'), /阶段：execute/)
-  assert.equal(renderStatusCard(active(), 'orch-explorer').includes('本角色护栏'), false)
+  const explorer = renderStatusCard(active(), 'orch-explorer')
+  assert.equal(explorer.includes('本角色护栏'), false)
+  assert.match(explorer, /有效写域：只读/)
+  assert.match(explorer, /工具可用≠有授权/)
+})
+
+test('状态卡：受管角色按 agentId 取并集有效写域，未开启编排不注入', () => {
+  const state = {
+    ...active(),
+    writeScopes: [
+      { agentPreset: 'orch-executor', paths: ['src'] },
+      { agentId: 'e-1', paths: ['docs'] },
+    ],
+  }
+  assert.match(renderStatusCard(state, 'orch-executor', 'e-1'), /有效写域：src、docs/)
+  assert.match(renderStatusCard(state, 'orch-executor', 'e-2'), /有效写域：src/)
+  assert.equal(renderStatusCard({ ...state, active: false }, 'orch-executor', 'e-1'), '')
 })
 
 test('registerPrompt：注册固定名称/顺序，并按 agent 的 cwd 读取状态文件', () => {
