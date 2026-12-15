@@ -26,7 +26,7 @@ v1 只保留「官方插件做不了的编排正确性」这一层：
 3. **派发隔离（现状）**：新建写会话前，`src/worktree.ts` 检查同工作区活跃写会话；冲突且是 git 仓库时按近 7 日活跃分支选 base，由服务端调用官方 `worktrees.create` / `enter` 预建或进入 worktree，新会话在其中工作。该逻辑是[开发标准 §2.3](DEVELOPMENT-STANDARDS.md#23-判例worktree-隔离下沉回官方工具v181-过重)记录的过重判例，目标形态由官方 `enter_worktree` 承担。
 4. **协调者**（`orch-coordinator`）：`orch_mode({ action: "start" })` 开启编排 → `team_task_*` 建任务图（官方 Team 板）→ `orch_mode({ action: "scope" })` 登记全部写域 → 按角色用 `subagent` 派发（`allowedAgentPresets`：explorer / planner / executor / verifier），同角色同上下文用 `send_message` 续派。协调者无文件与 Shell 工具。
 5. **子代理执行**：各角色预设挂自己的工具面；执行者按任务消息与 persona 决定是否调用 `enter_worktree({ name, from })`——已被父会话带进 worktree 时继承同一目录，再调用会在该 worktree 内建嵌套 pool；目标形态则由每个执行者在自己的会话里进入自己的 worktree。改动受 `tools.guard` 写域与主分支保护；探索者、计划者只读；验收者只读加受限 Shell。子代理结果自动回投协调者。
-6. **证据与状态**：`tools/result` 观察器（`src/observer.ts`）在成功 Shell 验证后记证据，源码写入让旧证据失效；`systemPrompt.context` 每回合注入状态卡（`src/prompt.ts`）；`subagent/start` / `subagent/end` 驱动汇报超时看门狗（`src/watchdog.ts`）。
+6. **证据与状态**：`tools/result` 观察器（`src/observer.ts`）在成功 Shell 验证后记证据，源码写入让旧证据失效；`systemPrompt.context` 提供编排状态卡（`src/prompt.ts`）：宿主每步重新求值并重算整份 runtime context，只在首次非空或整份快照变化时追加一条 runtime-context 用户消息；`subagent/start` / `subagent/end` 驱动汇报超时看门狗（`src/watchdog.ts`）。
 7. **回报与交付**：协调者验收后 `orch_mode({ action: "complete" })` 过证据门禁，用 `session_send_message` 向助理回报；助理向用户汇总。任何角色的完成回报都靠这条消息，宿主没有完成监听（[LIMITATIONS](LIMITATIONS.md)）。
 
 ## Bundle 拓扑
@@ -51,7 +51,7 @@ dsh-orchestrator-bundle (cordis:group)
 
 ## 助理会话
 
-`orch-assistant` 是主会话，不参与编排状态卡。它只有两个工具：
+`orch-assistant` 是主会话，不参与编排状态卡。本插件给它注册两个工具（另有 `ask_user_question` 等预设挂载的工具）：
 
 - `assistant_list_workspaces`：把 `workspaceRegistry.list()` 的 `{ id, title, path }` 摊平给模型（最多 100 条），不做标题/路径匹配。
 - `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 可选 `orch-coordinator`（默认）/ `orch-explorer` / `orch-executor`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。
@@ -77,14 +77,14 @@ dsh-orchestrator-bundle (cordis:group)
 | 文件 | 职责 | 依赖 |
 |---|---|---|
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
-| `src/index.ts` | `apply()`：解析配置、注册 guard、状态卡、观察器和 `orch_mode` | 其余内核模块、zod |
+| `src/index.ts` | `apply()`：解析配置、注册 guard、状态卡、观察器、汇报超时看门狗和 `orch_mode` | 其余内核模块、zod |
 | `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者会话并投递首条任务 | `tools` / `sessionController` / `workspaceRegistry`、zod、worktree |
 | `src/worktree.ts` | 同工作区写冲突判定、近 7 日基准分支筛选、官方 worktree 创建/复用与输出 | `agents` / `worktrees`、state、zod |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema、`findRepoRoot` / `findStateRoot`、原子读写、损坏恢复 | `node:fs`、zod |
 | `src/guards.ts` | `tools.guard` 的同步纯规则：验收者命令内容、主分支保护、写域 | `node:fs` / `node:path` |
 | `src/observer.ts` | 订阅 `tools/result` 与 `subagent/end`，维护证据与失效标记 | state、guards 的工具名 |
-| `src/prompt.ts` | 每回合注入状态卡（阶段 / 写域 / 证据 / 角色护栏） | state、guards |
+| `src/prompt.ts` | 状态卡 provider（阶段 / 写域 / 证据 / 角色护栏）；宿主在首次非空或整份 runtime context 快照变化时追加 | state、guards |
 | `src/watchdog.ts` | 汇报超时提醒：`subagent/start` 建档、`subagent/end` 销档，定时巡检后向协调者 `followup` | `agents`、state 无关、`timer` |
 | `src/agents.ts` | 宿主 `agents` 服务与 `subagent/*` 载荷的通用反查（`agentById` / `parentSessionIdOf`） | 无（duck-typing） |
 | `src/auto-memory.ts` | 运行期探测 `dsh-auto-memory` 是否加载（loader entries → `createRequire` 回退） | `loader`（可选）、`node:module` |
@@ -131,7 +131,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 - 成功写入源码（`WRITE_TOOLS`）：把所有未失效证据标 `stale`，更新 `lastWriteAt`。目标全在 `.dsh-orch/` 的写入（状态、证据、报告）不算源码改动，不使证据失效；混合或无法识别目标时保守失效。
 - 成功 Shell 且调用方是执行者/验收者、命令命中验证模式：追加一条 `{ command, at, exitCode: 0, stale: false }`，最多保留 50 条。
 
-识别的验证命令：`pnpm [-r] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn run test|typecheck|build|lint`、`bun test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`。
+识别的验证命令：`pnpm [-r|--recursive] [run] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn [run] test|typecheck|build|lint`、`bun [run] test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`（完整正则以 `src/observer.ts` 的 `VERIFY_PATTERNS` 为准）。
 
 `evidenceGate` 要求存在「未失效且 `at >= lastWriteAt`」的证据；否则 `orch_mode complete` 拒绝，并区分「从未验证」与「最后一次写入后未重新验证」。证据写入失败只写日志，不影响工具结果。
 
@@ -145,7 +145,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 ## 状态卡
 
-`systemPrompt.context` 以 `order: 134` 注册一条 `orchestrator:v1-status`，每回合对五个编排预设（coordinator / explorer / planner / executor / verifier）在编排开启时渲染：
+`systemPrompt.context` 以 `order: 134` 注册一条 `orchestrator:v1-status`。宿主每个模型步骤都重新调用它的 `text` 回调并重算整份 runtime context，但只在首次出现非空内容、或整份快照相对上次保留值发生变化时，才追加一条 runtime-context 用户消息——状态卡文本不变时不会每回合重复发送（其它 runtime context 贡献变化也会触发新快照）。回调只在编排开启且预设属于五个编排角色（`orch-coordinator` / `orch-explorer` / `orch-planner` / `orch-executor` / `orch-verifier`；`orch-assistant` 不在内）时返回非空状态卡，否则返回空串：
 
 ```text
 ## 编排状态（v1 Hook）
@@ -183,7 +183,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 ## 失败与降级
 
 - `tools.guard` 不可用：warn，执行者的分支/写域与验收者命令检查缺失，其余功能照常。
-- `on` 不可用：warn，证据观察器不注册；`complete` 会因无证据而拒绝。
+- `on` 不可用：warn，证据观察器与汇报超时看门狗都不注册；`complete` 会因无证据而拒绝。
 - `systemPrompt` 不可用：warn，状态卡不注入。
 - 状态文件损坏：改名留证并回落默认值，工具不报错。
 - 任何观察器异常：warn，不影响 `tools/result` 返回。

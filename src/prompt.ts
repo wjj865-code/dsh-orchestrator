@@ -1,5 +1,6 @@
-// v1 Hook 提示词：每回合注入一张极短状态卡（阶段 / 写域 / 证据新鲜度 / 本角色护栏）。
-// 流程细节归 Skills，这里只保证压缩或重启后不丢当前编排约束。
+// v1 Hook 提示词：向宿主提供一张极短状态卡（阶段 / 写域 / 证据新鲜度 / 本角色护栏）。
+// 宿主每步重新调用 text 回调并重算整份 runtime context，但只在首次非空或整份快照相对上次保留值变化时
+// 追加 runtime-context 消息；整份内容不变不重复注入。流程细节归 Skills，这里只保证压缩或重启后不丢当前编排约束。
 import type { Context } from './context.ts'
 import { COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, cwdOf, presetOf } from './guards.ts'
 import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'

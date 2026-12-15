@@ -9,7 +9,7 @@
 - **汇报超时看门狗（watchdog）**：以 `subagent/end` 为唯一汇报边，自激活起超过 `idleWatchdogMinutes` 仍未结束才提醒一次；删除活动事件水位（`agent/status`、`agent/assistant-stream`、`tools/result` 订阅），长思考不再被误判空闲，同一子代理结束后再次激活可再提醒一次。
 - **设置页（client / settings）**：新增 `settings.section`「智能编排」设置页，导出 schemastery `Config` 承载 volatile 阈值字段，改完即热生效。
 - **写域解析（guards）**：写目标先按会话工作目录解析，再相对目标仓库根归一；主仓 cwd 下写 worktree 绝对路径等跨目录写入不再被判越界。
-- **指标基线（metrics）**：随新增模块上调 `test/architecture/metrics-baseline.json`，度量门禁继续收紧。
+- **指标基线（metrics）**：随看门狗改造、设置页接线与写域修复更新 `test/architecture/metrics-baseline.json`。`check:metrics` 中「只允许下降」的上限被**放宽**：`codeLines` 1456→1496、`astStatements` 1078→1118、`asExpressions` 9→11、`questionTokens` 100→104、`catchClauses` 31→32；断言下限 `adjusted` 668→705 是唯一收紧项。
 
 **验证**：`pnpm test` 193/193 全绿（类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run check:version`、`pnpm run check:docs` 均通过。tag `v1.8.2` 推送后由 `release.yml` 校验 tarball digest 并发布。
 

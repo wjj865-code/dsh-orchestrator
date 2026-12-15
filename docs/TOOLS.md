@@ -38,7 +38,7 @@
 |---|:-:|:-:|:-:|:-:|:-:|---|
 | `orch_mode` | ✓ | ✓ | ✓ | ✓ | ✓ | 本插件（五个编排角色都能看到全局工具；助理不用它） |
 | `subagent` / 子代理控制 | ✓ | — | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
-| `team_task_*` | ✓ | — | — | — | — | `dsh-agent-team`（`defaultEnabled`） |
+| `team_task_*` | ✓ | ✓ | ✓ | ✓ | ✓ | `dsh-agent-team` + `dsh-tool-agent-team`：Team 模式开启时按 Agent 下发，根与全部后代子代理可见（`defaultEnabled`）；助理行单独 deny |
 | `session_send_message` | ✓ | ✓ | — | ✓ | — | `dsh-tool-session-control`（向助理会话回报） |
 | `ask_user_question` | ✓ | — | — | — | — | `dsh-tool-ask-user` |
 | `schedule_*` | ✓ | — | — | — | — | `dsh-tool-schedule` |
@@ -47,7 +47,7 @@
 | `write` / `edit` / `apply_patch` | — | — | — | ✓ | — | `dsh-tool-fs` |
 | `glob` / `grep` | — | ✓ | ✓ | ✓ | ✓ | `dsh-tool-fs-search` |
 | `bash` / `pwsh` | — | — | — | ✓ | ✓ | `dsh-tool-bash` / `dsh-tool-pwsh` |
-| 终端类、`plugin_manager` | — | — | — | — | — | 根作用域工具；四个只读角色用 `preset-tools` deny 遮掉 |
+| 终端类、`plugin_manager` | — | — | — | ✓ | — | 根作用域工具；四个只读角色用 `preset-tools` deny 遮掉，执行者不挂 `preset-tools`、按宿主实际注册原样继承 |
 | `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | — | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
 | `web_fetch` / `web_search` | — | ✓ | ✓ | ✓ | — | `dsh-tool-web` |
 | `skill` | ✓ | — | ✓ | ✓ | — | `dsh-tool-skill` |

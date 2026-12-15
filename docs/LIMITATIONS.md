@@ -20,10 +20,10 @@
 
 ## 证据门禁
 
-- 只认可白名单里的验证命令（`pnpm test|typecheck|build|lint`、`pnpm check:*`、`npm/yarn test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`）。自定义脚本名不在名单里，即使它跑了完整测试也不会产生证据。
+- 只认可白名单里的验证命令：`pnpm [-r|--recursive] [run] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn [run] test|typecheck|build|lint`、`bun [run] test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`（完整正则以 `src/observer.ts` 的 `VERIFY_PATTERNS` 为准）。自定义脚本名不在名单里，即使它跑了完整测试也不会产生证据。
 - 证据依据工具名与命令文本判定，不解析输出；退出码为 0 即记录。命令内部吞掉失败（`|| true`）仍会被当成通过。
 - 只观察 `bash` / `pwsh` 且调用方是 `orch-executor` / `orch-verifier`；协调者或其他预设跑同样的命令不记证据。
-- 任何成功写入都会让旧证据失效，包括无意义写入（改注释、格式化）。门禁只保证「写入之后重新验证过」，不保证验证覆盖了改动。
+- 除只写 `.dsh-orch/` 的产物写入外，任何成功的源码写入都会让旧证据失效，包括无意义写入（改注释、格式化）；写入目标混杂或无法识别时保守失效。门禁只保证「写入之后重新验证过」，不保证验证覆盖了改动。
 - 证据最多保留 50 条；`lastWriteAt` 之后的证据才算新鲜。`subagent/end` 只更新 `lastSubagentEndAt` 供排查，不参与门禁。
 
 ## 编排边界
