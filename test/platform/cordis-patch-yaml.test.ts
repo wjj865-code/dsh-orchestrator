@@ -249,20 +249,21 @@ test('协调者 persona 带技能路由：官方技能目录不会自动加载�
   assert.match(persona, /skill 工具/)
 })
 
-test('dsh-auto-memory 插入行：已有实例或模块不可解析时跳过（缺失不致命）', () => {
+test('自动记忆插入行经本包包装入口加载上游：已有实例或模块不可解析时跳过（缺失不致命）', () => {
   const rows = rowsWhereId('orch-auto-memory')
   assert.equal(rows.length, 1, '必须且只有一行 orch-auto-memory')
   const row = rows[0] as YamlRow
   const nameRow = childOf(row, 'name')
   assert.ok(nameRow !== undefined, 'orch-auto-memory 缺少 name')
-  assert.equal(nameRow.text, 'name: dsh-auto-memory')
+  assert.equal(nameRow.text, "name: '@wjj865-code/dsh-orchestrator/auto-memory'")
   const guard = childOf(row, 'disabled')
   assert.ok(guard !== undefined, 'orch-auto-memory 必须带 disabled 守卫')
   // 守卫必须是 !!js 表达式：宿主的静态检查把带表达式的行判为 conditional，模块缺失只降级不致命。
   assert.ok(guard.text.startsWith("disabled: !!js '"), `守卫必须是 !!js 单引号表达式：${guard.text}`)
-  // 条件 A：已有其他实例（排除自身 id）时不重复注册。
+  // 条件 A：已有上游实例或本包装的另一行（排除自身 id）时不重复注册。
   assert.match(guard.text, /ctx\.loader\.entries\(\)/)
   assert.match(guard.text, /entry\.options\.name === ''dsh-auto-memory''/)
+  assert.match(guard.text, /entry\.options\.name === ''@wjj865-code\/dsh-orchestrator\/auto-memory''/)
   assert.match(guard.text, /entry\.options\.id !== ''orch-auto-memory''/)
   // 条件 B：模块不可解析时禁用该行。
   assert.match(guard.text, /createRequire\(baseUrl\)\.resolve\(''dsh-auto-memory''\)/)

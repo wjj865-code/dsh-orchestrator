@@ -37,12 +37,15 @@
             namePrefix: 'orch-'
 
         # 2.1) 自动记忆（dsh-auto-memory）：安装期随本包的 dependencies 装进 profile，这里只在
-        #      用户还没加载同一插件时补一行。宿主已有 auto-memory 行（id 不是本行）时跳过，避免重复注册；
+        #      用户还没加载同一插件时补一行；本行加载本包薄包装入口，经它调用上游 apply。
+        #      任一记忆工具与本行激活时已注册的同名全局工具冲突时，回滚本次已注册工具并中止上游
+        #      apply，跳过整个插件安装（不注册任何记忆工具、面板接口或监听），行本身不标 failed（#36）。
+        #      宿主已有上游 dsh-auto-memory 行、或已有本包装的另一行（id 不是本行）时跳过，避免重复注册；
         #      模块解析不到时禁用本行——bundle 层的行解析失败可能让整个 profile 起不来，带 !!js 的行
         #      在宿主静态检查里算 conditional，缺失只降级不致命。不能按服务判断：该插件不提供 Cordis service。
         - id: orch-auto-memory
-          name: dsh-auto-memory
-          disabled: !!js 'ctx.loader.entries().some((entry) => entry.options.name === ''dsh-auto-memory'' && entry.options.id !== ''orch-auto-memory'') || (() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''dsh-auto-memory''); return false } catch { return true } })()'
+          name: '@wjj865-code/dsh-orchestrator/auto-memory'
+          disabled: !!js 'ctx.loader.entries().some((entry) => (entry.options.name === ''dsh-auto-memory'' || entry.options.name === ''@wjj865-code/dsh-orchestrator/auto-memory'') && entry.options.id !== ''orch-auto-memory'') || (() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''dsh-auto-memory''); return false } catch { return true } })()'
 
         # 3) 主会话助理 Preset：接收用户任务，列出工作区，交给模型判断后创建或复用协调者会话。
         #    自己不改文件、不跑命令、不拆任务；协调者完成后通过 session_send_message 回报。

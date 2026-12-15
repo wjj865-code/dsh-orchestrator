@@ -15,6 +15,7 @@
     "keys": [
       ".",
       "./assistant",
+      "./auto-memory",
       "./cabin",
       "./client",
       "./cordis.patch.yml",
@@ -40,6 +41,9 @@
       "docs/TOOLS.md",
       "docs/testing.md",
       "docs/ARCHITECTURE.md",
+      "docs/DEVELOPMENT-STANDARDS.md",
+      "docs/DSH-BUILTINS.md",
+      "docs/ROADMAP.md",
       "docs/compat.md",
       "docs/LIMITATIONS.md",
       "docs/CONTRIBUTING.md",
@@ -109,6 +113,7 @@
       "@deepseek-ai/dsh-tool-web",
       "@wjj865-code/dsh-orchestrator",
       "@wjj865-code/dsh-orchestrator/assistant",
+      "@wjj865-code/dsh-orchestrator/auto-memory",
       "@wjj865-code/dsh-orchestrator/cabin",
       "@wjj865-code/dsh-orchestrator/preset-tools",
       "cordis:group"

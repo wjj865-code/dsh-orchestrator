@@ -53,7 +53,7 @@ pnpm run probe       # 真机 E2E：plan → 并行 worktree 执行 → 独立�
 | `on`（事件）＋`tools/result`、`subagent/start`、`subagent/end` | 证据观察、汇报超时看门狗 | `on` 不可用 warn，观察器/看门狗不注册，`complete` 因无证据拒绝 |
 | `sessionController`、`workspaceRegistry` | 助理建会话/投递、指挥舱 | 对应模块 `inject` 硬依赖，不激活 |
 | `permissionPresets`、`agents`、`worktrees`、`workingDirectory`、`loader` | 完整权限、父会话反查、worktree 判定与隔离、目录投影、记忆探测 | 运行时 `ctx.get` 可选，缺失只 warn/按模块降级 |
-| `dsh-auto-memory`（普通依赖包） | 跨会话记忆工具 | 随包 `dependencies` 安装；宿主已有行时跳过本插件补位行；模块缺失时补位行 disabled、状态卡提示 |
+| `dsh-auto-memory`（普通依赖包） | 跨会话记忆工具 | 随包 `dependencies` 安装；宿主已有行时跳过本插件补位行；模块缺失时补位行 disabled、状态卡提示；任一记忆工具与本行激活时已注册的同名全局工具冲突时回滚已注册工具并跳过整个插件安装 |
 | 官方插件（subagent、agent-team、worktree、skill、fs、shell、web、compaction） | 工具与能力 | 由 `cordis.patch.yml` 随包声明或条件补位（`agent-team` 仅按 id 覆盖宿主行 config）；宿主版本不符时按各自规则禁用，本插件没有第二套实现 |
 
 完整机制、降级路径与事件契约见 [DSH-BUILTINS](DSH-BUILTINS.md)。升级 DSH 后先跑 `pnpm run probe`，失败优先怀疑平台契约漂移。

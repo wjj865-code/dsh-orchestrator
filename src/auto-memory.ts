@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import type { Context, LoaderEntry } from './context.ts'
 
 const PACKAGE = 'dsh-auto-memory'
+const WRAPPER = '@wjj865-code/dsh-orchestrator/auto-memory'
 
 const entriesOf = (ctx: Context): Iterable<LoaderEntry> | undefined => {
   try {
@@ -15,7 +16,9 @@ const entriesOf = (ctx: Context): Iterable<LoaderEntry> | undefined => {
 
 export function autoMemoryLoaded(ctx: Context): boolean {
   const entries = entriesOf(ctx)
-  if (entries !== undefined) return Array.from(entries).some(entry => entry.options?.name === PACKAGE)
+  if (entries !== undefined) {
+    return Array.from(entries).some(entry => entry.options?.name === PACKAGE || entry.options?.name === WRAPPER)
+  }
   try {
     createRequire(import.meta.url).resolve(PACKAGE)
     return true
