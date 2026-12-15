@@ -175,7 +175,8 @@
       "team_task_get",
       "team_task_list",
       "team_task_update",
-      "wait_agent"
+      "wait_agent",
+      "workspace_active_branches"
     ]
   },
   "skills": {

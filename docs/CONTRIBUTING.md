@@ -12,14 +12,14 @@
 ## 仓库结构
 
 ```text
-src/index.ts      插件入口：配置、guard、状态卡、观察器、看门狗、orch_mode
+src/index.ts      插件入口：配置、guard、状态卡、观察器、看门狗、orch_mode、workspace_active_branches
 src/context.ts    宿主 ctx 类型面：官方包声明合并 + 0.2.x 兼容补丁
 src/state.ts      状态 schema 与原子读写
 src/guards.ts     验收者命令内容 / 分支 / 写域判定（名称级边界在 preset-tools）
 src/observer.ts   证据记录与失效
 src/prompt.ts     状态卡 provider（宿主在首次非空或整份 runtime context 快照变化时追加）
 src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
-src/worktree.ts   同工作区写冲突判定、worktree 基准分支与隔离（待下沉回官方工具，见开发标准 §2.3）
+src/worktree.ts   根工具 workspace_active_branches：活跃分支发现、linked worktree 标记与解析（只读）
 src/watchdog.ts   汇报超时提醒（subagent/start|end + 定时巡检）
 src/agents.ts     宿主 agents 服务与 subagent 载荷的反查
 src/auto-memory.ts 运行期探测 dsh-auto-memory 是否加载

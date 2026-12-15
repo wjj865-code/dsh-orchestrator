@@ -38,14 +38,19 @@ const agentOf = (repo: string, preset = 'orch-coordinator'): GuardExecution['age
 const call = async (tool: HostTool, repo: string, args: Record<string, unknown>, preset = 'orch-coordinator'): Promise<string> =>
   String(await tool.execute(args, { agent: agentOf(repo, preset) } as unknown as Parameters<HostTool['execute']>[1]))
 
-test('入口契约：inject 保持 tools / systemPrompt，注册一个 guard / 一张状态卡 / 一个工具 / 观察器与看门狗', () => {
+const toolNamed = (f: ReturnType<typeof setup>, toolName: string): HostTool => {
+  const tool = f.tools.find(item => item.name === toolName)
+  assert.ok(tool, `missing tool: ${toolName}`)
+  return tool
+}
+
+test('入口契约：inject 保持 tools / systemPrompt，注册一个 guard / 一张状态卡 / orch_mode 与 workspace_active_branches / 观察器与看门狗', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
   const f = setup()
   apply(asContext(f.ctx))
   assert.equal(f.judges.length, 1)
-  assert.equal(f.tools.length, 1)
-  assert.equal(f.tools[0].name, 'orch_mode')
+  assert.deepEqual(f.tools.map(tool => tool.name), ['orch_mode', 'workspace_active_branches'])
   assert.deepEqual(f.prompts, ['orchestrator:v1-status'])
   assert.equal(f.handlers.has('tools/result'), true)
   assert.equal(f.handlers.has('subagent/end'), true)
@@ -88,8 +93,7 @@ test('volatile 配置热生效：解包引用、事件重解析后 guard 与 orc
   ref[Symbol.for('cosmokit.volatile.write')](true)
   f.handlers.get('loader/volatile-update')?.([['protectDefaultBranch']])
   assert.match(String(f.judges[0](exec)), /受保护分支/)
-  await call(f.tools[0], f.repo, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
+  await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'start' })
 })
 
 test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期可再开启', () => {
@@ -103,7 +107,7 @@ test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期�
 test('orch_mode：start → phase → scope → 未验证结单拒绝 → 验证后结单通过', async () => {
   const f = setup()
   apply(asContext(f.ctx))
-  const tool = f.tools[0]
+  const tool = toolNamed(f, 'orch_mode')
   await call(tool, f.repo, { action: 'start' })
   let state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, true)
@@ -134,14 +138,14 @@ test('orch_mode：start 清空上一次的写域，避免新任务继承旧范�
   writeStateAt(stateFileForRoot(f.repo), {
     ...defaultState(1), writeScopes: [{ agentPreset: 'orch-executor', paths: ['old-src'] }],
   })
-  await call(f.tools[0], f.repo, { action: 'start' })
+  await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'start' })
   assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).writeScopes, [])
 })
 
 test('orch_mode：未开启时拒绝登记写域，不留下会误导的拦截承诺', async () => {
   const f = setup()
   apply(asContext(f.ctx))
-  assert.match(await call(f.tools[0], f.repo, {
+  assert.match(await call(toolNamed(f, 'orch_mode'), f.repo, {
     action: 'scope', writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }],
   }), /未开启/)
   assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).writeScopes, [])
@@ -151,11 +155,24 @@ test('protectDefaultBranch=false：start 后执行者可直接在主分支写入
   const f = setup()
   apply(asContext(f.ctx), { protectDefaultBranch: false })
   writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
-  await call(f.tools[0], f.repo, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
+  await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'start' })
+  // 新 state 由 defaultState 带 true 占位；config false 不再同步写入废弃位。
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
   assert.equal(f.judges[0]({
     name: 'write', arguments: { path: 'a.ts' }, agent: agentOf(f.repo, 'orch-executor'),
   }), undefined)
+})
+
+test('废弃字段 requireWorktreeOnParallel：start 保留旧值、cancel 回落默认占位，均不按 config 同步也不在 status 返回', async () => {
+  const f = setup()
+  apply(asContext(f.ctx), { protectDefaultBranch: true })
+  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), requireWorktreeOnParallel: false, writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+  const legacyStatus = JSON.parse(await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'status' })) as Record<string, unknown>
+  assert.equal('requireWorktreeOnParallel' in legacyStatus, false)
+  await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'start' })
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
+  await call(toolNamed(f, 'orch_mode'), f.repo, { action: 'cancel' })
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
 })
 
 test('guard 接线：验收者破坏性命令被拒，名称级边界不在 guard 里重复；judge 内部异常只 warn', () => {
@@ -212,7 +229,7 @@ test('缺少 tools.guard 或事件服务时降级：仍注册工具并 warn', ()
   const f = setup()
   const ctx = { ...f.ctx, tools: { register: f.ctx.tools.register }, on: undefined }
   apply(asContext(ctx))
-  assert.equal(f.tools.length, 1)
+  assert.equal(f.tools.length, 2)
   assert.ok(f.warnings.some(message => /tools\.guard 不可用/.test(message)))
   assert.ok(f.warnings.some(message => /证据观察器未注册/.test(message)))
   assert.ok(f.warnings.some(message => /空闲看门狗未注册/.test(message)))

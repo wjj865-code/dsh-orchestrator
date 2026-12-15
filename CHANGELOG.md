@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.0（2026-12-16）—— M1：通用活跃分支工具 + worktree 隔离下沉回执行者
+
+**一句话**：新增根作用域只读工具 `workspace_active_branches` 回答「这个工作区近 N 日哪些本地分支活跃」；助理不再在服务端检测写冲突、预建 worktree 或替模型挑 base，改为把选定的 worktree name/from 写进任务消息，由执行者在自己的会话调用官方 worktree 工具隔离；执行者主分支保护不再依赖编排开启。
+
+**改了什么**：
+
+- **新工具 `workspace_active_branches`（root / worktree）**：`workspace_id?` 或 `workspace_path?`（绝对路径 / 相对会话有效 cwd / 默认有效 cwd）选工作区，`days?` 为整数 1–365、默认 7；窗口 `lastCommit >= now - days*86400000`（含边界）。只列本地 `refs/heads`，按 `lastCommitAt` 降序、并列按 name 升序；`worktree list --porcelain` 第一块主检出分支不带 `worktreePath`，被 linked worktree 检出的分支带该路径且不排除；最多 50 条，超过带 `truncated: true`。输出 `{ workspace, branches: [{ name, lastCommitAt, worktreePath? }], truncated? }`；非 git / 路径错误 / 未知工作区 / id 与路径不一致 / git 不可用、超时或非零退出返回可读中文错误文本。根作用域注册，六个预设默认可见，不在任何 `preset-tools` deny 名单；不写状态。
+- **助理不再做派发期隔离（assistant / worktree / context）**：删除 `DispatchState`、在途写者、串行队列、`agents.list` 冲突检测、`planIsolation`、服务端 `worktrees.create/enter` 预建与基准决策；不再调用 `ctx.worktrees` / `agents.list`。`src/worktree.ts` 只保留新工具所需分支发现与解析；`src/context.ts` 删除 `worktreesOf`。
+- **`isolation` 入参（assistant）**：新建 `orch-executor` 可传 `isolation?: { name, from? }`（transport-only，服务端不查 git、不预建、不挑 base、不校验分支存在性）；有 `from` 时任务消息要求执行者 `enter_worktree({ name, from })` 新建；省略 `from` 时只传 `name`，表示复用已有同名 worktree。未传 `isolation` 的 executor 仍追加兜底隔离要求（先查 `workspace_active_branches`，base 以任务正文或用户确认为准，不猜）；新建 coordinator 追加协调者隔离要求（自己不进入、每个写子任务写清 name/from 与复用规则）；explorer 不追加；reuse / coordinator / explorer 传 `isolation` 报参数错误。任务正文保持开头，隔离块居中，汇报要求最后。assistant persona、`isolation` 参数描述与执行者隔离块都写明 D2 规则（并行写任务 name 唯一、同一 worktree 不得并发写、复用先等前一任务结束、失败换唯一 name 或回报）；带 `isolation` 新建 executor 后 prompt 失败的错误文案提示 reuse 不能传 isolation，重试必须把同样的 worktree name/base 指令写进 task 正文。
+- **D1 主分支保护始终生效（guards / prompt）**：`orch-executor` 写工具保护去掉 `state.active` 条件，只由 `protectDefaultBranch`（默认 true，显式 false 才放行）驱动；逐目标判分支，多目标 `apply_patch` 任一目标在 `main`/`master` 即拒绝；属于 git 仓库但 detached HEAD / HEAD 缺失或损坏时 fail-closed 拒绝（非 git 目录保持放行）；`.dsh-orch/` 豁免收窄到仓库根与 linked worktree 根（嵌套 `src/.dsh-orch/` 不豁免）；写域校验仍只在编排开启时生效。执行者 ROLE_HINT 改为按任务先在自己会话进入独立 worktree。
+- **D1 补丁目标提取加固（guards）**：`apply_patch` / `applyPatch` 按官方 `dsh-fs-patch` 头语法从 `input`（兼容旧 `patch`，并存取并集）提取目标——允许头部前导空白，收集 Add / Update / Delete 与 Update 的 `*** Move to:` 目的（目的地同样参与逐目标分支保护与写域）；update 内缩进标记仍按官方语义视为上下文。`write` / `edit` 同时收集 `file_path` / `path` / `filePath`，并存时逐个纳入保护与写域。补丁有内容却提取不到目标时，在 git 工作区且 `protectDefaultBranch` 开启时 fail-closed（空 patch 与非 git 目录不误伤）。未传 `isolation` 的 executor prompt 失败也提示 reuse 重试须把 worktree 隔离要求写进 task 正文。
+- **D2 指令约定（persona / 技能）**：插件不加锁；约定并行写任务 name 唯一、同一 worktree 不得并发写、复用先等前一任务结束再续派；官方报错由模型换唯一 name 或处理，失败可能保留半成品 worktree/分支，不自动清理、不合并。
+- **D3 兼容影响（assistant）**：移除 `worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段，strict schema 对旧字段直接报参数非法；`isolation` 取代旧参数。D4：`workspace_path` 兼容绝对路径与当前会话有效 cwd、`workspace_id` 经 `ctx.get` 可选；D5：默认只执行者挂 `tool-worktree`，协调者/只读角色不挂，`orch-worktree-service` 行与执行者 `tool-worktree` 行保留。
+- **废弃字段与公开状态（不兼容）**：`orch_mode status` 不再返回 `requireWorktreeOnParallel`；`start`/`cancel` 不再按 config 写入或同步它（新 state 仍由 `defaultState` 带 true 占位，旧 state 经展开原样保留），guard 也不再读取它；`src/state.ts` 的 schema/类型/default/读取保留以兼容旧 state。它只是废弃持久化兼容位，不再更新/返回/驱动保护，也不是保护开关。
+- **文档、测试与基线**：新增 `test/kernel/workspace-active-branches.test.ts` 12 个真实临时 git 仓行为测试；改写 assistant / guards / prompt / index / cordis-patch-yaml / auto-memory 测试；删除旧 `test/assistant/worktree.test.ts`。围栏回归新增多目标 `apply_patch`、detached HEAD、HEAD 缺失/损坏、嵌套 `.dsh-orch/`、D2 消息规则与 isolation 失败重试指引。同步 ARCHITECTURE / TOOLS / LIMITATIONS / CONFIG / CONTRIBUTING / testing / compat / DSH-BUILTINS / DEVELOPMENT-STANDARDS §2.3 / ROADMAP；契约 `toolMentions` 新增 `workspace_active_branches`；metrics 基线冻结；probe 增加六预设可见并真机调用新工具、无编排直派执行者写 main 被拒。
+
+**验证**：`pnpm test` 211/211 全绿（类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run check:version`、`pnpm run check:docs` 均通过；`pnpm run probe` PASS（六预设可见新工具、协调者真机调用新工具、无编排直派执行者写 main 被拒、编排开启后写 main 被拒、worktree E2E 与单次装卸全部通过）。
+
 ## 1.8.2（2026-12-15）—— 看门狗改为汇报超时提醒，写域按会话目录解析
 
 **一句话**：看门狗不再把长时间思考当成空闲——子代理自激活起超过阈值仍未结束，才向协调者提醒一次；写域校验先按会话工作目录解析目标、再相对目标仓库根归一，跨 worktree 的误判随之消失；设置页新增「智能编排」阈值入口。

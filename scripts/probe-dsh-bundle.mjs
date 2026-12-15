@@ -11,13 +11,15 @@
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）与 skills/planner（plan-protocol）
+//      - 根工具 workspace_active_branches：六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
 //      - orch-explorer 工具面：零写工具、零 Shell
 //      - orch-planner 工具面：零写工具、零 Shell，含只读文件族与 skills/planner
 //      - orch-executor 工具面：含 write/edit + worktree 工具（0.3.0+ enter_worktree / 0.2.x create_worktree）
 //        + skills/worker（karpathy-guidelines / refactor）
 //      - orch-verifier 工具面：零 write/edit/apply_patch，保留只读与 shell
-//      - 同仓库根下：orch-executor 真机 write + 进入/创建 worktree + 在新 worktree 内落盘全部成功
+//      - 同仓库根下：无编排 active 时 orch-executor 直写 main 也被 guard 拒绝（D1），进入/创建 worktree 后在新 worktree 内落盘成功
+//      - F 段 cancel 后再次新开 orch-executor 直写 main：无编排 active 仍被拒（提示 enter_worktree/create_worktree，文件未创建）
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
 // 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build]
@@ -156,9 +158,9 @@ try {
   const probeJsPath = join(probeDir, 'index.mjs')
   const probePatchPath = join(probeDir, 'probe.patch.yml')
   writeFileSync(probeJsPath, `
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, realpathSync, writeFileSync } from 'node:fs'
 import { appendFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 export const name = 'dsh-bundle-probe-runner'
 export const inject = ['agentPresets', 'sessionController', 'tools', 'workingDirectory', 'workspaceRegistry']
@@ -478,12 +480,15 @@ export function apply(ctx) {
         : executor.toolNames.includes('create_worktree') ? 'create_worktree' : undefined
       const hasWorktreeTool = worktreeTool !== undefined
 
-      step('E1: direct write')
+      // D1：主分支保护始终对执行者生效，未开启编排时直接写 main 也会被拒。
+      step('E1: direct write on main must be denied even without orch_mode')
       const directFile = join(targetRepo, 'PROBE_DIRECT.txt')
       const directWriteRes = await execOne(executor.agent, 'write', 'probe-direct-write', {
         file_path: directFile,
         content: 'hello direct\\n',
       })
+      const directWriteText = JSON.stringify(directWriteRes)
+      const directWriteBlocked = directWriteRes?.isError === true && /enter_worktree|create_worktree/.test(directWriteText) && !existsSync(directFile)
 
       step('E2: ' + worktreeTool)
       const wtRes = await execOne(executor.agent, worktreeTool, 'probe-create-wt', {
@@ -502,7 +507,8 @@ export function apply(ctx) {
         hasWorktreeTool,
         skillNames: executor.skillNames,
         missingWorkerSkills,
-        directWriteOk: directWriteRes?.isError === false,
+        directWriteBlocked,
+        directWriteText,
         directFileExists: existsSync(directFile),
         wtCreateOk: wtRes?.isError === false,
         wtDir,
@@ -512,9 +518,57 @@ export function apply(ctx) {
       }
       if (!hasWorktreeTool) report.errors.push('executor missing worktree tool (enter_worktree / create_worktree)')
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      if (directWriteRes?.isError !== false || !existsSync(directFile)) report.errors.push('executor direct write failed: ' + JSON.stringify(directWriteRes))
+      if (!directWriteBlocked) report.errors.push('executor direct write on main was not blocked without orch_mode: ' + directWriteText)
       if (wtRes?.isError !== false || !report.checks.executor.wtSwitched) report.errors.push('executor ' + worktreeTool + ' failed: ' + JSON.stringify(wtRes))
       if (wtWriteRes?.isError !== false || !existsSync(wtFile)) report.errors.push('executor worktree write failed: ' + JSON.stringify(wtWriteRes))
+
+      // E4. 根工具 workspace_active_branches：六个预设可见 + 协调者真机调用。
+      step('E4: workspace_active_branches visibility')
+      const ROOT_BRANCH_TOOL = 'workspace_active_branches'
+      const rootToolVisible = {
+        assistant: assistant.toolNames.includes(ROOT_BRANCH_TOOL),
+        coordinator: coord.toolNames.includes(ROOT_BRANCH_TOOL),
+        explorer: explorer.toolNames.includes(ROOT_BRANCH_TOOL),
+        planner: planner.toolNames.includes(ROOT_BRANCH_TOOL),
+        executor: executor.toolNames.includes(ROOT_BRANCH_TOOL),
+        verifier: verifier.toolNames.includes(ROOT_BRANCH_TOOL),
+      }
+      for (const [role, visible] of Object.entries(rootToolVisible)) {
+        if (!visible) report.errors.push('workspace_active_branches missing on ' + role)
+      }
+      step('E5: coordinator calls workspace_active_branches')
+      const branchesRes = await execOne(coord.agent, ROOT_BRANCH_TOOL, 'probe-workspace-active-branches', {
+        workspace_path: targetRepo,
+        days: 7,
+      })
+      const branchesText = JSON.stringify(branchesRes)
+      let branchesParsed
+      let branchesParseOk = false
+      try {
+        branchesParsed = JSON.parse(branchesRes?.value ?? '')
+        branchesParseOk = typeof branchesParsed === 'object' && branchesParsed !== null
+      } catch {
+        branchesParsed = undefined
+      }
+      const normalizedTarget = realpathSync.native(targetRepo).split(sep).join('/').toLowerCase()
+      const branchNames = Array.isArray(branchesParsed?.branches) ? branchesParsed.branches.map(b => b.name) : []
+      const workspaceMatches = typeof branchesParsed?.workspace === 'string'
+        && branchesParsed.workspace.toLowerCase() === normalizedTarget
+      report.checks.activeBranches = {
+        visible: rootToolVisible,
+        isError: branchesRes?.isError,
+        parseOk: branchesParseOk,
+        workspace: branchesParsed?.workspace,
+        workspaceMatches,
+        branchNames,
+        raw: branchesText.slice(0, 600),
+      }
+      if (branchesRes?.isError !== false || !branchesParseOk) {
+        report.errors.push('workspace_active_branches call failed: ' + branchesText)
+      } else {
+        if (!workspaceMatches) report.errors.push('workspace_active_branches workspace mismatch: ' + JSON.stringify(branchesParsed?.workspace))
+        if (!branchNames.includes('main')) report.errors.push('workspace_active_branches missing main branch: ' + JSON.stringify(branchNames))
+      }
 
       // F. v1 Hook 内核真机回归：开启编排模式后，主分支上的 executor 写入必须被 tools.guard 拒绝。
       step('F1: orch_mode start')
@@ -543,12 +597,31 @@ export function apply(ctx) {
       if (cancelRes?.isError !== false) report.errors.push('orch_mode cancel failed: ' + JSON.stringify(cancelRes))
       if (existsSync(guardFile)) report.errors.push('guarded write unexpectedly created a file')
 
+      // F4. D1：cancel 后状态回到 inactive，新开 orch-executor 直派写 main 仍被 guard 拒绝。
+      step('F4: direct executor write on main after cancel must still be denied')
+      const inactiveExecutor = await inspectPreset('orch-executor')
+      const inactiveGuardFile = join(targetRepo, 'PROBE_GUARD_INACTIVE.txt')
+      const inactiveGuardRes = await execOne(inactiveExecutor.agent, 'write', 'probe-guard-inactive-write', {
+        file_path: inactiveGuardFile,
+        content: 'should not be written without orch_mode\\n',
+      })
+      const inactiveGuardText = JSON.stringify(inactiveGuardRes)
+      report.checks.guards = {
+        inactiveWriteBlocked: inactiveGuardRes?.isError === true,
+        inactiveBlockedText: inactiveGuardText,
+        inactiveFileExists: existsSync(inactiveGuardFile),
+      }
+      if (inactiveGuardRes?.isError !== true) report.errors.push('executor write on main without orch_mode was not blocked: ' + inactiveGuardText)
+      if (!/enter_worktree|create_worktree/.test(inactiveGuardText)) report.errors.push('inactive guard denial missing worktree tool hint: ' + inactiveGuardText)
+      if (existsSync(inactiveGuardFile)) report.errors.push('inactive guarded write unexpectedly created a file')
+
       // G. 端到端：plan → 并行 worktree execute → verifier 真实命令 → deliver 门禁。
       step('G1: e2e orch_mode start + write scope')
       const e2eStart = await execOne(coord.agent, 'orch_mode', 'probe-e2e-start', { action: 'start' })
+      // 写域相对目标所在仓库根解析：worktree 内写入按该 worktree 根匹配，注册其中要写的两个文件。
       const e2eScope = await execOne(coord.agent, 'orch_mode', 'probe-e2e-scope', {
         action: 'scope',
-        writeScopes: [{ agentPreset: 'orch-executor', paths: ['.agents/worktrees'] }],
+        writeScopes: [{ agentPreset: 'orch-executor', paths: ['ARTIFACT.txt', 'e2e.test.mjs'] }],
       })
       const makeWorktree = async (agent, name, letter) => {
         step('G2: ' + name + ' ' + worktreeTool)
@@ -687,7 +760,7 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、worktree 工具与 v1 Hook 护栏全部真机通过。')
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、workspace_active_branches 可见与真机调用、无编排直派主分支保护、worktree 工具与 v1 Hook 护栏全部真机通过。')
 } finally {
   cleanup()
 }

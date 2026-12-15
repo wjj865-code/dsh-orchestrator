@@ -14,7 +14,7 @@
 | `pnpm run check:docs` | 文档总行数 ≤ 1,200、README 首屏四要素、内链可达 | exit 0 |
 | `pnpm run check:docrefs` | 文档中反引号/链接里的 `.js` / `.mjs` 文件路径仍存在（不检查 `.ts` 与符号，跳过 `docs/superpowers/**`） | exit 0 |
 | `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
-| `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |
+| `pnpm run probe` | 真机加载桌面包，跑完整 E2E（勿与 `pnpm test` 并行；会 build/pack/隔离 `DSH_HOME`） | 自报 PASS |
 | `pnpm run prepublishOnly` | typecheck + test + version + docs | exit 0 |
 
 `pnpm install` 必须先跑；`node_modules/` 不入库。Windows 上 `workspace-write` 会拒绝 tsgo 命名管道与管道 stdio；`pnpm test` 需在 `danger-full-access` 或本地终端运行，`Access is denied` / `EPERM` 是环境阻塞，不是测试失败。
@@ -22,8 +22,8 @@
 ## 2. 测试布局
 
 ```text
-test/kernel/        state / guards / observer / prompt / index
-test/assistant/     assistant 工具、cabin、worktree 逻辑
+test/kernel/        state / guards / observer / prompt / index / workspace-active-branches
+test/assistant/     assistant 工具、cabin
 test/client/        状态 chip 与设置页
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
 test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
@@ -53,16 +53,16 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
-`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：
+`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行（会 build/pack 到隔离 `DSH_HOME`，不要与 `pnpm test` 并行）：
 
-1. 加载安装包，确认插件与六个静态预设注册；
-2. 开两个 `orch-executor` 会话，各建一个 worktree，写入产物与测试文件；
-3. 在 `main` 上直接写入，确认被 guard 拒绝；
-4. 开 `orch-verifier` 会话，在两个 worktree 上跑 `node --test`；
-5. 协调者 `orch_mode complete` 必须因新鲜证据通过，然后 `cancel`；
+1. 加载安装包，确认插件与六个静态预设注册，且六个预设工具表都含根工具 `workspace_active_branches`；
+2. 协调者真机调用 `workspace_active_branches({ workspace_path: targetRepo, days: 7 })`：非错误、可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；
+3. 无编排 active 时新开 `orch-executor` 会话直接写 `main` 被 guard 拒绝（提示 `enter_worktree` / `create_worktree`，文件未创建）；`orch_mode start` 后同样被拒，`cancel` 后状态干净再验一次直派拒绝；
+4. 执行者进入官方 worktree 后写入成功，并开两个 `orch-executor` 会话各建一个 worktree，写入产物与测试文件；
+5. 开 `orch-verifier` 会话，在两个 worktree 上跑 `node --test`；协调者 `orch_mode complete` 必须因新鲜证据通过，然后 `cancel`；
 6. 清理临时会话与 worktree。
 
-输出 `checks.kernel` / `checks.guards` / `checks.e2e`，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
+输出 `checks.activeBranches` / `checks.executor` / `checks.kernel` / `checks.guards` / `checks.e2e`，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
 
 ## 5. 发布包冒烟
 

@@ -20,6 +20,306 @@
       },
       "replacements": [],
       "reason": "重复证明：多冲突用例验证的首个冲突即中止与单条跳过 warn 已由真实 Cordis 的 memory_read 冲突用例覆盖（只剩第三方工具、零路由、单条 warn）；attempted.length===1 还绑定 dsh-auto-memory 的注册顺序，改为由 scope 文案的最后工具用例证明 6 个已注册工具全部回滚。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 135,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "空仓/单分支/窗口内无匹配用例：worktreePath 缺省已由 branches 的精确 deepEqual 证明；noMatch 的 truncated 缺省与同用例单分支结果的缺省检查重复，删除两处可选字段缺省的重复断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 167,
+        "count": 4,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "1/7/30/365 日窗口用例：lastCommitAt 的 UTC ISO 转换已由单分支用例精确证明，两处时间戳断言重复；year 的 remote/tag 排除与 truncated 缺省已分别由精确分支名列表和前面的缺省断言证明，删除重复的额外排除与缺省断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 197,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "窗口边界/并列排序用例：保留等号边界与并列分支名顺序证明；逐项时间戳相等重复了单分支用例的 ISO 转换证明，删除循环内断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 240,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "路径解析用例：默认 cwd 已由 workspace 规范化路径相等证明，再次断言 branches 含 main 重复了本用例显式绝对路径及工具其他用例的分支列举证明，删除默认 cwd 的分支列表复查。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 298,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "id+path 不一致用例：保留中文不一致错误及两个字段名断言；startsWith(\"{\") 的负向 JSON 判断重复证明返回的是错误文本，对契约无新增信息，删除。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 329,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "git runner seam 失败用例：真实非 git 仓库用例已证明失败前缀与不带堆栈；seam 循环逐项重复前缀/无堆栈断言无新增覆盖，删除循环内两条共享包装断言，保留 ENOENT/超时/退出码映射；合成 not-git 分支同由真实 git 用例覆盖，一并移除该输入。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 351,
+        "count": 3,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "linked worktree 用例：live 的 ISO 时间戳重复单分支用例；main 的 worktreePath undefined 与 \"worktreePath\" in main 为同一缺省证明，保留更强的 in 检查；从 linked cwd 再断言完整分支名列表重复从主仓 cwd 的精确列表，保留 workspace 与 live/main 标记证明，删除三处重复断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/workspace-active-branches.test.ts",
+        "line": 386,
+        "count": 3,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "50/51 截断用例：保留 truncated:true、恰好 50 条分支名的精确有序 deepEqual 与恰好 50 条时不带 truncated 的证明；额外 length、b51 缺席与首项时间戳均被该精确列表（及单分支用例的 ISO 证明）蕴含，删除三条重复断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 194,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "多目标 apply_patch 用例：保留混合目标被拒并指出主仓 b.ts；末尾再跑仅 worktree 目标的放行脉冲重复既有 worktree 绝对目标写入、相对/绝对补丁放行证明，删除该重复允许断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 202,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "detached HEAD 用例：删除对内部 helper branchOf 返回 undefined 的前置断言；随后 guard 的拒绝文案已从用户行为证明同一状态，且 branchOf 本身的解析另有独立用例。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 225,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "HEAD 缺失/损坏用例：三种损坏均经同一 branchOf undefined 路径拒绝，保留每种输入的 fail-closed 拒绝；循环内再断言 .dsh-orch 豁免重复 detached 用例与根豁免用例，删除该重复允许断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 238,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": ".dsh-orch 根豁免收窄用例：主仓根报告放行已有既有主分支保护用例的相对与绝对路径证明；保留嵌套 src/.dsh-orch 被拒，以及 linked worktree 根放行/嵌套被拒的新边界，删除重复的主仓根放行断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 254,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "官方缩进补丁用例：缩进 Update 目标已由 guard 拒绝文案同时匹配受保护分支与 src/a.ts 证明；删除此前对 writePathsOf 提取结果的重复 deepEqual。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 279,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "官方 heredoc 用例：保留 writePathsOf 对围栏内目标的精确提取证明；main 上同类单目标拒绝已由缩进 Update/Add/Delete 场景证明，删除 heredoc 的重复 guard 拒绝断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 308,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "畸形补丁用例：删除对 writePathsOf 返回空数组的辅助断言；同一输入随后被 guard 以“无法解析出写入目标”拒绝，已从行为证明零目标 fail-closed。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/guards.test.ts",
+        "line": 340,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "write/edit 字段并集用例：删除对 writePathsOf 返回顺序/数组的断言；保留 file_path 单独在 main 被拒、path 与 file_path 混合时因主仓目标 b.ts 被拒、反向混合仍被拒，均直接证明不能绕过，且不锁内部收集顺序。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/index.test.ts",
+        "line": 53,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "入口契约用例：紧接着的 deepEqual 已精确断言两个工具名及顺序，删除重复的 tools.length === 2 计数断言。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/index.test.ts",
+        "line": 99,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "volatile 配置热生效用例：废弃位保留旧值与 status 不返回由新增的专用“废弃字段 requireWorktreeOnParallel”用例统一证明（旧值 false 保留、cancel 回落默认占位、status 省略）；删除本用例重复的两条断言，保留热更新 guard 行为。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/index.test.ts",
+        "line": 166,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "protectDefaultBranch=false 用例：保留 config false 不写入废弃持久化位（占位仍为 true）及放行行为；status 不返回废弃位的断言由专用用例覆盖，删除重复项。"
+    },
+    {
+      "removed": {
+        "file": "test/kernel/auto-memory.test.ts",
+        "line": 49,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "自动记忆未加载用例：deepEqual 精确工具名列表已蕴含工具数量为 2，删除重复的 length 断言。"
+    },
+    {
+      "removed": {
+        "file": "test/platform/cordis-patch-yaml.test.ts",
+        "line": 293,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "workspace_active_branches 预设可见性用例：orch-worktree-service 恰好一行的计数已由既有 bundle 拓扑用例证明；此处删除重复计数，保留仍指向官方 worktree 插件的结构断言（并改为安全可选访问）。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 137,
+        "count": 5,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "新建协调者隔离用例：任务正文开头、隔离块在汇报前、汇报尾句由带 isolation.from 的执行者用例统一证明，新建成功返回无 worktree 字段已由通用新建用例证明，created.length 已由 created 精确 deepEqual 蕴含；删除共享框架的重复证明，保留协调者专属五条规则断言。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 267,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "旧字段拒绝用例：worktree_branch 与 base_branch 各已有一条严格拒绝及字段名证明；第三个同时传两旧字段的默认协调者变体重复同一 strict schema 拒绝证明，删除该变体两条断言。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 353,
+        "count": 4,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "带 from 的 executor 隔离用例：sessionId/reused 由通用新建用例及本用例 created/prompt 证明，读取 worktrees/agents 的负向检查由并发派发用例专有证明；删除重复结果断言与服务读取断言。保留 transport-only 的 created 精确形状、无 worktree 字段及完整隔离消息（含四条 D2 规则与顺序）作为规范证明。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 380,
+        "count": 4,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "无 from 的 executor 用例：删除任务开头检查（共享 taskMessage 框架由带 from 用例证明）与三条 D2 共享规则（同一 WORKTREE_RULES 已由带 from 规范用例逐条证明）；保留只需 name 的精确调用、不出现 from 字段、复用语义。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 394,
+        "count": 6,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "executor 兜底隔离用例：删除重复的无 worktree 返回、任务开头/隔离块在汇报前的共享框架断言，以及三条 D2 共享规则（均与带 from 执行者规范用例共用任务组装或规则常量）；保留兜底专属的主动查询 workspace_active_branches、base 以任务/用户为准、不猜、enter_worktree 要求。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 421,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "isolation 工具描述用例：删除调用执行者后再次断言任务消息含“复用先等”的复查；executor 专用规则已由带 from 规范用例逐条证明，保留工具描述的三条 D2 规则断言。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 430,
+        "count": 12,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "带 isolation 的投递失败用例：删除四条通用失败前缀断言（sessionId、原错误、reuse_session_id、创建一次已由通用“create 成功后投递失败”用例证明）；删除随后手工构造 reuse task 的完整重试模拟及其八条断言（普通复用透传 task 与汇报由既有复用用例证明，不是另一条生产分支）。保留 isolation 分支专属错误指引：reuse 不能传 isolation、写入 task 正文、给出准确 enter_worktree 调用。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 456,
+        "count": 13,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "未传 isolation 的 executor 投递失败用例：删除四条通用失败前缀断言（同上由通用失败用例证明）；删除手工 reuse 重试模拟的九条断言（普通复用投递行为由既有复用用例证明）。保留未传 isolation 专属失败指引的四条断言：reuse 不追加隔离块、须在 task 写明 worktree 要求、workspace_active_branches、enter_worktree/create_worktree。"
+    },
+    {
+      "removed": {
+        "file": "test/assistant/assistant.test.ts",
+        "line": 506,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "并发派发用例：删除 second 与 first 结果各一次的无 worktree 字段复查；该返回形状已由通用新建用例及带 from 的 executor 用例证明。保留第一个 create 阻塞时第二个已投递、任务顺序、sessionId 映射及不读取 worktrees/agents 的并发专属证明。"
     }
   ]
 }

@@ -1,11 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { apply } from '../../src/assistant.ts'
-import type { AgentLike } from '../../src/worktree.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 
 type AssistantCtx = Parameters<typeof apply>[0]
@@ -20,12 +15,6 @@ interface PromptCall {
   signal: AbortSignal
 }
 
-interface WorktreeCall {
-  agentId: string | undefined
-  via: 'create' | 'enter'
-  request: { name?: string; from?: string }
-}
-
 const workspaceRows = [
   { id: 'ws-orch', title: 'dsh-orchestrator', path: 'C:\\work\\dsh-orchestrator' },
   { id: 'ws-web', title: 'web', path: 'C:\\work\\web' },
@@ -36,10 +25,7 @@ interface SetupOptions {
   promptFailures?: number
   permissionError?: Error
   withoutPermissionService?: boolean
-  withoutWorktreeService?: boolean
-  worktreesError?: Error
-  agents?: AgentLike[]
-  agentsError?: Error
+  onCreate?: (request: { workspaceId?: string; agentPreset?: string }, index: number) => Promise<void> | void
 }
 
 function setup(rows = workspaceRows, options: SetupOptions = {}) {
@@ -48,7 +34,7 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
   const renamed: Array<{ sessionId: string; title: string }> = []
   const prompts: PromptCall[] = []
   const permissionCalls: Array<{ sessionId: string; preset: string }> = []
-  const worktreeCalls: WorktreeCall[] = []
+  const serviceReads: string[] = []
   const order: string[] = []
   let promptFailuresLeft = options.promptFailures ?? Number.POSITIVE_INFINITY
   let createCount = 0
@@ -58,21 +44,6 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
       if (options.permissionError !== undefined) throw options.permissionError
       permissionCalls.push(request)
       return { currentValue: request.preset }
-    },
-  }
-  const worktrees = {
-    async create(agent: { id?: string }, request: { name?: string; from?: string }) {
-      order.push('worktree.create')
-      if (options.worktreesError !== undefined) throw options.worktreesError
-      worktreeCalls.push({ agentId: agent.id, via: 'create', request })
-      const name = request.name ?? 'orch-1'
-      return { path: `C:/worktrees/${name}`, branch: name, baseCommit: 'deadbeef', repositoryRoot: 'C:/repo' }
-    },
-    async enter(agent: { id?: string }, request: { name: string }) {
-      if (options.worktreesError !== undefined) throw options.worktreesError
-      order.push('worktree.enter')
-      worktreeCalls.push({ agentId: agent.id, via: 'enter', request })
-      return { path: `C:/worktrees/${request.name}`, branch: request.name, repositoryRoot: 'C:/repo' }
     },
   }
   const ctx = {
@@ -86,7 +57,9 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
       async create(request: { workspaceId?: string; cwd?: string; agentPreset?: string }) {
         created.push(request)
         createCount += 1
-        return { sessionId: `coordinator-${createCount}` }
+        const sessionId = `coordinator-${createCount}`
+        await options.onCreate?.(request, createCount)
+        return { sessionId }
       },
       async rename(request: { sessionId: string; title: string }) {
         renamed.push(request)
@@ -104,13 +77,8 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
     },
     workspaceRegistry: { list: () => rows },
     get: (name: string) => {
-      if (name === 'agents') {
-        if (options.agentsError !== undefined) return { list: () => { throw options.agentsError } }
-        if (options.agents === undefined) return undefined
-        const listed = options.agents
-        return { list: () => listed, get: (id: string) => ({ id }) }
-      }
-      if (name === 'worktrees') return options.withoutWorktreeService === true ? undefined : worktrees
+      serviceReads.push(name)
+      if (name === 'agents' || name === 'worktrees') throw new Error(`不应读取宿主 ${name} 服务`)
       return name === 'permissionPresets' && options.withoutPermissionService !== true ? permissionPresets : undefined
     },
   } as unknown as AssistantCtx
@@ -122,8 +90,11 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
     // 单测只造宿主调用入参里用到的字段，其余执行身份由平台提供。
     return String(await tool.execute(args, override as unknown as ToolRunContext))
   }
-  return { tools, created, renamed, prompts, permissionCalls, worktreeCalls, order, call, exec }
+  return { tools, created, renamed, prompts, permissionCalls, serviceReads, order, call, exec }
 }
+
+const promptText = (prompts: readonly PromptCall[], index = 0): string =>
+  prompts[index]?.request.content[0]?.text ?? ''
 
 test('assistant_list_workspaces 返回 id/标题/路径，不猜测工作区', async () => {
   const { call } = setup()
@@ -133,11 +104,12 @@ test('assistant_list_workspaces 返回 id/标题/路径，不猜测工作区', a
 
 test('assistant_create_coordinator 按 workspace_id 新建协调者并投递汇报要求', async () => {
   const { call, created, renamed, prompts, permissionCalls, order } = setup()
-  const result = JSON.parse(await call('assistant_create_coordinator', {
+  const raw = await call('assistant_create_coordinator', {
     task: '修复构建失败',
     workspace_id: 'ws-orch',
     title: '修复构建',
-  })) as { sessionId: string; cwd: string; title: string; reused: boolean; permission: string }
+  })
+  const result = JSON.parse(raw) as { sessionId: string; cwd: string; title: string; reused: boolean; permission: string; worktree?: unknown }
   assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-coordinator' }])
   assert.deepEqual(renamed, [{ sessionId: 'coordinator-1', title: '修复构建' }])
   assert.deepEqual(permissionCalls, [{ sessionId: 'coordinator-1', preset: 'danger-full-access' }])
@@ -145,7 +117,7 @@ test('assistant_create_coordinator 按 workspace_id 新建协调者并投递汇�
   assert.equal(prompts.length, 1)
   assert.equal(prompts[0]?.request.sessionId, 'coordinator-1')
   assert.equal(prompts[0]?.request.mode, 'queue')
-  const text = prompts[0]?.request.content[0]?.text ?? ''
+  const text = promptText(prompts)
   assert.ok(text.startsWith('修复构建失败'))
   assert.match(text, /session_send_message/)
   assert.match(text, /"assistant-1"/)
@@ -154,6 +126,18 @@ test('assistant_create_coordinator 按 workspace_id 新建协调者并投递汇�
   assert.equal(result.reused, false)
   assert.equal(result.cwd, 'C:\\work\\dsh-orchestrator')
   assert.equal(result.permission, 'danger-full-access')
+  assert.equal('worktree' in result, false)
+})
+
+test('新建协调者默认追加协调者隔离要求：自己不进入 worktree，每个写子任务写清 name/from 与复用规则', async () => {
+  const { call, prompts } = setup()
+  await call('assistant_create_coordinator', { task: '修复构建失败', workspace_id: 'ws-orch' })
+  const text = promptText(prompts)
+  assert.match(text, /协调者自己不调用 worktree 工具/)
+  assert.match(text, /workspace_active_branches/)
+  assert.match(text, /name 必须唯一/)
+  assert.match(text, /同一 worktree 不得并发写/)
+  assert.ok(text.includes('enter_worktree({ name: "<type>/<slug>", from: "<选定 base>" })'))
 })
 
 test('权限切换失败时仍投递任务，并回报保持默认权限', async () => {
@@ -178,7 +162,7 @@ test('宿主没有 permissionPresets 时仍投递任务', async () => {
   assert.match(result.permissionWarning ?? '', /permissionPresets 不可用/)
 })
 
-test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不改其权限', async () => {
+test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不改其权限也不追加隔离块', async () => {
   const { call, created, prompts, permissionCalls } = setup()
   const result = JSON.parse(await call('assistant_create_coordinator', {
     task: '继续修',
@@ -187,7 +171,10 @@ test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不
   assert.deepEqual(created, [])
   assert.deepEqual(permissionCalls, [])
   assert.equal(prompts[0]?.request.sessionId, 'coordinator-old')
-  assert.match(prompts[0]?.request.content[0]?.text ?? '', /"assistant-1"/)
+  const text = promptText(prompts)
+  assert.ok(text.startsWith('继续修'))
+  assert.match(text, /"assistant-1"/)
+  assert.doesNotMatch(text, /隔离要求|enter_worktree|workspace_active_branches/)
   assert.deepEqual(result, { sessionId: 'coordinator-old', reused: true })
 })
 
@@ -211,18 +198,63 @@ test('非法 agent_preset 在创建会话前报错并列出允许值', async () 
   assert.deepEqual(prompts, [])
 })
 
-test('互斥参数由可辨识联合拒绝：reuse 与新建/只读专属参数不能并存', async () => {
+test('isolation 仅用于新建 orch-executor：reuse、explorer、协调者传 isolation 都报参数错误且不建会话', async () => {
+  const { call, created, prompts } = setup()
+  const cases: Array<{ args: Record<string, unknown>; label: string }> = [
+    { args: { task: '继续修', reuse_session_id: 'coordinator-old', isolation: { name: 'fix/x' } }, label: 'reuse' },
+    { args: { task: '查版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer', isolation: { name: 'fix/x' } }, label: 'explorer' },
+    { args: { task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-coordinator', isolation: { name: 'fix/x', from: 'main' } }, label: '显式协调者' },
+    { args: { task: '改一下', workspace_id: 'ws-orch', isolation: { name: 'fix/x' } }, label: '默认协调者' },
+  ]
+  for (const { args, label } of cases) {
+    const message = await call('assistant_create_coordinator', args)
+    assert.match(message, /参数非法/, label)
+    assert.match(message, /isolation/, label)
+    assert.match(message, /orch-executor/, label)
+  }
+  assert.deepEqual(created, [])
+  assert.deepEqual(prompts, [])
+})
+
+test('isolation 结构严格校验：缺 name 或多字段都被拒绝', async () => {
+  const { call, created, prompts } = setup()
+  const missingName = await call('assistant_create_coordinator', {
+    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor', isolation: { from: 'main' },
+  })
+  assert.match(missingName, /参数非法/)
+  assert.match(missingName, /isolation\.name|name/)
+  const extra = await call('assistant_create_coordinator', {
+    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor', isolation: { name: 'fix/x', branch: 'main' },
+  })
+  assert.match(extra, /参数非法/)
+  assert.match(extra, /branch/)
+  assert.deepEqual(created, [])
+  assert.deepEqual(prompts, [])
+})
+
+test('互斥参数由可辨识联合拒绝：reuse 与 agent_preset 不能并存', async () => {
   const { call, created, prompts } = setup()
   const presetWithReuse = await call('assistant_create_coordinator', {
     task: '继续修', reuse_session_id: 'coordinator-old', agent_preset: 'orch-executor',
   })
   assert.match(presetWithReuse, /参数非法/)
   assert.match(presetWithReuse, /agent_preset/)
-  const worktreeWithExplorer = await call('assistant_create_coordinator', {
-    task: '查版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer', worktree_branch: 'fix-x',
+  assert.deepEqual(created, [])
+  assert.deepEqual(prompts, [])
+})
+
+test('旧 worktree_branch / base_branch 参数被 strict schema 拒绝且不建会话', async () => {
+  const { call, created, prompts } = setup()
+  const oldWorktree = await call('assistant_create_coordinator', {
+    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor', worktree_branch: 'fix/login-retry',
   })
-  assert.match(worktreeWithExplorer, /参数非法/)
-  assert.match(worktreeWithExplorer, /worktree_branch/)
+  assert.match(oldWorktree, /参数非法/)
+  assert.match(oldWorktree, /worktree_branch/)
+  const oldBase = await call('assistant_create_coordinator', {
+    task: '继续修', reuse_session_id: 'coordinator-old', base_branch: 'main',
+  })
+  assert.match(oldBase, /参数非法/)
+  assert.match(oldBase, /base_branch/)
   assert.deepEqual(created, [])
   assert.deepEqual(prompts, [])
 })
@@ -298,266 +330,125 @@ test('create 成功后投递失败返回 sessionId 与重试提示', async () =>
   assert.match(message, /inbox closed/)
 })
 
-const tempDir = (t: { after(fn: () => void): void }): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-assistant-'))
-  // Windows 上 git 子进程退出后可能短暂持有临时目录句柄：清理按退避重试，仍失败也不影响测试结论。
-  t.after(() => {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    } catch {
-      // 临时目录残留由系统清理，不作为测试失败。
-    }
+test('executor 带 isolation.from：仅把新建指令写入任务消息（transport-only），正文开头、隔离居中、汇报最后', async () => {
+  const { call, prompts, created } = setup()
+  const raw = await call('assistant_create_coordinator', {
+    task: '改一下',
+    workspace_id: 'ws-orch',
+    agent_preset: 'orch-executor',
+    isolation: { name: 'fix/login-retry', from: 'feat/base' },
   })
-  return dir
-}
-
-const gitRun = (repo: string, args: readonly string[], daysAgo = 0): void => {
-  const date = new Date(Date.now() - daysAgo * 86_400_000).toISOString()
-  execFileSync('git', ['-C', repo, ...args], {
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_AUTHOR_DATE: date,
-      GIT_COMMITTER_DATE: date,
-    },
-    stdio: 'ignore',
-  })
-}
-
-const commitFile = (repo: string, name: string, daysAgo: number): void => {
-  writeFileSync(join(repo, name), `${name}\n`)
-  gitRun(repo, ['add', name])
-  gitRun(repo, ['commit', '-m', `add ${name}`], daysAgo)
-}
-
-function makeRepo(
-  t: { after(fn: () => void): void },
-  branches: ReadonlyArray<{ name: string; daysAgo: number }> = [],
-  baseDaysAgo = 6,
-): string {
-  const repo = tempDir(t)
-  gitRun(repo, ['init', '-b', 'main'])
-  commitFile(repo, 'base.txt', baseDaysAgo)
-  for (const branch of branches) {
-    gitRun(repo, ['checkout', '-b', branch.name])
-    commitFile(repo, `${branch.name}.txt`, branch.daysAgo)
-    gitRun(repo, ['checkout', 'main'])
-  }
-  return repo
-}
-
-const runningWriter = (cwd: string, preset = 'orch-executor', id = 'writer-1'): AgentLike =>
-  ({ id, status: 'running', session: { header: { cwd, agentPreset: preset } } })
-
-test('非 git 工作区有活跃写会话时拒绝并行写派发', async t => {
-  const plain = tempDir(t)
-  const { call, created, prompts } = setup([{ id: 'ws-plain', title: 'plain', path: plain }], {
-    agents: [runningWriter(plain)],
-  })
-  const message = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-plain', agent_preset: 'orch-executor',
-  })
-  assert.match(message, /不是 git 仓库/)
-  assert.match(message, /writer-1/)
-  assert.match(message, /未创建会话/)
-  assert.deepEqual(created, [])
-  assert.deepEqual(prompts, [])
-})
-
-test('git 工作区冲突：服务端按唯一近 7 日分支建 worktree，新会话直接在 worktree 中执行', async t => {
-  const repo = makeRepo(t)
-  const { call, created, prompts, worktreeCalls, order } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [runningWriter(repo)],
-  })
-  const result = JSON.parse(await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor', worktree_branch: 'fix/login-retry',
-  })) as { worktree?: { path: string; branch: string; baseBranch?: string; reused: boolean } }
-  assert.equal(created.length, 1)
-  assert.deepEqual(worktreeCalls, [{
-    agentId: 'coordinator-1',
-    via: 'create',
-    request: { name: 'fix/login-retry', from: 'main' },
-  }])
-  assert.deepEqual(order, ['setPreset', 'worktree.create', 'prompt'])
-  assert.deepEqual(result.worktree, {
-    path: 'C:/worktrees/fix/login-retry',
-    branch: 'fix/login-retry',
-    baseBranch: 'main',
-    reused: false,
-  })
-  const text = prompts[0]?.request.content[0]?.text ?? ''
-  assert.ok(text.startsWith('改一下'))
-  assert.doesNotMatch(text, /工作区隔离/)
-})
-
-test('多个近 7 日分支：按提交时间列出未检出到 worktree 的候选并先问用户，带 base_branch 重试后建 worktree', async t => {
-  const repo = makeRepo(t, [{ name: 'older', daysAgo: 3 }, { name: 'newer', daysAgo: 1 }])
-  const linked = join(repo, '.agents', 'worktrees', 'feat-live')
-  mkdirSync(join(repo, '.agents', 'worktrees'), { recursive: true })
-  gitRun(repo, ['worktree', 'add', '-b', 'feat/live', linked])
-  commitFile(linked, 'live.txt', 0)
-  const { call, created, prompts, worktreeCalls } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [runningWriter(repo)],
-  })
-  const message = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor', worktree_branch: 'fix/my-fix',
-  })
-  assert.match(message, /ask_user_question/)
-  assert.match(message, /base_branch/)
-  assert.ok(message.indexOf('newer') < message.indexOf('older'), message)
-  assert.ok(message.indexOf('older') < message.indexOf('main'), message)
-  assert.doesNotMatch(message, /feat\/live/)
-  assert.deepEqual(created, [])
-  assert.deepEqual(prompts, [])
-  assert.deepEqual(worktreeCalls, [])
-
-  await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor',
-    worktree_branch: 'fix/my-fix', base_branch: 'older',
-  })
-  assert.equal(created.length, 1)
-  assert.deepEqual(worktreeCalls, [{
-    agentId: 'coordinator-1',
-    via: 'create',
-    request: { name: 'fix/my-fix', from: 'older' },
-  }])
-})
-
-test('同名 worktree 已存在时直接复用，不再新建', async t => {
-  const repo = makeRepo(t)
-  mkdirSync(join(repo, '.agents', 'worktrees', 'fix', 'login-retry'), { recursive: true })
-  const { call, created, worktreeCalls } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [runningWriter(repo)],
-  })
-  const result = JSON.parse(await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor', worktree_branch: 'fix/login-retry',
-  })) as { worktree?: { path: string; branch: string; baseBranch?: string; reused: boolean } }
-  assert.equal(created.length, 1)
-  assert.deepEqual(worktreeCalls, [{
-    agentId: 'coordinator-1',
-    via: 'enter',
-    request: { name: 'fix/login-retry' },
-  }])
-  assert.deepEqual(result.worktree, {
-    path: 'C:/worktrees/fix/login-retry',
-    branch: 'fix/login-retry',
-    reused: true,
-  })
-})
-
-test('近 7 日没有基准分支时从 HEAD 建 worktree', async t => {
-  const repo = makeRepo(t, [], 10)
-  const { call, worktreeCalls } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [runningWriter(repo)],
-  })
-  const result = JSON.parse(await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor',
-  })) as { worktree?: { baseBranch?: string } }
-  assert.deepEqual(worktreeCalls, [{ agentId: 'coordinator-1', via: 'create', request: {} }])
-  assert.equal(result.worktree?.baseBranch, 'HEAD')
-})
-
-test('主 agent 空闲但子代理在跑时也算同工作区冲突', async t => {
-  const repo = makeRepo(t)
-  const { call, worktreeCalls } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [
-      { id: 'coord-idle', status: 'idle', session: { header: { cwd: repo, agentPreset: 'orch-coordinator' } } },
-      { id: 'child-1', status: 'running', session: { header: { cwd: repo, parentSession: 'coord-idle', origin: 'subagent', agentPreset: 'orch-executor' } } },
-    ],
-  })
-  await call('assistant_create_coordinator', { task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor' })
-  assert.equal(worktreeCalls.length, 1)
-  assert.equal(worktreeCalls[0]?.request.from, 'main')
-})
-
-test('只读 explorer 不受同工作区写冲突影响，不建 worktree', async t => {
-  const plain = tempDir(t)
-  const { call, created, worktreeCalls } = setup([{ id: 'ws-plain', title: 'plain', path: plain }], {
-    agents: [runningWriter(plain)],
-  })
-  await call('assistant_create_coordinator', { task: '查版本', workspace_id: 'ws-plain', agent_preset: 'orch-explorer' })
-  assert.equal(created.length, 1)
-  assert.deepEqual(worktreeCalls, [])
-})
-
-test('worktree 创建失败时不投递任务并返回错误', async t => {
-  const repo = makeRepo(t)
-  const { call, prompts } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [runningWriter(repo)],
-    worktreesError: new Error('checkout failed'),
-  })
-  const message = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor',
-  })
-  assert.match(message, /coordinator-1/)
-  assert.match(message, /创建 worktree 失败/)
-  assert.match(message, /checkout failed/)
-  assert.deepEqual(prompts, [])
-})
-
-test('宿主没有官方 worktree 服务时拒绝冲突派发', async t => {
-  const repo = makeRepo(t)
-  const { call, created } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agents: [runningWriter(repo)],
-    withoutWorktreeService: true,
-  })
-  const message = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor',
-  })
-  assert.match(message, /worktree 服务不可用/)
-  assert.deepEqual(created, [])
-})
-
-test('agents.list 抛错时拒绝派发而不是静默放行', async t => {
-  const repo = makeRepo(t)
-  const { call, created } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], {
-    agentsError: new Error('registry broken'),
-  })
-  const message = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-repo', agent_preset: 'orch-executor',
-  })
-  assert.match(message, /无法读取活跃会话列表/)
-  assert.match(message, /registry broken/)
-  assert.deepEqual(created, [])
-})
-
-test('宿主没有 agents 服务时跳过冲突检查，保持原派发行为', async t => {
-  const plain = tempDir(t)
-  const { call, created, worktreeCalls } = setup([{ id: 'ws-plain', title: 'plain', path: plain }])
-  const result = JSON.parse(await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-plain', agent_preset: 'orch-executor',
-  })) as { worktree?: unknown }
-  assert.equal(created.length, 1)
+  const result = JSON.parse(raw) as Record<string, unknown>
   assert.equal('worktree' in result, false)
-  assert.deepEqual(worktreeCalls, [])
+  assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-executor' }])
+  const text = promptText(prompts)
+  assert.ok(text.startsWith('改一下'))
+  assert.match(text, /【隔离要求】/)
+  assert.ok(text.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
+  assert.match(text, /并行写任务 name 必须唯一/)
+  assert.match(text, /同一 worktree 不得并发写/)
+  assert.match(text, /复用已有 worktree 先等前一任务结束/)
+  assert.match(text, /换唯一 name 或停下报告/)
+  assert.ok(text.indexOf('【隔离要求】') < text.indexOf('【汇报要求】'))
+  assert.match(text, /向主会话汇报。$/)
 })
 
-test('并发派发同一工作区：第二次把已创建未投递的会话算作冲突并建 worktree', async t => {
-  const repo = makeRepo(t)
-  const { call, prompts, worktreeCalls } = setup([{ id: 'ws-repo', title: 'repo', path: repo }], { agents: [] })
-  await Promise.all([
-    call('assistant_create_coordinator', { task: '任务一', workspace_id: 'ws-repo', agent_preset: 'orch-executor' }),
-    call('assistant_create_coordinator', { task: '任务二', workspace_id: 'ws-repo', agent_preset: 'orch-executor' }),
-  ])
+test('executor 无 from：只传 name 表示复用已有同名 worktree，不带 from 参数', async () => {
+  const { call, prompts } = setup()
+  await call('assistant_create_coordinator', {
+    task: '继续改',
+    workspace_id: 'ws-orch',
+    agent_preset: 'orch-executor',
+    isolation: { name: 'fix/login-retry' },
+  })
+  const text = promptText(prompts)
+  assert.ok(text.includes('enter_worktree({ name: "fix/login-retry" })'))
+  assert.doesNotMatch(text, /from:/)
+  assert.match(text, /复用已有同名 worktree/)
+})
+
+test('executor 未传 isolation：仍追加兜底隔离要求，先查 workspace_active_branches，base 不猜', async () => {
+  const { call, prompts } = setup()
+  await call('assistant_create_coordinator', {
+    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
+  })
+  const text = promptText(prompts)
+  assert.match(text, /【隔离要求】/)
+  assert.match(text, /workspace_active_branches/)
+  assert.match(text, /base 以任务正文或用户确认为准/)
+  assert.match(text, /不猜/)
+  assert.match(text, /enter_worktree/)
+})
+
+test('isolation 参数描述带 D2 规则：name 唯一、同 worktree 不并发、复用先等', () => {
+  const { tools } = setup()
+  const tool = tools.get('assistant_create_coordinator')
+  assert.ok(tool)
+  const params = tool.parameters as { properties?: { isolation?: { description?: string } } }
+  const description = params.properties?.isolation?.description ?? ''
+  assert.match(description, /并行写任务 name 必须唯一/)
+  assert.match(description, /同一 worktree 不得并发写/)
+  assert.match(description, /复用已有 worktree 先等前一任务结束/)
+})
+
+test('executor+isolation 投递失败：错误指引 reuse 时把隔离指令写进 task 正文', async () => {
+  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
+  const failed = await call('assistant_create_coordinator', {
+    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
+    isolation: { name: 'fix/login-retry', from: 'feat/base' },
+  })
+  assert.match(failed, /reuse 不能传 isolation/)
+  assert.match(failed, /task 正文/)
+  assert.ok(failed.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
+})
+
+test('executor 未传 isolation 投递失败：错误提示 reuse 重试时把 worktree 隔离要求写进 task 正文', async () => {
+  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
+  const failed = await call('assistant_create_coordinator', {
+    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
+  })
+  assert.match(failed, /reuse 不会追加隔离块/)
+  assert.match(failed, /task 正文写明 worktree 隔离要求/)
+  assert.match(failed, /workspace_active_branches/)
+  assert.match(failed, /enter_worktree\/create_worktree/)
+})
+
+test('explorer 不追加任何隔离块', async () => {
+  const { call, prompts } = setup()
+  await call('assistant_create_coordinator', { task: '查版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer' })
+  const text = promptText(prompts)
+  assert.ok(text.startsWith('查版本'))
+  assert.doesNotMatch(text, /隔离要求|enter_worktree|workspace_active_branches/)
+  assert.match(text, /session_send_message/)
+})
+
+test('并发派发不串行：第一个 create 未返回时第二个已投递；不读取 worktrees/agents', async () => {
+  let releaseFirst!: () => void
+  const gate = new Promise<void>(resolve => { releaseFirst = resolve })
+  let markStarted!: () => void
+  const started = new Promise<void>(resolve => { markStarted = resolve })
+  const { call, created, prompts, serviceReads } = setup(workspaceRows, {
+    onCreate: async (_request, index) => {
+      if (index === 1) {
+        markStarted()
+        await gate
+      }
+    },
+  })
+  const first = call('assistant_create_coordinator', { task: '任务一', workspace_id: 'ws-orch', agent_preset: 'orch-executor' })
+  await started
+  const secondRaw = await call('assistant_create_coordinator', { task: '任务二', workspace_id: 'ws-orch', agent_preset: 'orch-executor' })
+  const second = JSON.parse(secondRaw) as { sessionId: string; worktree?: unknown }
+  assert.equal(second.sessionId, 'coordinator-2')
+  assert.equal(created.length, 2)
+  assert.equal(prompts.length, 1, '第一个 create 还卡着时第二个任务已投递，说明没有按工作区串行')
+  assert.ok(promptText(prompts).startsWith('任务二'))
+  releaseFirst()
+  const firstRaw = await first
+  const firstResult = JSON.parse(firstRaw) as { sessionId: string }
+  assert.equal(firstResult.sessionId, 'coordinator-1')
   assert.equal(prompts.length, 2)
-  assert.equal(worktreeCalls.length, 1)
-  assert.equal(worktreeCalls[0]?.agentId, 'coordinator-2')
-})
-
-test('base_branch / worktree_branch 与 reuse_session_id 互斥', async () => {
-  const { call, created } = setup()
-  const withBase = await call('assistant_create_coordinator', {
-    task: '继续修', reuse_session_id: 'coordinator-old', base_branch: 'main',
-  })
-  assert.match(withBase, /参数非法/)
-  assert.match(withBase, /base_branch/)
-  const withWorktree = await call('assistant_create_coordinator', {
-    task: '继续修', reuse_session_id: 'coordinator-old', worktree_branch: 'fix-x',
-  })
-  assert.match(withWorktree, /参数非法/)
-  assert.match(withWorktree, /worktree_branch/)
-  assert.deepEqual(created, [])
+  assert.ok(promptText(prompts, 1).startsWith('任务一'))
+  assert.equal(serviceReads.includes('worktrees'), false)
+  assert.equal(serviceReads.includes('agents'), false)
 })

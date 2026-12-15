@@ -1,4 +1,4 @@
-// v1 Hook 内核入口：只注入 tools + systemPrompt，注册 1 个 guard、1 张状态卡、1 个 orch_mode 工具。
+// v1 Hook 内核入口：只注入 tools + systemPrompt，注册 1 个 guard、1 张状态卡、orch_mode 与 workspace_active_branches 两个工具。
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
@@ -13,6 +13,7 @@ import {
 } from './state.ts'
 import type { OrchState } from './state.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
+import { createActiveBranchesTool } from './worktree.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
@@ -95,7 +96,6 @@ const output: HostToolOutput = {
 const summaryOf = (state: OrchState): string => JSON.stringify({
   active: state.active,
   phase: state.phase,
-  requireWorktreeOnParallel: state.requireWorktreeOnParallel,
   writeScopes: state.writeScopes,
   evidence: state.evidence.map(item => ({ command: item.command, at: item.at, stale: item.stale })),
   lastWriteAt: state.lastWriteAt,
@@ -128,7 +128,6 @@ function createOrchModeTool(getConfig: () => KernelConfig): HostTool {
             ...state,
             active: true,
             phase: 'plan',
-            requireWorktreeOnParallel: getConfig().protectDefaultBranch,
             writeScopes: [],
             evidence: [],
             lastWriteAt: undefined,
@@ -158,7 +157,7 @@ function createOrchModeTool(getConfig: () => KernelConfig): HostTool {
           return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。`
         }
         case 'cancel': {
-          updateStateAt(target.path, () => ({ ...defaultState(), requireWorktreeOnParallel: getConfig().protectDefaultBranch }))
+          updateStateAt(target.path, () => defaultState())
           return '编排模式已取消，状态已重置。'
         }
       }
@@ -209,4 +208,5 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
     })
   }
   ctx.tools.register(createOrchModeTool(getConfig))
+  ctx.tools.register(createActiveBranchesTool(ctx))
 }

@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 13,
-    "totalLines": 1808,
-    "codeLines": 1536,
-    "commentLines": 100,
-    "blankLines": 172,
-    "astStatements": 1157
+    "totalLines": 1757,
+    "codeLines": 1498,
+    "commentLines": 89,
+    "blankLines": 170,
+    "astStatements": 1202
   },
   "type": {
     "asExpressions": 11,
-    "asConst": 23,
-    "questionTokens": 104,
-    "conditionalExpressions": 67,
-    "catchClauses": 33,
+    "asConst": 2,
+    "questionTokens": 108,
+    "conditionalExpressions": 78,
+    "catchClauses": 32,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 0,
@@ -66,25 +66,25 @@
     {
       "file": "src/assistant.ts",
       "name": "name",
-      "line": 15,
+      "line": 11,
       "kind": "value"
     }
   ],
   "assertions": {
-    "raw": 776,
-    "adjusted": 776,
+    "raw": 943,
+    "adjusted": 943,
     "implementationLock": 0,
     "duplicateScenario": 0,
-    "rewriteRemoved": 0,
-    "ledgerEntries": 0,
+    "rewriteRemoved": 95,
+    "ledgerEntries": 32,
     "skipped": 0
   },
   "tests": {
     "files": 24,
-    "lines": 3584
+    "lines": 3925
   },
   "docs": {
     "files": 11,
-    "lines": 1097
+    "lines": 1110
   }
 }

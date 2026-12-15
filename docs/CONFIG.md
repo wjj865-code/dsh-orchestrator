@@ -6,7 +6,7 @@
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `protectDefaultBranch` | `true` | 编排开启时禁止 `orch-executor` 直接在 `main` / `master` 上写文件，提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。`start` 与 `cancel` 会把它同步到状态里的 `requireWorktreeOnParallel`，所以设为 `false` 即关闭该保护 |
+| `protectDefaultBranch` | `true` | 对 `orch-executor` 的所有写工具始终生效（不要求编排已开启）：目标分支为 `main` / `master` 时拒绝，提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。仅显式设为 `false` 才放行。状态里的 `requireWorktreeOnParallel` 是废弃持久化兼容位：`start`/`cancel` 不再更新、`orch_mode status` 不再返回、不驱动 guard，也不是保护开关 |
 | `idleWatchdog` | `true` | 编排子代理从激活起超过汇报超时仍未结束时，向父会话投递一条提醒；只提醒，不取消、不改任务状态 |
 | `idleWatchdogMinutes` | `15` | 自子代理激活起算的汇报超时（分钟）。别设得比典型子任务时长短，否则正常任务也会被提醒 |
 | `idleWatchdogIntervalMinutes` | `5` | 巡检间隔（分钟） |
@@ -34,7 +34,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `<仓库根>/.dsh-orch/state.json` | `active` / `phase` / `requireWorktreeOnParallel` / `writeScopes` / `evidence` / `lastWriteAt` / `lastSubagentEndAt` / `updatedAt` |
+| `<仓库根>/.dsh-orch/state.json` | `active` / `phase` / `writeScopes` / `evidence` / `lastWriteAt` / `lastSubagentEndAt` / `updatedAt`；旧文件里的 `requireWorktreeOnParallel` 仅为读取兼容保留，不再更新/返回/参与保护 |
 | `<仓库根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
 
 - 状态根固定在主仓根；worktree 的 `.git` 指针会解析回来，子代理与协调者共享一份。

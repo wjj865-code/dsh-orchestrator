@@ -1,12 +1,12 @@
 ---
 name: orch-execute
-description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行，并行写先要求子代理调 enter_worktree/create_worktree 隔离分支；派发 Prompt 含目标、写域、隔离、自测与回报格式，回报只留结论与证据。
+description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；每个写任务都用 workspace_active_branches 选 base，并在派发消息里写清官方 enter_worktree/create_worktree 的 name/from 与复用规则，由执行者在自己的会话先进入 worktree 再工作；派发 Prompt 含目标、写域、隔离、自测与回报格式，回报只留结论与证据。
 whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，或者一批任务在并发运行中需要协调波次推进、追问纠偏与状态更新时。
 ---
 
-# orch-execute：续派优先、依赖定串并、并行必隔离、回报只给决策
+# orch-execute：续派优先、依赖定串并、每个写任务先隔离、回报只给决策
 
-目标：用最少的子代理安全推进任务图：能续派就不新建，有依赖就串行，只有互不依赖且写域不重叠的任务才并行；派发时说清验收与回报格式，收回来的报告只留结论与证据。
+目标：用最少的子代理安全推进任务图：能续派就不新建，有依赖就串行，只有互不依赖且写域不重叠的任务才并行；每个写任务派发前先选好 base 并写清隔离指令，由执行者在自己的会话调用官方 worktree 工具完成隔离；派发时说清验收与回报格式，收回来的报告只留结论与证据。
 
 确认只有一份交付且没有任务图的小改（单点、可回退、验收清楚）：跳过波次视图，直接按下面「派发 Prompt 必含 5 要素」派一个 `orch-executor`，不要为它补建任务图。
 
@@ -38,18 +38,22 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（零写文件工具，仅读与跑验证命令，详见 `orch-verify`）。
    - 如需按复杂度选模型，先用 `list_subagent_models` 查看可用模型，再在 `subagent` 中传入 `provider` + `model`（`reasoning_effort` 可选，且依赖前两者）。
 
-3. **并行写强制 Worktree 隔离**
-   - 当同波次有 **2 个及以上写任务**，或用户/项目规范要求不在默认分支（`main`/`master`）直接修改时，必须在派发 prompt 中明确要求 `orch-executor`：
-     > 动手修改任何源码前，先进入隔离 worktree：DSH 0.3.0+ 调用 `enter_worktree({ name: '<type>/<slug>' })`（已有同名 worktree 则直接进入，否则新建；回到源检出用 `exit_worktree`），0.2.x 调用 `create_worktree({ name: '<type>/<slug>' })`。工具只接受 `name` 和 `from`，没有 `branch` 参数；`name` 同时是分支名和检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`。在新 worktree 内完成改动与自测，汇报实际分支名、worktree 路径、改动文件列表与实测命令输出；实际分支与预期不符时停下来报告。
+3. **每个写任务各自隔离（先选 base，再写 name/from）**
+   - 写任务（`orch-executor`）一律在派发前定好隔离方案，不靠执行者猜。主分支保护始终对执行者生效（除非用户显式关闭 `protectDefaultBranch`），漏进 worktree 直接改 `main`/`master` 会被 `tools.guard` 拒绝；协调者自己不调用 worktree 工具、不先进入 worktree。
+   - **先选 base**：调用 `workspace_active_branches`（传 `workspace_id` 或 `workspace_path`；`days` 默认 7，可按需调大）看活跃分支。唯一候选可直接采用；多个候选或不确定时先用 `ask_user_question` 让用户选（列出分支名与最近提交时间）；用户明确指定的 base 优先；0 个候选时可基于当前 HEAD 新建（`from` 省略）或先询问用户。官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
+   - **每个写任务写清 name/from/复用**：给每个写任务一个 name，格式 `<type>/<slug>`（`type` 取 feat/fix/docs/refactor/chore/test/perf/build/ci/style/revert，`slug` 小写 ASCII 连字符，如 `fix/login-retry`；`name` 同时是分支名与检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`），并在派发提示的隔离要求里写明：
+     - 基于选定 base 新建：先在自己的会话调用 `enter_worktree({ name: '<name>', from: '<base>' })`（0.2.x 为 `create_worktree`，参数相同）再改文件。`from` 只在新建时生效；同名 worktree 已存在、或分支已存在但 worktree 不在时会报错，由模型换唯一 name 或处理。
+     - 复用已有同名 worktree：省略 `from`，只传 `name` 调 `enter_worktree({ name: '<name>' })`，并在任务里说明是复用；进入后先核实实际分支与路径。
+   - **并行 name 唯一、同一 worktree 不并发**：同波次并行写任务的 name 必须互不相同；同一 worktree 不允许两个写任务同时修改——需要复用同一 worktree 继续改时，先等前一个任务结束，再用 `send_message` 续派给原执行者并在消息里再次写明隔离要求。插件不加锁，正确性靠这里的派发约定。
+   - **失败处理**：官方 worktree 工具报错（同名已存在、分支已存在但 worktree 不在、创建失败等）时，由模型换唯一 name 或回报处理；失败可能保留半成品 worktree 或分支，不要自动清理，也不要假装已进入。实际分支/路径与预期不符时，执行者停下来报告。
    - 报告不算源码改动：写 `.dsh-orch/reports/` 不需要进 worktree，也不会被主分支保护拦截。
-   - 单个串行小改动且允许在当前特性分支直接改时，可省略 worktree 隔离，但仍必须遵守任务的 `writeScopes`。
-   - **同一 worktree 不允许两个写任务同时修改**；需要复用同一分支继续改时，先等前一个任务结束，再用 `send_message` 续派给原执行者。
+   - 执行者回报必须是实际结果：分支名、worktree 路径、改动文件列表、实测命令输出。
 
 4. **派发 Prompt 必含 5 要素**
    - `subagent` 的 `description` 是必填项：写 3–5 个词的派发标题（如 `修复导出重复`），与 `prompt` 分开。
    - **目标**：要达成什么可观测结果。
    - **写域约束**：允许修改哪些文件/目录（与 `writeScopes` 一致），明确禁止越界修改无关文件。
-   - **隔离要求**：是否必须先进入 worktree（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`，参数 `{ name: '<type>/<slug>' }`），以及建议的 `name`（同时作为分支名和检出目录）。
+   - **隔离要求**：必须先进入 worktree 再改文件（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`），写清具体 `name`（同时作为分支名和检出目录）、`from`（按上面「先选 base」选定的 base 分支）与复用指令（复用已有同名 worktree 时省略 `from`、只传 `name`；新建才带 `from`）；并行写任务的 name 必须唯一。
    - **自测要求**：完成前必须实际运行的验证命令及需要回报的输出摘要。
    - **回报格式**：`结论 → 改了什么 / 改了哪些文件（含分支与 worktree 路径）→ 怎么验证的（命令、退出码、关键输出）→ 未做/风险/待确认`。只报真堵塞项（验收不可达、需新授权、事实查不到）；进度与能自己判断的事按建议继续。权限/沙箱拒绝、环境阻塞必须写进回报。
 

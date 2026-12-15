@@ -1,59 +1,32 @@
-// 助理派发时的同工作区写冲突判定、worktree 基准分支筛选与官方 worktree 隔离。
-// 规则：同仓根的顶层写会话自身或任一后代在跑即冲突；只读 preset 不触发；
-// 基准分支取近 7 日有提交的本地分支（排除已检出到 linked worktree 的分支），按最新提交降序。
+// 通用只读工具 workspace_active_branches：按工作区与时间窗口列出本地活跃分支及 linked worktree 检出位置。
 import { execFile } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { CreatedWorktree, EnteredWorktree } from '@deepseek-ai/dsh-experimental-worktree'
-import { agentsOf, worktreesOf, type Context, type SessionId } from './context.ts'
-import { findRepoRoot } from './state.ts'
+import { workingDirectoryOf, type Context, type HostTool, type HostToolOutput } from './context.ts'
+import { cwdOf } from './guards.ts'
 
-const READ_ONLY_PRESETS: ReadonlySet<string> = new Set(['orch-explorer', 'orch-planner', 'orch-verifier', 'orch-assistant'])
-const BRANCH_WINDOW_DAYS = 7
-const BRANCH_WINDOW_MS = BRANCH_WINDOW_DAYS * 86_400_000
+const DAY_MS = 86_400_000
 const GIT_TIMEOUT_MS = 5_000
-
-export const worktreeFields = {
-  args: { worktree_branch: z.string().trim().min(1).optional(), base_branch: z.string().trim().min(1).optional() },
-  properties: {
-    worktree_branch: {
-      type: 'string',
-      description: '冲突时为隔离 worktree 指定的分支名，格式 <type>/<slug>：type 取 feat/fix/docs/refactor/chore/test/perf/build/ci/style/revert，slug 为小写 ASCII 连字符（如 fix/login-retry）；同名已有 worktree 直接复用。仅新建写会话且发生同工作区冲突时使用',
-    },
-    base_branch: {
-      type: 'string',
-      description: '冲突时 worktree 的基准本地分支（可选）：必须是工具返回的近 7 日候选之一；有多个候选时先问用户再传；省略时唯一候选自动采用，无候选从 HEAD 建',
-    },
-  },
-}
-
-export interface AgentHeaderLike {
-  cwd?: string
-  origin?: string
-  parentSession?: string
-  agentPreset?: string
-}
-
-export interface AgentLike {
-  id?: string
-  status?: string
-  session?: { header?: AgentHeaderLike }
-}
-
-export interface ActiveWriteSession {
-  id: string
-  preset: string | undefined
-}
+const MAX_BRANCHES = 50
 
 interface BranchRef {
   name: string
   lastCommitMs: number
+  worktreePath: string | undefined
 }
 
-export const isWriteCapablePreset = (preset: string | undefined): boolean =>
-  !READ_ONLY_PRESETS.has(preset ?? '')
+export interface GitRunner {
+  (repo: string, args: readonly string[]): Promise<string>
+}
+
+export interface ActiveBranchesOptions {
+  now?: () => number
+  runGit?: GitRunner
+}
+
+type Resolved = { kind: 'ok'; path: string } | { kind: 'error'; message: string }
 
 const normalize = (path: string): string => {
   const target = (existsSync(path) && realpathSync.native(path)) || path
@@ -61,249 +34,185 @@ const normalize = (path: string): string => {
   return ((process.platform === 'win32' || process.platform === 'darwin') ? unified.toLowerCase() : unified).replace(/[\\/]+$/, '')
 }
 
-const samePath = (left: string, right: string): boolean => normalize(left) === normalize(right)
+const stringOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 
-/** git 仓库根；不在仓库内（向上找不到 `.git`）时返回 undefined。 */
-export const gitRootOf = (path: string): string | undefined => {
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
+
+const registryOf = (ctx: Context): Context['workspaceRegistry'] | undefined => {
+  try { return ctx.get?.('workspaceRegistry') } catch { return undefined }
+}
+
+const lookupWorkspace = (ctx: Context, workspaceId: string): Resolved => {
+  const registry = registryOf(ctx)
+  const list = registry === undefined || registry === null ? undefined : Reflect.get(registry, 'list')
+  if (typeof list !== 'function') {
+    return { kind: 'error', message: '宿主 workspaceRegistry 不可用，无法按 workspace_id 查找工作区；请改用 workspace_path 指定路径。' }
+  }
+  let row: unknown
   try {
-    const root = findRepoRoot(path)
-    return existsSync(join(root, '.git')) ? root : undefined
-  } catch {
-    return undefined
+    row = list.call(registry).find((item: unknown) => fieldOf(item, 'id') === workspaceId)
+  } catch (error) {
+    return { kind: 'error', message: `读取工作区列表失败：${error instanceof Error ? error.message : String(error)}` }
   }
+  if (row === undefined || row === null) {
+    return { kind: 'error', message: `未知工作区 workspace_id "${workspaceId}"；请先用 assistant_list_workspaces 确认工作区 id，或改用 workspace_path。` }
+  }
+  const path = stringOf(fieldOf(row, 'path'))
+  if (path === undefined) return { kind: 'error', message: `工作区 ${workspaceId} 缺少可用的路径。` }
+  return { kind: 'ok', path }
 }
 
-/** 同工作区：git 内按仓库根比较，非 git 按规范化路径。 */
-const sameWorkspace = (left: string, right: string): boolean => {
-  const [leftRoot, rightRoot] = [gitRootOf(left), gitRootOf(right)]
-  return leftRoot !== undefined && rightRoot !== undefined ? samePath(leftRoot, rightRoot) : samePath(left, right)
+const checkDirectory = (absolute: string): string | undefined => {
+  let stats: ReturnType<typeof statSync>
+  try {
+    stats = statSync(absolute)
+  } catch (error) {
+    const code = fieldOf(error, 'code')
+    if (code === 'ENOENT' || code === 'ENOTDIR') return `路径不存在：${absolute}`
+    return `无法访问路径 ${absolute}：${error instanceof Error ? error.message : String(error)}`
+  }
+  return stats.isDirectory() ? undefined : `路径不是目录：${absolute}`
 }
 
-const subtreeRunning = (
-  id: string,
-  agents: readonly AgentLike[],
-  children: ReadonlyMap<string, readonly AgentLike[]>,
-  seen: Set<string>,
-): boolean => {
-  if (seen.has(id)) return false
-  seen.add(id)
-  if (agents.find(agent => agent.id === id)?.status === 'running') return true
-  return (children.get(id) ?? []).some(child =>
-    child.id !== undefined && subtreeRunning(child.id, agents, children, seen))
-}
+const gitStdout: GitRunner = (repo, args) => new Promise((done, fail) => {
+  execFile('git', ['-C', repo, ...args], { timeout: GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
+    (error, stdout, stderr) => {
+      if (error === null) { done(stdout); return }
+      fail({ code: error.code, killed: error.killed, signal: error.signal, stderr, message: error.message })
+    })
+})
 
-/** 同工作区内的活跃写会话：顶层会话、写 preset，且自身或后代子 agent 在跑。 */
-export function activeWriteSessionsIn(
-  agents: readonly AgentLike[],
-  workspace: string,
-  exclude: readonly string[],
-): ActiveWriteSession[] {
-  const children = new Map<string, AgentLike[]>()
-  for (const agent of agents) {
-    const parent = agent.session?.header?.parentSession
-    if (parent === undefined || parent === '') continue
-    const list = children.get(parent) ?? []
-    list.push(agent)
-    children.set(parent, list)
+const describeGitFailure = (error: unknown, repo: string): string => {
+  const code = fieldOf(error, 'code')
+  const stderr = fieldOf(error, 'stderr')
+  const killed = fieldOf(error, 'killed')
+  const signal = fieldOf(error, 'signal')
+  if (code === 'ENOENT') return '未找到 git 可执行文件，无法读取本地分支；请确认已安装 git 并在 PATH 中。'
+  if (killed === true || code === 'ETIMEDOUT' || (signal !== undefined && signal !== null)) {
+    return `读取 ${repo} 的本地分支超时（超过 ${GIT_TIMEOUT_MS / 1000} 秒），请稍后重试。`
   }
-  const active: ActiveWriteSession[] = []
-  for (const agent of agents) {
-    const id = agent.id
-    const header = agent.session?.header
-    if (id === undefined || id === '' || header === undefined) continue
-    if (exclude.includes(id) || header.origin === 'subagent') continue
-    if (header.cwd === undefined || !sameWorkspace(header.cwd, workspace)) continue
-    if (!isWriteCapablePreset(header.agentPreset)) continue
-    if (subtreeRunning(id, agents, children, new Set())) active.push({ id, preset: header.agentPreset })
-  }
-  return active
+  const detail = (typeof stderr === 'string' ? stderr.trim().split(/\r?\n/)[0] : undefined)
+    ?? (error instanceof Error ? error.message : String(error))
+  if (/not a git repository/i.test(detail)) return `路径 ${repo} 不是 git 仓库（或不在 git 仓库内），无法读取本地分支。`
+  return `读取 ${repo} 的本地分支失败：${detail}`
 }
 
 const parseBranchRows = (stdout: string): BranchRef[] =>
   stdout.split(/\r?\n/).flatMap(line => {
     const [name, seconds] = line.split('\t')
-    return name === undefined || name.trim() === '' || seconds === undefined || !Number.isFinite(Number(seconds))
-      ? [] : [{ name: name.trim(), lastCommitMs: Number(seconds) * 1000 }]
+    const trimmedName = name?.trim() ?? ''
+    const trimmedSeconds = seconds?.trim() ?? ''
+    if (trimmedName === '' || trimmedSeconds === '' || !Number.isFinite(Number(trimmedSeconds))) return []
+    return [{ name: trimmedName, lastCommitMs: Number(trimmedSeconds) * 1000, worktreePath: undefined }]
   })
 
-/** `git worktree list --porcelain` 中已检出到 linked worktree（路径不是主检出）的分支。 */
-const parseWorktreeBranches = (stdout: string, repo: string): string[] =>
-  stdout.split(/\r?\n\r?\n/).flatMap(block => {
+/** worktree list --porcelain 第一块是全仓主检出；只把后续块里检出的分支标成 linked worktree。 */
+const parseLinkedWorktrees = (stdout: string): Map<string, string> => {
+  const linked = new Map<string, string>()
+  stdout.split(/\r?\n\r?\n/).forEach((block, index) => {
     const path = /^worktree ([^\r\n]+)/m.exec(block)?.[1]
     const branch = /^branch refs\/heads\/([^\r\n]+)/m.exec(block)?.[1]
-    if (path !== undefined && branch !== undefined && !samePath(path, repo)) return [branch]
-    return []
+    if (index === 0 || path === undefined || branch === undefined) return
+    linked.set(branch.trim(), normalize(path))
   })
+  return linked
+}
 
-const gitStdout = (repo: string, args: readonly string[], timeout = GIT_TIMEOUT_MS): Promise<string> =>
-  new Promise((done, fail) => {
-    execFile('git', ['-C', repo, ...args], { timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
-      (error, stdout) => error !== null ? fail(error) : done(stdout))
-  })
-
-/** 近 7 日有提交、且未检出到 linked worktree 的本地分支，按最后提交降序；git 不可用时返回 undefined。 */
-export async function recentBranches(repo: string, now: number): Promise<BranchRef[] | undefined> {
+const discoverBranches = async (
+  repo: string, days: number, nowMs: number, runGit: GitRunner,
+): Promise<{ branches: BranchRef[]; truncated: boolean }> => {
+  let refs: string
+  let worktrees: string
   try {
-    const [refs, worktrees] = await Promise.all([
-      gitStdout(repo, [
-        'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%09%(committerdate:unix)', 'refs/heads',
-      ]),
-      gitStdout(repo, ['worktree', 'list', '--porcelain']),
+    [refs, worktrees] = await Promise.all([
+      runGit(repo, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=2)%09%(committerdate:unix)', 'refs/heads']),
+      runGit(repo, ['worktree', 'list', '--porcelain']),
     ])
-    const linked = new Set(parseWorktreeBranches(worktrees, repo))
-    return parseBranchRows(refs)
-      .filter(row => !linked.has(row.name))
-      .filter(row => row.lastCommitMs >= now - BRANCH_WINDOW_MS)
-      .sort((left, right) => right.lastCommitMs - left.lastCommitMs)
-  } catch {
-    return undefined
-  }
-}
-
-/** 唯一候选直接用；多个交给用户选；没有候选从 HEAD 建；显式指定的分支必须落在候选内。 */
-const decideBaseBranch = (branches: readonly BranchRef[] | undefined, requested: string | undefined) => {
-  if (branches === undefined) return { kind: 'head' } as const
-  if (requested !== undefined) {
-    return branches.some(branch => branch.name === requested)
-      ? { kind: 'branch', branch: requested } as const
-      : { kind: 'invalid', requested, branches } as const
-  }
-  if (branches.length === 1) return { kind: 'branch', branch: branches[0]?.name ?? 'HEAD' } as const
-  if (branches.length > 1) return { kind: 'ask', branches } as const
-  return { kind: 'head' } as const
-}
-
-/** 候选分支的人类可读清单；最近提交在前。 */
-const formatBranchCandidates = (branches: readonly BranchRef[]): string =>
-  branches
-    .map((branch, index) => `${index + 1}. ${branch.name}（最后提交 ${new Date(branch.lastCommitMs).toISOString().slice(0, 10)}）`)
-    .join('；')
-
-const agentSnapshots = (ctx: Context) => {
-  const agents = agentsOf(ctx)
-  if (agents === undefined || typeof agents.list !== 'function') return { kind: 'missing' } as const
-  try {
-    return {
-      kind: 'ok' as const,
-      agents: agents.list().map(agent => ({
-        id: agent.id,
-        status: agent.status,
-        session: { header: agent.session.header },
-      })),
-    }
   } catch (error) {
-    return { kind: 'error' as const, message: error instanceof Error ? error.message : String(error) }
+    throw new Error(describeGitFailure(error, repo))
   }
+  const linked = parseLinkedWorktrees(worktrees)
+  const threshold = nowMs - days * DAY_MS
+  const branches = parseBranchRows(refs)
+    .filter(row => row.lastCommitMs >= threshold)
+    .map(row => ({ ...row, worktreePath: linked.get(row.name) }))
+    .sort((left, right) => right.lastCommitMs - left.lastCommitMs
+      || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+  return { branches: branches.slice(0, MAX_BRANCHES), truncated: branches.length > MAX_BRANCHES }
 }
 
-const sessionList = (active: readonly ActiveWriteSession[]): string =>
-  active.map(session => `${session.id}（${session.preset ?? '未知 preset'}）`).join('、')
+const argsSchema = z.strictObject({
+  workspace_id: z.string().trim().min(1).optional(),
+  workspace_path: z.string().trim().min(1).optional(),
+  days: z.number().int().min(1).max(365).default(7),
+})
 
-export const planIsolation = async (
-  ctx: Context,
-  workspacePath: string,
-  agentPreset: string,
-  assistantSessionId: string,
-  requestedBranch: string | undefined,
-  claimed: readonly ActiveWriteSession[],
-) => {
-  if (!isWriteCapablePreset(agentPreset)) return { kind: 'none' } as const
-  const snapshot = agentSnapshots(ctx)
-  if (snapshot.kind === 'missing' && claimed.length === 0) return { kind: 'none' } as const
-  if (snapshot.kind === 'error') {
-    try { ctx.logger?.warn?.(`orchestrator: 无法读取活跃会话列表：${snapshot.message}`) } catch { /* 忽略 */ }
-    return { kind: 'blocked' as const, message: `无法读取活跃会话列表（${snapshot.message}），未创建会话；请稍后重试。` }
+const parameters: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    workspace_id: { type: 'string', description: '宿主 workspaceRegistry 的工作区 id；不知道 id 时改用 workspace_path' },
+    workspace_path: { type: 'string', description: '工作区路径：绝对路径，或相对当前会话有效 cwd；workspace_id 与 workspace_path 都不传时默认当前会话有效 cwd' },
+    days: { type: 'integer', minimum: 1, maximum: 365, default: 7, description: '统计最近多少个自然日（按 24 小时窗口，含边界）；默认 7' },
+  },
+  additionalProperties: false,
+}
+
+const output: HostToolOutput = {
+  schema: { type: 'string' },
+  render: (_args, value) =>
+    [{ type: 'text', text: value === undefined ? '' : String(value) }],
+}
+
+const activeBranches = async (
+  ctx: Context, rawArgs: unknown, agent: Agent | undefined, options: ActiveBranchesOptions,
+): Promise<string> => {
+  const parsed = argsSchema.safeParse(rawArgs ?? {})
+  if (!parsed.success) {
+    return `workspace_active_branches 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
   }
-  const observed = snapshot.kind === 'ok'
-    ? activeWriteSessionsIn(snapshot.agents, workspacePath, [assistantSessionId])
-    : []
-  const active = [...new Map([...claimed, ...observed].map(session => [session.id, session])).values()]
-  if (active.length === 0) return { kind: 'none' } as const
+  const args = parsed.data
+  const base = workingDirectoryOf(ctx, agent) ?? cwdOf(agent)
+  let fromId: string | undefined
+  if (args.workspace_id !== undefined) {
+    const found = lookupWorkspace(ctx, args.workspace_id)
+    if (found.kind === 'error') return found.message
+    fromId = resolve(found.path)
+  }
+  const fromPath = args.workspace_path === undefined
+    ? undefined
+    : (isAbsolute(args.workspace_path) ? resolve(args.workspace_path) : resolve(base, args.workspace_path))
+  if (fromId !== undefined && fromPath !== undefined && normalize(fromId) !== normalize(fromPath)) {
+    return `workspace_id "${args.workspace_id}" 对应路径 ${normalize(fromId)} 与 workspace_path 解析出的 ${normalize(fromPath)} 不一致；请只传其中一个，或传入同一工作区。`
+  }
+  const absolute = fromPath ?? fromId ?? resolve(base)
+  const invalid = checkDirectory(absolute)
+  if (invalid !== undefined) return invalid
+  const nowMs = (options.now ?? Date.now)()
+  const runGit = options.runGit ?? gitStdout
+  const { branches, truncated } = await discoverBranches(absolute, args.days, nowMs, runGit)
+  return JSON.stringify({
+    workspace: normalize(absolute),
+    branches: branches.map(branch => ({
+      name: branch.name,
+      lastCommitAt: new Date(branch.lastCommitMs).toISOString(),
+      ...(branch.worktreePath === undefined ? {} : { worktreePath: branch.worktreePath }),
+    })),
+    ...(truncated ? { truncated: true } : {}),
+  })
+}
 
-  const repo = gitRootOf(workspacePath)
-  if (repo === undefined) {
-    return {
-      kind: 'blocked' as const,
-      message: `工作区 ${workspacePath} 不是 git 仓库，无法用 worktree 隔离；已有活跃写会话：${sessionList(active)}。未创建会话：请等这些会话结束后再派写任务，或改派只读的 orch-explorer。`,
+export const createActiveBranchesTool = (ctx: Context, options: ActiveBranchesOptions = {}): HostTool => ({
+  name: 'workspace_active_branches',
+  description: '只读列出某个工作区近 N 日（默认 7 日，1–365 天）有提交的本地分支，按最近提交时间降序（并列按分支名升序），标出已检出到 linked worktree 的路径（不排除）。用 workspace_id（宿主工作区 id）或 workspace_path（绝对路径，或相对当前会话有效 cwd；都不传用当前会话 cwd）指定工作区，两者都传须指向同一路径；days 为时间窗口。输出 JSON：workspace、branches（每项 name、lastCommitAt ISO8601 UTC、可选 worktreePath），超过 50 条时带 truncated: true。非 git、未知工作区、git 不可用等返回可读错误文本，不抛堆栈。写任务选 base 或只读任务确认分支时用。',
+  parameters,
+  output,
+  async execute(rawArgs, exec): Promise<string> {
+    try {
+      return await activeBranches(ctx, rawArgs, exec?.agent, options)
+    } catch (error) {
+      return `workspace_active_branches 失败：${error instanceof Error ? error.message : String(error)}`
     }
-  }
-  if (worktreesOf(ctx) === undefined) {
-    return {
-      kind: 'blocked' as const,
-      message: `宿主官方 worktree 服务不可用，无法为同工作区活跃写会话（${sessionList(active)}）隔离；未创建会话：请等这些会话结束后再派，或改派只读的 orch-explorer。`,
-    }
-  }
-  if (typeof agentsOf(ctx)?.get !== 'function') {
-    return { kind: 'blocked' as const, message: '宿主 agents 服务缺少 get，无法为新会话创建 worktree；未创建会话。' }
-  }
-  const branches = await recentBranches(repo, Date.now())
-  if (branches === undefined) {
-    return {
-      kind: 'blocked' as const,
-      message: `无法读取 ${repo} 的本地分支（git 不可用或仓库损坏），无法确定 worktree 基准；未创建会话，请检查 git 后重试。`,
-    }
-  }
-  const decision = decideBaseBranch(branches, requestedBranch)
-  switch (decision.kind) {
-    case 'invalid':
-      return {
-        kind: 'blocked' as const,
-        message: `base_branch "${decision.requested}" 不在近 ${BRANCH_WINDOW_DAYS} 日候选内：${formatBranchCandidates(decision.branches)}。请改用其中之一重试；未创建会话。`,
-      }
-    case 'ask':
-      return {
-        kind: 'blocked' as const,
-        message: `工作区 ${workspacePath} 已有活跃写会话：${sessionList(active)}。新会话要在独立 worktree 中创建；近 ${BRANCH_WINDOW_DAYS} 日有提交且未检出到 worktree 的本地分支有多个，请用 ask_user_question 让用户按下面顺序选基准分支：${formatBranchCandidates(decision.branches)}。拿到后，用与本次相同的参数（含 task、workspace_id、agent_preset、worktree_branch）再加上 base_branch 重新调用；base_branch 只填分支名本身，不要带序号。未创建会话。`,
-      }
-    case 'branch':
-      return { kind: 'worktree' as const, baseBranch: decision.branch, active }
-    case 'head':
-      return { kind: 'worktree' as const, baseBranch: undefined, active }
-  }
-}
-
-export type Placement = {
-  worktree: CreatedWorktree | EnteredWorktree
-  reused: boolean
-  baseBranch: string | undefined
-}
-
-const worktreeDirectoryOf = (worktrees: Context['worktrees']): string => {
-  const directory: unknown = Reflect.get(Object(Reflect.get(worktrees, 'config')), 'directory')
-  if (typeof directory === 'string') return directory
-  return '.agents/worktrees'
-}
-
-/** 目标目录已存在时直接调官方 enter 复用，否则直接调官方 create（create 自身会进入 worktree）。 */
-const placeWorktree = async (
-  worktrees: Context['worktrees'],
-  agent: Agent,
-  name: string | undefined,
-  from: string | undefined,
-  repo: string,
-  signal: AbortSignal,
-): Promise<Placement> => {
-  if (name !== undefined) {
-    const pool = resolve(repo, worktreeDirectoryOf(worktrees))
-    const path = resolve(pool, ...name.split('/'))
-    if (existsSync(path)) {
-      return { worktree: await worktrees.enter(agent, { name }, signal), reused: true, baseBranch: undefined }
-    }
-  }
-  const request = { ...(name === undefined ? {} : { name }), ...(from === undefined ? {} : { from }) }
-  return { worktree: await worktrees.create(agent, request, signal), reused: false, baseBranch: from ?? 'HEAD' }
-}
-
-export const placeSessionWorktree = async (
-  ctx: Context,
-  sessionId: SessionId,
-  name: string | undefined,
-  from: string | undefined,
-  repo: string,
-  signal: AbortSignal,
-): Promise<Placement> => {
-  const agent = agentsOf(ctx)?.get?.(sessionId)
-  const worktrees = worktreesOf(ctx)
-  if (agent === undefined || worktrees === undefined) throw new Error('宿主 worktree 服务或 agent 不可用')
-  return placeWorktree(worktrees, agent, name, from, repo, signal)
-}
+  },
+})
