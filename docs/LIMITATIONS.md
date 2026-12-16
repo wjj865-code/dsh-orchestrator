@@ -19,7 +19,7 @@
 - 写域比较按字面路径，不解析符号链接、bind mount、Windows junction；指向同一实体的两个路径会被当成不同目标。
 - 只在根调用结束后比较：一次调用期间的中间状态不回放，看不到的副作用（见上）不抓；快照指纹只覆盖 `git status` 列出的路径与内容。
 - `preset-tools` 的 deny 是**预设层名称过滤**，不是权限锁。四个受管角色与协调者只遮住已知根作用域外部工具（`&managedRootDeny` 不含任何写文件工具名，也不含执行者自己挂载的 worktree 工具；executor 保留 `tool-worktree`，协调者也挂一行，其余角色不挂）。只读三角色在 `tool-fs` 挂载层关闭 `write`/`edit`/`apply_patch`（静态不可见），但仍保留平台 Shell（`pwsh`/`bash`，探索与验证必需）；Shell 写入、未知/新工具仍只靠执行后 Git 后检发现，它不是前置阻止。executor 保留写文件工具，由 `active`+`scope` 动态授权，空写域/未 active 不能靠静态 deny 表达。
-- PTC 入口边界：`run_code` 是官方 `@deepseek-ai/dsh-tool-registry-ptc` 的唯一程序入口，不是 `cua_run_code`；平台 `restrict` 永远不能命名或 deny 它，只能靠更近的 native 根屏蔽。assistant/coordinator/explorer/planner/verifier 五受限预设各条件挂官方 `@deepseek-ai/dsh-tool-registry-native`，**仅在宿主可解析该注册表包的 0.3+ 宿主硬屏蔽 PTC `run_code`**（当前 0.3.0-rc.2 真机默认 native 与隔离 PTC overlay 实测）；0.2.x 无此注册表包时该行条件禁用、按原机制加载，不宣称修复该层。executor 有意保留宿主根：native 默认直接写/Shell，外层 unscoped PTC 时直接面仅 `run_code`，overlay 实测其 `read`/`write` 绑定调用成功、保留执行能力；其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，未逐项实调 Shell/worktree 等）。只读三角色仍保留平台 Shell，禁的是 PTC 程序入口而不是移除 Shell；Shell 写入仍靠后检发现而非前置阻止。
+- PTC 入口边界：`run_code` 是官方 `@deepseek-ai/dsh-tool-registry-ptc` 的唯一程序入口，不是 `cua_run_code`；平台 `restrict` 永远不能命名或 deny 它，只能靠更近的 native 根屏蔽。assistant/coordinator/explorer/planner/verifier/sentinel 六受限预设各条件挂官方 `@deepseek-ai/dsh-tool-registry-native`，**仅在宿主可解析该注册表包的 0.3+ 宿主硬屏蔽 PTC `run_code`**（当前 0.3.0-rc.2 真机默认 native 与隔离 PTC overlay 实测）；0.2.x 无此注册表包时该行条件禁用、按原机制加载，不宣称修复该层。executor 有意保留宿主根：native 默认直接写/Shell，外层 unscoped PTC 时直接面仅 `run_code`，overlay 实测其 `read`/`write` 绑定调用成功、保留执行能力；其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，未逐项实调 Shell/worktree 等）。只读三角色仍保留平台 Shell，禁的是 PTC 程序入口而不是移除 Shell；Shell 写入仍靠后检发现而非前置阻止。`orch-sentinel` 用条件 native 根加 `sentinel-surface` 的 `restrict({ allow: [] })` 做到零工具，空 `allow` 不点名保留入口 `run_code`。
 - `block` 会用 `ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE` 覆盖原工具错误的结构化 `info`（反馈正文仍保留原结果状态与输出）；依赖原错误码的分支拿不到原码。
 - 有效写域沿用旧并集语义：命中预设的默认 `agentPreset` 条目与精确 `agentId` 条目同时生效，任一条授权即可；不会因更精确的条目收窄。`paths: []` 是只读。没有按任务或单次调用隔离写域。
 - 角色判定（`src/guards.ts` 的 `presetOf`、看门狗）读 `session.header.agentPreset` 这一创建时值；若空白会话被复用并切换了 preset（写 `agent-preset/selected` 事件），后检与看门狗可能仍按旧 preset 判定。当前助理新建会话后立即投递，不触发空白切换路径；改用 `agentPreset` 投影 / `presetForSession` 前需补行为测试。
@@ -39,7 +39,7 @@
 
 ## 编排边界
 
-- 状态只有 `active`、`phase`、写域、证据与违规记录，没有任务队列、自动派发、重试、通知或看板。任务图归官方 Team 板，进度靠协调者自己读板与子代理结果。
+- 状态只有 `active`、`phase`、写域、证据与违规记录，没有任务队列、自动派发、重试或看板；任务图归官方 Team 板，进度仍靠协调者自己读板与子代理结果。本地进度心跳与可选哨兵提醒只是日志驱动的只读催办/建议，不写入任务状态，也不能替代协调者汇报。
 - `phase` 是提示与状态卡字段，不产生额外拦截；忘记切换阶段不会阻止工具调用。
 - `start` 会清空旧证据、`lastWriteAt` 与写域；`complete` 置 `active=false`、`phase=deliver` 并清空写域；`cancel` 重置其余状态；三者都保留 `violations` 历史（`state.violations` 与 `.dsh-orch/violations.jsonl` 追加，上限 50，超过丢最旧）。没有历史状态回放或自动清理审计。
 - 每个检出根一个编排状态：同一 W 内的并行子代理共享写域与证据（不按任务再分）；不同 W 各自独立。没有按任务的更细粒度状态隔离。
@@ -68,7 +68,15 @@
 
 - 协调者没有 `read` / `glob` / `grep`，也没有写工具、Shell 与终端类工具；它挂 worktree 导航工具并默认先进入 W 再 `orch_mode` 写动作；执行者也保留 worktree 工具以支持直派自行切换。要看代码必须派 `orch-explorer`；要独立复核才派 `orch-verifier`，执行者自证充分的验证证据可直接采信。
 - `working_directory` 被 `preset-tools` 遮掉（协调者与四个受管子代理），避免会话 cwd 漂移。
-- 助理、探索者、计划者、执行者、验收者的工具面由静态预设决定；`preset-tools` 挂在全部六个静态预设上：助理与协调者保留原完整遮罩，四个受管子代理共用窄名单（只挡根作用域外部工具，不遮执行者实挂的 worktree 导航工具）。只读三角色静态不挂 `write`/`edit`/`apply_patch`，保留 `read`/`glob`/`grep` 与 Shell；executor 全开写文件工具，写权限由 `active`+`orch_mode scope` 授权并在执行后判定。空写域/未 active 是动态状态，不改变工具可见性。改预设需要改 `cordis.patch.yml` 并重启。
+- 助理、探索者、计划者、执行者、验收者与零工具哨兵的工具面由静态预设决定；`preset-tools` 挂在除哨兵外的六个静态预设上：助理与协调者保留原完整遮罩，四个受管子代理共用窄名单（只挡根作用域外部工具，不遮执行者实挂的 worktree 导航工具）；哨兵用专用 `sentinel-surface` 的 `restrict({ allow: [] })`，无自有工具。只读三角色静态不挂 `write`/`edit`/`apply_patch`，保留 `read`/`glob`/`grep` 与 Shell；executor 全开写文件工具，写权限由 `active`+`orch_mode scope` 授权并在执行后判定。空写域/未 active 是动态状态，不改变工具可见性。改预设需要改 `cordis.patch.yml` 并重启。
+
+## 哨兵审视与进度心跳
+- 进度心跳默认开启但纯本地：共享 tick（默认 5 分钟，由 `sentinelIntervalMinutes` 控制）读取已绑定协调者的原始日志，只在协调者由助理派发、仍精确在线且编排 active 时催办；不调用模型、不取消/阻塞任务、不写任务状态、证据或代码。
+- 心跳是日志启发式而非任务理解：确认进展只认成功且非沟通/控制类工具结果与 `completed` 子代理结算；assistant 文本、工具调用、失败、重试、启动子代理与本插件通知都不算；未知或新命名的控制工具可能被误计为进展，因此可能漏催或误催。仍在运行证据只改措辞不刷新锚点。
+- 心跳不判定卡死或死锁；同一无汇报间隔最多 3 次，冷却 15→30 分钟，新确认进展只开新无进展周期，只有成功对外汇报才清零次数/冷却/阶段与卡点标记；关闭或目标离开 active 后停止新增。`progressSourceNotice` 默认关闭；开启后仅对仍绑定且精确在线的源主会话追加只读知情，不代表协调者已汇报，不冷恢复、不代派发，源投递失败不回滚已成功催办。
+- 哨兵默认关闭，仅开启后按策略调用模型；它只收到截断后的来源/目标原始日志数据包（默认上限 16000 字符），含任务原文、工具参数摘要与子代理汇报，可能涉及敏感信息并产生模型调用费用；数据包不是完整日志。缺 `subagents.startActivation`、`sessionQuery.readSession`、`agents.get` 或 `agentPresets.presetForSession` 时 warn 一次并降级跳过，不发起调用；心跳缺后三项同样跳过。
+- 哨兵只读零工具，输出经严格 JSON/引用编号校验；只报 `instruction`（指令）/`route`（路线）/`drift`（漂移）三类发现，只是基于日志证据的疑似建议，非实跑证明，可能误报或缺少上下文，不替代用户审批、授权或决定，也不会自动修改任务状态、证据、代码或取消任务。子代理不计入看门狗，不进协调者/助理白名单与受管写域角色集合。
+- 只有 `confidence>=0.75` 且 medium/high 的发现才有资格提醒；每次审视最多挑一条，high 优先再置信度；同目标版本同类别在 `sentinelDuplicateMinutes` 内冷却，精确指纹（类别+证据集合）去重，每目标与全局滚动小时限额，失败按 15→30→60 分钟退避封顶；单飞且超时/取消/过期结果丢弃，不保证每个问题都会提醒或必被采纳。报告写目标检出根 `.dsh-orch/reports/sentinel-*.md`，心跳报告 `heartbeat-*.md`，均为独占创建不覆盖。
 
 ## 平台与 Windows
 

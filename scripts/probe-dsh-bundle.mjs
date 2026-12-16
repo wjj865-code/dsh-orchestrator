@@ -4,13 +4,13 @@
 //   2. 在隔离的 DSH_HOME（位于用户目录下挂临时根，避开 os.tmpdir() 默认可写白名单）下执行：
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
-//      - cordis:group 原子挂载：6 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier）全部就绪
+//      - cordis:group 原子挂载：7 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier / orch-sentinel）全部就绪
 //      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell、无任务板/orch_mode
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor
-//      - PTC 边界（默认 native 宿主）：五受限预设（assistant/coordinator/explorer/planner/verifier）显式挂 native 根后模型直接面不含 run_code，仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口）；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
-//      - 根工具 workspace_active_branches：六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
+//      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
+//      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
 //      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell；只读三角色挂载层不含 write/edit/apply_patch，
 //        executor 保留全套写文件工具；不挂 tool-jobs、无后台/promote；
@@ -26,7 +26,7 @@
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
 // 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build] [--ptc-root]
-// --ptc-root 是可选轻量 PTC overlay 回归：仅在隔离临时 DSH_HOME/HOME 下用 --patch 关闭 unscoped native、启用 unscoped PTC，验证五受限预设仍走本地 native 根而无 run_code，executor 继承 unscoped PTC 直接用 run_code 执行只读/写绑定，内置 ptc 预设仍可见 run_code；不跑默认全量生命周期。
+// --ptc-root 是可选轻量 PTC overlay 回归：仅在隔离临时 DSH_HOME/HOME 下用 --patch 关闭 unscoped native、启用 unscoped PTC，验证六受限预设（含零工具哨兵）仍走本地 native 根而无 run_code，executor 继承 unscoped PTC 直接用 run_code 执行只读/写绑定，内置 ptc 预设仍可见 run_code；不跑默认全量生命周期。
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -210,12 +210,12 @@ export function apply(ctx) {
     const report = { ok: false, mode: PTC_ROOT_MODE ? 'ptc-root-overlay' : 'native-default', errors: [], presets: [], checks: {} }
     if (fixtureError !== null) report.errors.push(fixtureError)
     try {
-      // A. 检查 6 个静态 Preset 是否由 cordis:group 原子挂载
+      // A. 检查 7 个静态 Preset 是否由 cordis:group 原子挂载
       step('A: listing presets')
       const rawPresets = await ctx.agentPresets.list()
       const presetIds = rawPresets.map(p => p.id)
       report.presets = presetIds
-      for (const expected of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier']) {
+      for (const expected of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-sentinel']) {
         if (!presetIds.includes(expected)) {
           report.errors.push('missing preset: ' + expected)
         }
@@ -276,7 +276,7 @@ export function apply(ctx) {
           teamEnabled = 'error: ' + (err?.message ?? String(err))
         }
         step('inspectPreset done: ' + presetId + ' tools=' + toolNames.length + ' team=' + teamEnabled)
-        return { sessionId, agent, liveAgent, toolNames, subagentTool, skillNames, teamEnabled }
+        return { sessionId, agent, liveAgent, toolList, toolNames, subagentTool, skillNames, teamEnabled }
       }
 
       // 不传 toolSet：只放行无条件注册的工具（write 与 worktree 工具都是预设立即注册的）。
@@ -307,9 +307,9 @@ export function apply(ctx) {
 
       if (PTC_ROOT_MODE) {
         // 可选轻量 PTC overlay：外层 unscoped native 已关、unscoped PTC 已开（见外层 --patch）。
-        // 五受限预设必须靠自己挂的 native 根挡住继承来的 PTC；executor 有意继承 PTC 根并保留执行能力。
+        // 六受限预设（含零工具哨兵）必须靠自己挂的 native 根挡住继承来的 PTC；executor 有意继承 PTC 根并保留执行能力。
         step('PTC overlay: inspecting restricted presets, executor and built-in ptc control')
-        const restrictedIds = ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-verifier']
+        const restrictedIds = ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-verifier', 'orch-sentinel']
         const restrictedInspected = {}
         for (const presetId of restrictedIds) restrictedInspected[presetId] = await inspectPreset(presetId)
         const executorOverlay = await inspectPreset('orch-executor')
@@ -320,6 +320,7 @@ export function apply(ctx) {
           'orch-explorer': ['read', 'glob', 'grep', shellName],
           'orch-planner': ['read', 'glob', 'grep', shellName],
           'orch-verifier': ['read', 'glob', 'grep', shellName],
+          'orch-sentinel': [],
         }
         const restrictedSummary = {}
         for (const presetId of restrictedIds) {
@@ -329,6 +330,7 @@ export function apply(ctx) {
           restrictedSummary[presetId] = { hasRunCode, missingOriginal, toolNames: inspected.toolNames }
           if (hasRunCode) report.errors.push('ptc overlay leaked run_code to restricted preset ' + presetId + ': ' + JSON.stringify(inspected.toolNames))
           if (missingOriginal.length > 0) report.errors.push('ptc overlay restricted preset lost native tools ' + presetId + ': ' + missingOriginal.join(', '))
+          if (presetId === 'orch-sentinel' && inspected.toolNames.length > 0) report.errors.push('ptc overlay sentinel must stay zero-tool: ' + JSON.stringify(inspected.toolNames))
         }
         const executorRunCode = executorOverlay.toolNames.includes('run_code')
         const executorOnlyRunCode = executorOverlay.toolNames.length === 1 && executorRunCode
@@ -549,7 +551,27 @@ export function apply(ctx) {
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      // PTC 边界（默认 native 宿主）：五受限预设显式挂 native 根后直接面无 run_code，且原有工具面不丢；
+      // 第七预设 orch-sentinel：独立零工具审视者，工具表必须为空（无任何工具、无 run_code），且不进协调者/助理白名单。
+      const sentinel = await inspectPreset('orch-sentinel')
+      const sentinelTools = sentinel.toolNames
+      const coordinatorAllowsSentinel = subagentPresetEnum.includes('orch-sentinel')
+      const assistantCreate = assistant.toolList.find(t => t.name === 'assistant_create_coordinator')
+      const assistantAllowlistJson = JSON.stringify(assistantCreate?.parameters ?? {})
+      // 先确认能读到现有白名单，避免参数结构变化让「不含哨兵」退化成空命题。
+      const assistantWhitelistObserved = ['orch-coordinator', 'orch-explorer', 'orch-executor'].every(preset => assistantAllowlistJson.includes(preset))
+      const assistantAllowsSentinel = assistantAllowlistJson.includes('orch-sentinel')
+      report.checks.sentinel = {
+        liveAgent: sentinel.liveAgent,
+        toolCount: sentinelTools.length,
+        toolNames: sentinelTools,
+        whitelists: { coordinator: coordinatorAllowsSentinel, assistant: assistantAllowsSentinel, assistantObserved: assistantWhitelistObserved },
+      }
+      if (sentinelTools.length > 0) report.errors.push('sentinel exposes tools: ' + sentinelTools.join(', '))
+      if (coordinatorAllowsSentinel) report.errors.push('coordinator subagent whitelist exposes orch-sentinel')
+      if (!assistantWhitelistObserved) report.errors.push('cannot observe assistant dispatch whitelist in assistant_create_coordinator schema')
+      if (assistantAllowsSentinel) report.errors.push('assistant dispatch whitelist exposes orch-sentinel')
+
+      // PTC 边界（默认 native 宿主）：六受限预设显式挂 native 根后直接面无 run_code，其余五个原有工具面不丢；
       // executor 默认 native 不要求出现 run_code；内置 ptc 预设的 run_code 作为观察器正控制，排除负断言空命题。
       const PTC_RESTRICTED = [
         ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator']],
@@ -557,6 +579,7 @@ export function apply(ctx) {
         ['explorer', explorer, ['read', 'glob', 'grep', shellName]],
         ['planner', planner, ['read', 'glob', 'grep', shellName]],
         ['verifier', verifier, ['read', 'glob', 'grep', shellName]],
+        ['sentinel', sentinel, []],
       ]
       const ptcRestricted = {}
       for (const [role, inspected, requiredTools] of PTC_RESTRICTED) {
@@ -582,7 +605,7 @@ export function apply(ctx) {
       report.checks.coordinator.worktreeTool = worktreeTool
       if (worktreeTool === undefined) report.errors.push('coordinator missing worktree tool (enter_worktree / create_worktree)')
 
-      // E. 根工具 workspace_active_branches：六个预设可见 + 协调者真机调用。
+      // E. 根工具 workspace_active_branches：除零工具哨兵外六个预设可见 + 协调者真机调用。
       step('E: workspace_active_branches visibility')
       const ROOT_BRANCH_TOOL = 'workspace_active_branches'
       const rootToolVisible = {
@@ -1069,9 +1092,9 @@ export function apply(ctx) {
   if (!PTC_ROOT) {
     const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
     assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
-    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
+    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
   } else {
-    console.log('[probe-dsh-bundle] PASS (ptc-root overlay): 单次装卸、五受限预设靠本地 native 根屏蔽 PTC run_code 且保留原工具面、executor 继承 unscoped PTC 的 run_code 并实际调用只读/写绑定、内置 ptc 正控制全部真机通过。')
+    console.log('[probe-dsh-bundle] PASS (ptc-root overlay): 单次装卸、六受限预设（含零工具哨兵）靠本地 native 根屏蔽 PTC run_code 且保留预期工具面、executor 继承 unscoped PTC 的 run_code 并实际调用只读/写绑定、内置 ptc 正控制全部真机通过。')
   }
 } finally {
   cleanup()

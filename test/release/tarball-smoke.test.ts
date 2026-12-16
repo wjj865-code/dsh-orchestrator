@@ -78,12 +78,12 @@ test('tarball 必备资产齐全（`files` 白名单真正生效）', () => {
   assert.ok(!unpacked.paths.has('index.ts'), '旧入口 index.ts 不应再随包发布')
 })
 
-test('`exports`/`main` 目标都在 tarball 里，且 10 个键不变', () => {
+test('`exports`/`main` 目标都在 tarball 里，且 11 个键不变', () => {
   const pkg = unpacked.pkg
   assert.equal(pkg.main, './lib/src/index.js')
   const exportsField = pkg.exports as Record<string, unknown>
   assert.deepEqual(Object.keys(exportsField).sort(), [
-    '.', './assistant', './auto-memory', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools',
+    '.', './assistant', './auto-memory', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './sentinel-surface',
   ])
   for (const [key, target] of Object.entries(exportsField)) {
     if (key === './locale/*.json') {

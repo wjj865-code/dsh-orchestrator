@@ -17,6 +17,8 @@ import type { Evidence, OrchState, Violation, WriteScope } from './state.ts'
 export const COORDINATOR_PRESET = 'orch-coordinator'
 export const EXECUTOR_PRESET = 'orch-executor'
 export const VERIFIER_PRESET = 'orch-verifier'
+/** 根系只读审视哨兵：独立于协调者、零工具，不进受管写域集合。 */
+export const SENTINEL_PRESET = 'orch-sentinel'
 export const MANAGED_PRESETS: ReadonlySet<string> = new Set(['orch-explorer', 'orch-planner', EXECUTOR_PRESET, VERIFIER_PRESET])
 export const isManagedPreset = (preset: string | undefined): preset is string =>
   preset !== undefined && MANAGED_PRESETS.has(preset)
