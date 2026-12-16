@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ToolRunContext, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { HostTool } from '../../src/context.ts'
@@ -150,6 +150,8 @@ test('独占创建：同名已存在拒绝并保持原内容，不覆盖、不�
   const otherRole = JSON.parse(await callTool(tool, 'orch-explorer', root, { slug: 'same-name', content: '另一角色' })) as { path: string }
   assert.equal(otherRole.path, '.dsh-orch/reports/explorer-same-name.md')
   assert.equal(readFileSync(join(root, otherRole.path), 'utf8'), '另一角色')
+  const reportsDir = join(root, '.dsh-orch', 'reports')
+  assert.deepEqual(readdirSync(reportsDir).sort(), ['explorer-same-name.md', 'verifier-same-name.md'], '成功与 EEXIST 失败后都不留临时文件')
 })
 
 test('路径安全：.dsh-orch 或 reports 为 symlink/junction/文件时拒绝且不写外部或根内', async t => {
@@ -225,4 +227,5 @@ test('只写报告：不触碰源码/配置/state/evidence，经真实 write-gua
   assert.equal(existsSync(join(root, '.dsh-orch', 'evidence.jsonl')), false)
   assert.equal(existsSync(join(root, '.dsh-orch', 'violations.jsonl')), false)
   assert.equal(lstatSync(join(root, '.dsh-orch', 'reports', 'verifier-guard-evidence.md')).isFile(), true)
+  assert.deepEqual(readdirSync(join(root, '.dsh-orch', 'reports')), ['verifier-guard-evidence.md'], '原子发布后仅保留最终报告名')
 })

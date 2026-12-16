@@ -1,6 +1,6 @@
 // 只读子代理的受限报告写盘通道：仅允许 explorer/planner/verifier 写当前 W 的 .dsh-orch/reports/<role>-<slug>.md。
-import { createHash } from 'node:crypto'
-import { closeSync, lstatSync, mkdirSync, openSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { closeSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -169,22 +169,31 @@ const writeReport = (ctx: Context, agent: Agent | undefined, rawArgs: unknown): 
     throw new ReportWriterError('ORCH_REPORT_PATH_DENIED', '报告最终路径不在当前 worktree 报告目录内，拒绝写报告')
   }
   const buffer = Buffer.from(content, 'utf8')
+  const tempPath = join(reportsReal, `.report-${randomBytes(8).toString('hex')}.tmp`)
   let fd: number
   try {
-    fd = openSync(finalTarget, 'wx')
+    fd = openSync(tempPath, 'wx')
   } catch (error) {
-    const code = errorCodeOf(error)
-    if (code === 'EEXIST') throw new ReportWriterError('ORCH_REPORT_EXISTS', `报告已存在，不覆盖：${REPORTS_REL}/${filename}；请换唯一 slug`)
-    throw new ReportWriterError('ORCH_REPORT_IO_ERROR', `创建报告失败：${code ?? '未知错误'}`)
+    throw new ReportWriterError('ORCH_REPORT_IO_ERROR', `创建报告临时文件失败：${errorCodeOf(error) ?? '未知错误'}`)
   }
   try {
     writeFileSync(fd, buffer)
     closeSync(fd)
   } catch (error) {
     try { closeSync(fd) } catch { /* 已关闭或从未打开 */ }
-    try { unlinkSync(finalTarget) } catch { /* 仅清理本轮新建文件 */ }
+    try { unlinkSync(tempPath) } catch { /* 仅清理本轮新建临时文件 */ }
     throw new ReportWriterError('ORCH_REPORT_IO_ERROR', `写入报告失败：${errorCodeOf(error) ?? '未知错误'}`)
   }
+  try {
+    // 同目录临时文件先完整写入关闭，再用硬链接独占发布最终名：绝不让最终名出现半成品，也不覆盖已有文件/链接。
+    linkSync(tempPath, finalTarget)
+  } catch (error) {
+    const code = errorCodeOf(error)
+    try { unlinkSync(tempPath) } catch { /* 清理临时文件失败不改变最终错误 */ }
+    if (code === 'EEXIST') throw new ReportWriterError('ORCH_REPORT_EXISTS', `报告已存在，不覆盖：${REPORTS_REL}/${filename}；请换唯一 slug`)
+    throw new ReportWriterError('ORCH_REPORT_IO_ERROR', `发布报告失败：${code ?? '未知错误'}`)
+  }
+  try { unlinkSync(tempPath) } catch { /* 最终报告已原子发布，临时名清理尽力而为 */ }
   const sha256 = createHash('sha256').update(buffer).digest('hex')
   return { path: `${REPORTS_REL}/${filename}`, bytes: buffer.length, sha256, role }
 }
