@@ -1,7 +1,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../../src/assistant.ts'
-import { selectMessageTemplate } from '../../src/communication.ts'
+import { renderReportInstruction, selectMessageTemplate } from '../../src/communication.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { readSentinelBindings, sentinelBindingsPath } from '../../src/sentinel-state.ts'
 import { tempDir } from '../helpers.ts'
@@ -593,6 +593,37 @@ test('explorer 不追加任何隔离块', async () => {
   const report = oneToolCall(text, 'session_send_message')
   assert.equal(report.args.session_id, 'assistant-1')
   assert.ok(text.indexOf(task) < report.index)
+})
+
+test('仅新建 explorer 的直派消息在通用回报要求后追加原生回传通道指引，其他路径不追加', async () => {
+  const cases: Array<{ label: string; args: Record<string, unknown>; preset: string | undefined }> = [
+    { label: 'explorer', args: { task: '查版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer' }, preset: 'orch-explorer' },
+    { label: 'executor', args: { task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor' }, preset: 'orch-executor' },
+    { label: 'coordinator', args: { task: '修复构建失败', workspace_id: 'ws-orch' }, preset: 'orch-coordinator' },
+    { label: 'reuse', args: { task: '继续修', reuse_session_id: 'coordinator-old' }, preset: undefined },
+    { label: 'reuse-explorer', args: { task: '继续查', reuse_session_id: 'explorer-old' }, preset: undefined },
+  ]
+  for (const { label, args, preset } of cases) {
+    const { call, prompts } = setup()
+    await call('assistant_create_coordinator', args)
+    const text = promptText(prompts)
+    const reportCall = oneToolCall(text, 'session_send_message')
+    assert.equal(reportCall.args.session_id, 'assistant-1', label)
+    assert.equal(typeof reportCall.args.message, 'string', label)
+    const report = renderReportInstruction('assistant-1', preset === undefined ? {} : { preset })
+    assert.ok(text.includes(report), `${label} 应保留通用回报要求`)
+    const suffix = text.slice(text.lastIndexOf(report) + report.length).trim()
+    if (label === 'explorer') {
+      assert.ok(suffix.length > 0, '新建 explorer 应追加专属回传通道指引')
+      for (const toolName of ['session_send_message', 'cua_run_code', 'run_code', 'globalThis.tools']) {
+        assert.ok(suffix.includes(toolName), `explorer 专属回传指引缺少工具标识 ${toolName}`)
+      }
+      assert.match(suffix, /(?:直接|原生)[^。\n]{0,80}session_send_message|session_send_message[^。\n]{0,80}(?:直接|原生)/, 'explorer 专属指引应把 session_send_message 描述为可直接调用的工具')
+      assert.match(suffix, /(?:不要|不用|无需|不需要|不得|不能|禁止|别)[^。\n]{0,100}(?:cua_run_code|run_code|globalThis\.tools)/, 'explorer 专属指引应明确不要用程序化入口探测或代发')
+    } else {
+      assert.equal(suffix, '', `${label} 不应追加 explorer 专属回传通道指引`)
+    }
+  }
 })
 
 test('并发派发不串行：第一个 create 未返回时第二个已投递；不读取 worktrees/agents', async () => {

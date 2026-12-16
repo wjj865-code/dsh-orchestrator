@@ -8,6 +8,8 @@
 //      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell、无任务板/orch_mode
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
+//      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
+//        解析出的新会话工具表仍直接包含它，并由该 explorer 实际调用它向 assistant 会话回传成功
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
@@ -360,7 +362,7 @@ export function apply(ctx) {
         const requiredByRestricted = {
           'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator'],
           'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
-          'orch-explorer': ['read', 'glob', 'grep', shellName],
+          'orch-explorer': ['read', 'glob', 'grep', shellName, 'session_send_message'],
           'orch-planner': ['read', 'glob', 'grep', shellName],
           'orch-verifier': ['read', 'glob', 'grep', shellName],
           'orch-sentinel': [],
@@ -632,6 +634,81 @@ export function apply(ctx) {
         } else {
           report.errors.push('cannot verify coordinator permission: ' + createText)
         }
+
+        step('B4: assistant directly dispatches an explorer; inspect the created session tool surface')
+        let directExplorerWorkspaceId = cabin.id
+        try {
+          const targetWorkspace = await ctx.workspaceRegistry.create(targetRepo, 'probe-target')
+          directExplorerWorkspaceId = targetWorkspace.id
+          report.checks.assistant.directExplorerWorkspace = { id: targetWorkspace.id, path: targetWorkspace.path }
+        } catch (err) {
+          report.errors.push('cannot register probe target workspace for direct explorer dispatch: ' + String(err?.stack ?? err))
+        }
+        const directExplorerRes = await execOne(assistant.agent, 'assistant_create_coordinator', 'probe-assistant-create-explorer', {
+          task: 'probe: 仅确认任务已投递，不要改任何文件。',
+          workspace_id: directExplorerWorkspaceId,
+          title: 'probe-assistant-explorer',
+          agent_preset: 'orch-explorer',
+        })
+        const directExplorerText = JSON.stringify(directExplorerRes)
+        let directExplorerId
+        try { directExplorerId = JSON.parse(directExplorerRes?.value ?? '{}').sessionId } catch { directExplorerId = undefined }
+        let directExplorerTools = []
+        let directExplorerAgent
+        if (directExplorerId !== undefined) {
+          try {
+            const directExplorerFound = await ctx.sessionController.resolveAgent(directExplorerId)
+            if (directExplorerFound?.error !== undefined) {
+              report.errors.push('cannot resolve assistant-dispatched explorer: ' + JSON.stringify(directExplorerFound.error))
+            } else {
+              directExplorerAgent = directExplorerFound?.agent ?? directExplorerFound
+              const directExplorerDefs = typeof ctx.tools.definitions === 'function'
+                ? ctx.tools.definitions(directExplorerAgent)
+                : ctx.tools.getAll(directExplorerAgent)
+              directExplorerTools = directExplorerDefs.map(t => t.name).sort()
+            }
+          } catch (err) {
+            report.errors.push('cannot inspect assistant-dispatched explorer tools: ' + String(err?.stack ?? err))
+          }
+        }
+        const directExplorerHasSend = directExplorerTools.includes('session_send_message')
+        report.checks.assistant.directExplorer = {
+          isError: directExplorerRes?.isError ?? null,
+          sessionId: directExplorerId ?? null,
+          toolNames: directExplorerTools,
+          hasSessionSendMessage: directExplorerHasSend,
+          text: directExplorerText.slice(0, 600),
+        }
+        if (directExplorerRes?.isError !== false || directExplorerId === undefined) {
+          report.errors.push('assistant direct explorer dispatch failed: ' + directExplorerText)
+        }
+        if (!directExplorerHasSend) {
+          report.errors.push('assistant-dispatched explorer tool surface missing session_send_message: ' + JSON.stringify(directExplorerTools))
+        }
+        let directExplorerSend
+        if (directExplorerHasSend && directExplorerAgent !== undefined) {
+          step('B5: assistant-dispatched explorer actually calls session_send_message')
+          try {
+            directExplorerSend = await execOne(directExplorerAgent, 'session_send_message', 'probe-direct-explorer-send', {
+              session_id: assistant.sessionId,
+              message: 'probe: 直派探索者回传路径验证。',
+            })
+          } catch (err) {
+            report.errors.push('assistant-dispatched explorer session_send_message threw: ' + String(err?.stack ?? err))
+          }
+        }
+        const directExplorerSendOk = directExplorerSend?.isError === false
+          && typeof directExplorerSend?.value?.message_id === 'string'
+          && directExplorerSend.value.message_id.length > 0
+        report.checks.assistant.directExplorer.send = {
+          targetSessionId: assistant.sessionId,
+          ok: directExplorerSendOk,
+          messageId: directExplorerSend?.value?.message_id ?? null,
+          result: JSON.stringify(directExplorerSend ?? null).slice(0, 1200),
+        }
+        if (!directExplorerSendOk) {
+          report.errors.push('assistant-dispatched explorer session_send_message failed: ' + JSON.stringify(directExplorerSend ?? null).slice(0, 1800))
+        }
       }
 
       // C. 四个受管子代理的工具面：只读三角色挂载层不含 write/edit/apply_patch，executor 保留写文件工具；
@@ -709,7 +786,7 @@ export function apply(ctx) {
       const PTC_RESTRICTED = [
         ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator']],
         ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
-        ['explorer', explorer, ['read', 'glob', 'grep', shellName]],
+        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'session_send_message']],
         ['planner', planner, ['read', 'glob', 'grep', shellName]],
         ['verifier', verifier, ['read', 'glob', 'grep', shellName]],
         ['sentinel', sentinel, []],
