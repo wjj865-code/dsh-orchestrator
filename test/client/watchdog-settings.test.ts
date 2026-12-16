@@ -26,6 +26,7 @@ const BASE: SettingsFields = {
   progressStallMinutes: 20,
   progressCooldownMinutes: 15,
   progressSourceNotice: false,
+  maxActiveTaskSessions: 3,
 }
 
 const EXPECTED_DEFAULTS: SettingsFields = {
@@ -46,20 +47,21 @@ const EXPECTED_DEFAULTS: SettingsFields = {
   progressStallMinutes: 20,
   progressCooldownMinutes: 15,
   progressSourceNotice: false,
+  maxActiveTaskSessions: 4,
 }
 
 const withDraft = (patch: Partial<SettingsDraft>): SettingsDraft => ({ ...draftOf(BASE), ...patch })
 
-test('默认值与服务端 Config schema、运行时默认值一致，且恰好暴露 17 个可编辑键', () => {
+test('默认值与服务端 Config schema、运行时默认值一致，且恰好暴露 18 个可编辑键', () => {
   assert.deepEqual(DEFAULT_FIELDS, EXPECTED_DEFAULTS)
   assert.deepEqual(Object.keys(DEFAULT_FIELDS).sort(), [...EDITABLE_KEYS].sort())
-  assert.equal(EDITABLE_KEYS.length, 17)
-  assert.equal(new Set(EDITABLE_KEYS).size, 17)
+  assert.equal(EDITABLE_KEYS.length, 18)
+  assert.equal(new Set(EDITABLE_KEYS).size, 18)
   assert.equal(EDITABLE_KEYS.includes('protectDefaultBranch' as never), false)
   assert.deepEqual([...BOOLEAN_KEYS, ...DECIMAL_KEYS, ...INTEGER_KEYS].sort(), [...EDITABLE_KEYS].sort())
 
   const dict = Config.dict as Record<string, { meta?: { default?: unknown } }>
-  assert.equal(Object.keys(dict).length, 18)
+  assert.equal(Object.keys(dict).length, 19)
   assert.deepEqual(Object.keys(dict).filter(key => key !== 'protectDefaultBranch').sort(), [...EDITABLE_KEYS].sort())
   for (const key of EDITABLE_KEYS) {
     assert.equal(dict[key]?.meta?.default, DEFAULT_FIELDS[key], `Config.${key} 默认值与客户端不一致`)
@@ -70,7 +72,7 @@ test('默认值与服务端 Config schema、运行时默认值一致，且恰好
   }
 })
 
-test('readFields：读取全部 17 键并忽略未知键与 protectDefaultBranch', () => {
+test('readFields：读取全部 18 键并忽略未知键与 protectDefaultBranch', () => {
   assert.deepEqual(readFields({
     protectDefaultBranch: false,
     ...BASE,
@@ -88,6 +90,9 @@ test('readFields：任一数值缺失或不符合运行端口径都按空态处�
   const withoutSentinel: Record<string, unknown> = { ...BASE }
   delete withoutSentinel.sentinel
   assert.equal(readFields(withoutSentinel), undefined)
+  const withoutLimit: Record<string, unknown> = { ...BASE }
+  delete withoutLimit.maxActiveTaskSessions
+  assert.equal(readFields(withoutLimit), undefined)
   for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '5', null]) {
     for (const key of [...DECIMAL_KEYS, ...INTEGER_KEYS]) {
       assert.equal(readFields({ ...BASE, [key]: bad }), undefined, `${key}=${String(bad)} 应拒绝`)
@@ -112,6 +117,8 @@ test('draftOf：数值保存为文本草稿，保留小数而不舍入', () => {
   assert.equal(draft.progressCooldownMinutes, '1.75')
   assert.equal(draft.sentinelContextChars, '16000')
   assert.equal(typeof draft.sentinelContextChars, 'string')
+  assert.equal(draft.maxActiveTaskSessions, '3')
+  assert.equal(draftOf(DEFAULT_FIELDS).maxActiveTaskSessions, '4')
 })
 
 test('parseDraft：分钟允许正小数，整数字段接受正整数并返回数值', () => {
@@ -128,6 +135,7 @@ test('parseDraft：分钟允许正小数，整数字段接受正整数并返回�
     sentinelMaxAuditsPerHour: '7',
     sentinelMaxNoticesPerHour: '2.0',
     sentinelContextChars: '1e4',
+    maxActiveTaskSessions: '6',
     sentinel: true,
     progressSourceNotice: true,
   })
@@ -146,6 +154,7 @@ test('parseDraft：分钟允许正小数，整数字段接受正整数并返回�
   assert.equal(parsed.fields.sentinelMaxAuditsPerHour, 7)
   assert.equal(parsed.fields.sentinelMaxNoticesPerHour, 2)
   assert.equal(parsed.fields.sentinelContextChars, 10000)
+  assert.equal(parsed.fields.maxActiveTaskSessions, 6)
   assert.equal(parsed.fields.sentinel, true)
   assert.equal(parsed.fields.progressSourceNotice, true)
   assert.equal(draft.sentinelIntervalMinutes, '0.5', '草稿文本不应被解析结果覆盖')
@@ -172,6 +181,11 @@ test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有
       assert.match(parsed.errors[key] ?? '', /正整数/)
     }
   }
+  for (const bad of ['', '0', '-1', '1.5', 'abc', '9007199254740993']) {
+    const parsed = parseDraft(withDraft({ maxActiveTaskSessions: bad }))
+    assert.equal(parsed.ok, false, `maxActiveTaskSessions=${bad} 应拒绝`)
+    if (!parsed.ok) assert.equal(parsed.errors.maxActiveTaskSessions, '并行任务会话上限需为正整数。')
+  }
   const both = parseDraft(withDraft({ sentinelStallMinutes: '0', sentinelMaxAuditsPerHour: '1.2', progressHeartbeatMinutes: '' }))
   assert.equal(both.ok, false)
   if (!both.ok) {
@@ -181,6 +195,9 @@ test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有
 
 test('dirtyOps：只提交与快照不同的字段，数值等值写法不算脏', () => {
   assert.deepEqual(dirtyOps(BASE, draftOf(BASE)), [])
+  assert.deepEqual(dirtyOps(BASE, withDraft({ maxActiveTaskSessions: '5' })), [
+    { op: 'set', path: ['maxActiveTaskSessions'], value: 5 },
+  ])
   assert.deepEqual(dirtyOps(BASE, withDraft({
     sentinel: true,
     sentinelIntervalMinutes: '0.5',
@@ -213,7 +230,7 @@ test('保存操作拒绝非法草稿，不产生任何 set/unset', () => {
   }
 })
 
-test('saveOps：恢复默认暂存后保存，对全部未再改动的 17 键发 unset', () => {
+test('saveOps：恢复默认暂存后保存，对全部未再改动的 18 键发 unset', () => {
   const base: SettingsFields = {
     ...DEFAULT_FIELDS,
     idleWatchdog: false,
@@ -224,7 +241,8 @@ test('saveOps：恢复默认暂存后保存，对全部未再改动的 17 键发
   }
   const ops = saveOps(base, draftOf(DEFAULT_FIELDS), EDITABLE_KEYS)
   assert.deepEqual(ops, EDITABLE_KEYS.map(key => ({ op: 'unset', path: [key] })))
-  assert.equal(ops.length, 17)
+  assert.equal(ops.length, 18)
+  assert.deepEqual(ops.find(op => op.path[0] === 'maxActiveTaskSessions'), { op: 'unset', path: ['maxActiveTaskSessions'] })
   assert.equal(ops.some(op => op.op === 'set'), false)
   assert.equal(ops.some(op => op.path[0] === 'protectDefaultBranch'), false)
   assert.equal('value' in ops[0]!, false)
@@ -239,7 +257,7 @@ test('saveOps：恢复默认后重新改过的键回普通脏键规则，其余�
     progressCooldownMinutes: '12.5',
   })
   const ops = saveOps(base, draft, resetExceptEdited)
-  assert.equal(ops.filter(op => op.op === 'unset').length, 14)
+  assert.equal(ops.filter(op => op.op === 'unset').length, 15)
   assert.deepEqual(ops.filter(op => op.op === 'set'), [
     { op: 'set', path: ['progressCooldownMinutes'], value: 12.5 },
     { op: 'set', path: ['progressSourceNotice'], value: true },

@@ -19,4 +19,5 @@ export const DEFAULT_FIELDS: SettingsFields = {
   progressStallMinutes: 20,
   progressCooldownMinutes: 15,
   progressSourceNotice: false,
+  maxActiveTaskSessions: 4,
 }

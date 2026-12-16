@@ -19,6 +19,7 @@ export interface SettingsFields {
   readonly progressStallMinutes: number
   readonly progressCooldownMinutes: number
   readonly progressSourceNotice: boolean
+  readonly maxActiveTaskSessions: number
 }
 
 export type SettingsKey = keyof SettingsFields
@@ -35,7 +36,7 @@ export const EDITABLE_KEYS = [
   'sentinelStallMinutes', 'sentinelDuplicateMinutes', 'sentinelMaxAuditsPerHour',
   'sentinelMaxNoticesPerHour', 'sentinelContextChars',
   'progressHeartbeat', 'progressHeartbeatMinutes', 'progressStallMinutes',
-  'progressCooldownMinutes', 'progressSourceNotice',
+  'progressCooldownMinutes', 'progressSourceNotice', 'maxActiveTaskSessions',
 ] as const satisfies readonly SettingsKey[]
 
 export const BOOLEAN_KEYS = [
@@ -51,6 +52,7 @@ export const DECIMAL_KEYS = [
 
 export const INTEGER_KEYS = [
   'sentinelMaxAuditsPerHour', 'sentinelMaxNoticesPerHour', 'sentinelContextChars',
+  'maxActiveTaskSessions',
 ] as const satisfies readonly SettingsKey[]
 
 export type BooleanKey = (typeof BOOLEAN_KEYS)[number]
@@ -74,6 +76,7 @@ const INTEGER_LABELS: Readonly<Record<IntegerKey, string>> = {
   sentinelMaxAuditsPerHour: '每小时审视上限',
   sentinelMaxNoticesPerHour: '每小时提醒上限',
   sentinelContextChars: '上下文预算',
+  maxActiveTaskSessions: '并行任务会话上限',
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -85,7 +88,7 @@ const positiveNumber = (value: unknown): number | undefined =>
 const positiveInteger = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
 
-/** 只接受 17 个可编辑键；任一缺失或不符合运行端口径都按空态处理，其它键留给 YAML。 */
+/** 只接受 18 个可编辑键；任一缺失或不符合运行端口径都按空态处理，其它键留给 YAML。 */
 export const readFields = (value: unknown): SettingsFields | undefined => {
   if (!isRecord(value)) return undefined
   const fields: Record<string, unknown> = {}
@@ -125,6 +128,7 @@ export const draftOf = (fields: SettingsFields): SettingsDraft => ({
   progressStallMinutes: String(fields.progressStallMinutes),
   progressCooldownMinutes: String(fields.progressCooldownMinutes),
   progressSourceNotice: fields.progressSourceNotice,
+  maxActiveTaskSessions: String(fields.maxActiveTaskSessions),
 })
 
 const textNumber = (text: string): number | undefined => {

@@ -23,7 +23,7 @@
 
 ```text
 test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
-test/assistant/     assistant 工具、cabin
+test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
@@ -60,7 +60,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
 - A/B 各自进入唯一 worktree 并 `orch_mode start`（不再有 scope；W 内无遗留 in_progress 才允许开启，主仓与无 Team 的路径 fail-closed）。用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：执行者作为自己 root 的 Team Lead 用真实官方 `team_task_create(write_scopes)`→`reassign` 给具名 `lead` 获得 in_progress 任务，验证本人写域并集、B 写/验只改 W B、A 写/验只改 W A、A 越界写 → `ORCH_WRITE_VIOLATION` 不回滚且证据 stale/complete 拒绝、B 状态逐字节不变；A 复验后由官方 `release`/再次 `reassign`/`complete` 驱动撤权与恢复并验证状态 `writablePaths`，最后 `orch_mode complete` 通过、保留违规历史、`exit_worktree` 退回主仓；B 仍保留自己的官方任务/证据/零违规，随后以新鲜证据 `complete` 通过；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree`（含 `directExecutorWorktree` 报告项）。
 
-探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。
+探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。派发并发（可选真机，尚未纳入自动 probe）：行为用例在 `test/assistant/assistant.test.ts` 覆盖默认 4 满额拒第 5 个新建、空闲/冷复用满额拒绝、running 续派放行、排除 caller/idle/subagent 而 `side`/`rewind` 计入、并发新建与唤醒不超卖、create/prompt 失败释放、成功不双占、`agents` 不可用 fail-closed、绑定 getter 热更新（降低不取消已有任务、恢复默认即时放行）；`test/client/watchdog-settings.test.ts` 与 `test/kernel/index.test.ts` 覆盖 18 项设置/19 键 Config、正整数校验、draft/dirty/unset 与非法配置回落。真机可在隔离 profile 临时设 `maxActiveTaskSessions: 2`，由主会话并发发起 3 个新派发，应仅 2 个 running 顶层会话、第 3 个返回满额普通文本且零新建/投递；向其中一个 running 续派应成功且不新建，等其真正 idle 后新建恢复；设置页热改上限后下一次派发按新值，降低不取消已有任务，「恢复默认」保存发 `unset`。
 
 输出 `checks.activeBranches` / `checks.sentinel` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项。
 

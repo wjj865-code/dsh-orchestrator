@@ -1,5 +1,5 @@
 // 助理预设的服务端工具：列出工作区、创建（或复用）会话并投递首条任务。
-// 隔离只靠任务消息里的确定性指令：服务端不查 git、不预建 worktree、不维护在途写者或串行队列。
+// 隔离只靠任务消息里的确定性指令：服务端不查 git、不预建 worktree、不维护在途写者或串行队列；并发准入只读官方运行态。
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -8,6 +8,7 @@ import {
 } from './context.ts'
 import type { GuardExecution } from './guards.ts'
 import { renderReportInstruction } from './communication.ts'
+import { admitDispatch } from './dispatch-limit.ts'
 import { recordDispatchBinding } from './sentinel-state.ts'
 
 export const name = 'dsh-orchestrator-assistant'
@@ -184,21 +185,21 @@ const prompted = async (
   return undefined
 }
 
+type ReuseOutcome = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly text: string }
+
 const reuseSession = async (
-  ctx: Context,
   controller: NonNullable<Context['sessionController']>,
   assistantSessionId: string,
   sessionId: string,
   task: string,
   signal: AbortSignal,
-): Promise<string> => {
+): Promise<ReuseOutcome> => {
   try {
     const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId, 'after', undefined), signal)
-    if (error !== undefined) return error
-    await recordDispatchSafely(ctx, assistantSessionId, sessionId)
-    return JSON.stringify({ sessionId, reused: true })
+    if (error !== undefined) return { ok: false, text: error }
+    return { ok: true, text: JSON.stringify({ sessionId, reused: true }) }
   } catch (error) {
-    return `向会话投递任务失败：${error instanceof Error ? error.message : String(error)}`
+    return { ok: false, text: `向会话投递任务失败：${error instanceof Error ? error.message : String(error)}` }
   }
 }
 
@@ -293,7 +294,17 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     if (args.isolation !== undefined) {
       return 'assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-coordinator 或 orch-executor 会话，复用已有会话不能传 isolation（续派请在 task 里写清隔离要求）。'
     }
-    return reuseSession(ctx, controller, assistantSessionId, args.reuse_session_id, args.task, signal)
+    const admission = admitDispatch(ctx, assistantSessionId, args.reuse_session_id)
+    if (!admission.ok) return admission.message
+    let outcome: ReuseOutcome
+    try {
+      outcome = await reuseSession(controller, assistantSessionId, args.reuse_session_id, args.task, signal)
+    } finally {
+      admission.release()
+    }
+    if (!outcome.ok) return outcome.text
+    await recordDispatchSafely(ctx, assistantSessionId, args.reuse_session_id)
+    return outcome.text
   }
 
   const selected = resolveWorkspace(ctx, args)
@@ -304,42 +315,50 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     return `assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-coordinator 或 orch-executor 会话（当前 agent_preset 为 ${agentPreset}）；探索者不需要隔离。`
   }
 
+  const admission = admitDispatch(ctx, assistantSessionId)
+  if (!admission.ok) return admission.message
   let sessionId: SessionId
+  let result: string
   try {
-    const created = await controller.create({ workspaceId: selected.id, agentPreset })
-    const rawId = created?.sessionId
-    if (rawId === undefined || stringOf(rawId) === undefined) {
-      return '创建会话失败：宿主未返回 sessionId。'
-    }
-    sessionId = rawId
-  } catch (error) {
-    return `创建会话失败：${error instanceof Error ? error.message : String(error)}`
-  }
-  const permissionError = await grantFullAccess(ctx, sessionId)
-  if (args.title !== undefined && typeof controller.rename === 'function') {
     try {
-      await controller.rename({ sessionId, title: args.title })
-    } catch {
-      // 标题只是展示信息，改名失败不影响派发。
+      const created = await controller.create({ workspaceId: selected.id, agentPreset })
+      const rawId = created?.sessionId
+      if (rawId === undefined || stringOf(rawId) === undefined) {
+        return '创建会话失败：宿主未返回 sessionId。'
+      }
+      sessionId = rawId
+    } catch (error) {
+      return `创建会话失败：${error instanceof Error ? error.message : String(error)}`
     }
-  }
-  const content = taskMessage(args.task, isolationInstruction(agentPreset, isolation), assistantSessionId, agentPreset === ASSISTANT_COORDINATOR_PRESET ? 'before' : 'after', agentPreset)
-  const retry = retrySuffix(agentPreset, isolation)
-  try {
-    const error = await prompted(controller, sessionId, content, signal)
-    if (error !== undefined) return `会话 ${sessionId} 已创建，但${error}${retry}`
-  } catch (error) {
-    return `会话 ${sessionId} 已创建，但投递任务失败：${error instanceof Error ? error.message : String(error)}${retry}`
+    const permissionError = await grantFullAccess(ctx, sessionId)
+    if (args.title !== undefined && typeof controller.rename === 'function') {
+      try {
+        await controller.rename({ sessionId, title: args.title })
+      } catch {
+        // 标题只是展示信息，改名失败不影响派发。
+      }
+    }
+    const content = taskMessage(args.task, isolationInstruction(agentPreset, isolation), assistantSessionId, agentPreset === ASSISTANT_COORDINATOR_PRESET ? 'before' : 'after', agentPreset)
+    const retry = retrySuffix(agentPreset, isolation)
+    try {
+      const error = await prompted(controller, sessionId, content, signal)
+      if (error !== undefined) return `会话 ${sessionId} 已创建，但${error}${retry}`
+    } catch (error) {
+      return `会话 ${sessionId} 已创建，但投递任务失败：${error instanceof Error ? error.message : String(error)}${retry}`
+    }
+    result = JSON.stringify({
+      sessionId,
+      cwd: selected.path,
+      permission: permissionError === undefined ? FULL_ACCESS_PRESET : 'default',
+      ...(permissionError === undefined ? {} : { permissionWarning: `会话保持默认权限：${permissionError}` }),
+      ...(args.title === undefined ? {} : { title: args.title }),
+      reused: false,
+    })
+  } finally {
+    admission.release()
   }
   await recordDispatchSafely(ctx, assistantSessionId, sessionId)
-  return JSON.stringify({
-    sessionId,
-    cwd: selected.path,
-    permission: permissionError === undefined ? FULL_ACCESS_PRESET : 'default',
-    ...(permissionError === undefined ? {} : { permissionWarning: `会话保持默认权限：${permissionError}` }),
-    ...(args.title === undefined ? {} : { title: args.title }),
-    reused: false,
-  })
+  return result
 }
 
 export function apply(ctx: Context): void {
@@ -356,7 +375,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。先判级：无需工作区访问或一句话能答的直接回答，不派会话；仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略 agent_preset 交给协调者，由协调者进入 worktree、start 开启编排并在官方 Team 任务 write_scopes 记录写域后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入任务指定的 worktree）。派会话前先调 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问用户，不猜。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id，延续不能与 agent_preset 或 isolation 同用，独立任务新建。隔离仅用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 见 schema，from 为选定 base；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree，复用前先等前一任务结束）；先按 isolation 参数说明用 workspace_active_branches 选 base。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start，并在官方 Team 任务 write_scopes 记录写域后再任何工作；未传 isolation 给 workspace_active_branches 通用兜底，base 以任务正文或用户确认为准，不猜），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己的会话调用 enter_worktree({ name, from }) 新建，省略 from 只传 name 复用；未传给 workspace_active_branches 兜底），汇报最后；复用会话不注入 enter 或隔离块。explorer、planner、verifier 或复用传 isolation 报参数错误。每个独立顶层写任务使用唯一 name/worktree，并行写任务 name 必须唯一，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 worktree 无需再 enter/exit，直派 executor 可自行切换 worktree；官方工具失败由模型换唯一 name 或停下报告，不自动清理半成品。服务端不查 git、不预建 worktree、不校验分支存在性、不检测同工作区写冲突、不自动重试。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，等会话汇报；收到汇报后按〈交付汇报〉模板向用户总结（交付/验证/风险/后续；长细节引用执行者已落盘的 .dsh-orch/reports/<slug>.md 相对路径，自己不写盘），不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。先判级：无需工作区访问或一句话能答的直接回答，不派会话；仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略 agent_preset 交给协调者，由协调者进入 worktree、start 开启编排并在官方 Team 任务 write_scopes 记录写域后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入任务指定的 worktree）。派会话前先调 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问用户，不猜。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id，延续不能与 agent_preset 或 isolation 同用，独立任务新建。隔离仅用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 见 schema，from 为选定 base；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree，复用前先等前一任务结束）；先按 isolation 参数说明用 workspace_active_branches 选 base。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start，并在官方 Team 任务 write_scopes 记录写域后再任何工作；未传 isolation 给 workspace_active_branches 通用兜底，base 以任务正文或用户确认为准，不猜），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己的会话调用 enter_worktree({ name, from }) 新建，省略 from 只传 name 复用；未传给 workspace_active_branches 兜底），汇报最后；复用会话不注入 enter 或隔离块。explorer、planner、verifier 或复用传 isolation 报参数错误。每个独立顶层写任务使用唯一 name/worktree，并行写任务 name 必须唯一，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 worktree 无需再 enter/exit，直派 executor 可自行切换 worktree；官方工具失败由模型换唯一 name 或停下报告，不自动清理半成品。服务端不查 git、不预建 worktree、不校验分支存在性、不检测同工作区写冲突、不自动重试。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。并行上限（根配置 maxActiveTaskSessions，默认 4）：名额为宿主内除当前主会话外的运行中顶层普通会话（含手动会话与 side/rewind，不含子代理）；新建或唤醒空闲/冷会话复用占名额，向已运行会话续派不占；满额或 agents 运行态不可用时直接返回普通文本拒绝，本次不创建、不投递、不排队，不循环重试、不换会话绕过，请等任务结束空闲后重试或请用户在「设置 → 智能编排 → 派发并发」调高上限。创建后结束回合，等会话汇报；收到汇报后按〈交付汇报〉模板向用户总结（交付/验证/风险/后续；长细节引用执行者已落盘的 .dsh-orch/reports/<slug>.md 相对路径，自己不写盘），不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {
