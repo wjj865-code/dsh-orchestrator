@@ -87,7 +87,7 @@ export function renderReportInstruction(sessionId: string, selection: MessageTem
   const optional = template.optionalFields.length > 0
     ? `没有内容的可选项（${template.optionalFields.join('、')}）整项省略，不写空话。`
     : '没有内容的空话不写。'
-  const message = `【${template.name}】${fields}。正文尽量≤200字；这是软约束，不校验、不截断，命令、路径、退出码与必要证据按原样保留，证据需要可略超。${optional}任务字段填实际 task id（如 task-17；多个汇总可写 task-3、task-5），无任务板关联整项省略。若任务明确指定其他回报模板，以任务指定为准。超长详细版由有写权限的 orch-executor 写当前 worktree 根下 .dsh-orch/reports/<slug>.md，消息只留模板短字段并引用该相对路径。`
+  const message = `【${template.name}】${fields}。正文尽量≤200字；这是软约束，不校验、不截断，命令、路径、退出码与必要证据按原样保留，证据需要可略超。${optional}任务字段填实际 task id（如 task-17；多个汇总可写 task-3、task-5），无任务板关联整项省略。若任务明确指定其他回报模板，以任务指定为准。超长详细版：explorer、planner、verifier 用 orch_write_report 工具（传 slug 与 content）写当前 worktree 根下 .dsh-orch/reports/<role>-<slug>.md；executor 用常规写文件工具写同目录 executor-<slug>.md；assistant、coordinator 不写盘，只引用已有报告。消息只留模板短字段并引用该相对路径。`
   return `【回报要求】完成后必须调用 session_send_message({ session_id: "${sessionId}", message: "${message}" }) 向主会话汇报。`
 }
 

@@ -28,7 +28,7 @@ interface Unpacked {
 
 /** `files` 白名单下必须真实出现在 tarball 里的路径（`.dsh-package-root` 是 workspace 源码态根标记）。 */
 const REQUIRED_PACKED = [
-  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js',
+  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js', 'lib/src/report-writer.js', 'lib/src/report-write.js',
   'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
   'skills/coordinator/orch-plan/SKILL.md', 'skills/coordinator/orch-memory/SKILL.md', 'skills/planner/plan-protocol/SKILL.md',
   'skills/worker/executor-protocol/SKILL.md', 'skills/worker/refactor/SKILL.md',
@@ -78,12 +78,12 @@ test('tarball 必备资产齐全（`files` 白名单真正生效）', () => {
   assert.ok(!unpacked.paths.has('index.ts'), '旧入口 index.ts 不应再随包发布')
 })
 
-test('`exports`/`main` 目标都在 tarball 里，且 11 个键不变', () => {
+test('`exports`/`main` 目标都在 tarball 里，且 12 个键不变', () => {
   const pkg = unpacked.pkg
   assert.equal(pkg.main, './lib/src/index.js')
   const exportsField = pkg.exports as Record<string, unknown>
   assert.deepEqual(Object.keys(exportsField).sort(), [
-    '.', './assistant', './auto-memory', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './sentinel-surface',
+    '.', './assistant', './auto-memory', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './report-write', './sentinel-surface',
   ])
   for (const [key, target] of Object.entries(exportsField)) {
     if (key === './locale/*.json') {
@@ -140,6 +140,10 @@ test('安装态入口 / preset-tools 都可加载，内核只注入 tools + syst
   assert.equal(configSchema.parse({}).protectDefaultBranch, true)
   const preset = await load('lib/preset-tools.js')
   assert.equal(typeof preset.apply, 'function')
+  const reportWrite = await load('lib/src/report-write.js')
+  assert.equal(typeof reportWrite.apply, 'function')
+  assert.equal(reportWrite.name, 'dsh-orchestrator-report-write')
+  assert.deepEqual(reportWrite.inject, ['tools'])
   const assistant = await load('lib/src/assistant.js')
   assert.equal(typeof assistant.apply, 'function')
   assert.deepEqual(assistant.inject, ['tools', 'sessionController', 'workspaceRegistry'])

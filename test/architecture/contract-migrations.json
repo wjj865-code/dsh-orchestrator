@@ -28,6 +28,14 @@
     {
       "label": "cordis id",
       "reason": "新增 orch-sentinel 与 orch-sentinel-preset（静态预设从 6 扩为 7）及预设内 sentinel-surface 行"
+    },
+    {
+      "label": "cordis 插件名",
+      "reason": "新增只读报告写盘预设级插件 @wjj865-code/dsh-orchestrator/report-write，仅挂 explorer/planner/verifier 三个预设；package exports 同步新增 ./report-write"
+    },
+    {
+      "label": "cordis id",
+      "reason": "新增 report-write 预设内插件行 id，仅在 orch-explorer/orch-planner/orch-verifier 预设下注册 orch_write_report"
     }
   ]
 }
