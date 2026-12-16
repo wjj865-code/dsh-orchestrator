@@ -249,7 +249,7 @@ test('指挥舱模块在 bundle 组内挂载', () => {
   assert.equal(rowsWhereId('orch-cabin').length, 1, '必须只有一行 orch-cabin')
 })
 
-test('协调者、探索者与执行者预设各挂一条官方 session_send_message（完成回报）', () => {
+test('协调者、探索者与执行者预设各挂一条官方 session_send_message（完成回报），planner/verifier 不挂且任何 preset-tools 都不遮挡它', () => {
   for (const preset of ['orch-coordinator-preset', 'orch-explorer-preset', 'orch-executor-preset']) {
     const row = rowsWhereId(preset)[0]
     assert.ok(row !== undefined, `缺少 ${preset}`)
@@ -257,6 +257,18 @@ test('协调者、探索者与执行者预设各挂一条官方 session_send_mes
     assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
     const control = findAll(plugins, node => node.text.includes("name: '@deepseek-ai/dsh-tool-session-control'"))
     assert.equal(control.length, 1, `${preset} 必须挂且只挂一条 tool-session-control`)
+  }
+  for (const preset of ['orch-planner-preset', 'orch-verifier-preset']) {
+    const row = rowsWhereId(preset)[0]
+    assert.ok(row !== undefined, `缺少 ${preset}`)
+    const plugins = childOf(childOf(row, 'config') as YamlRow, 'plugins')
+    assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
+    const control = findAll(plugins, node => node.text.includes("name: '@deepseek-ai/dsh-tool-session-control'"))
+    assert.equal(control.length, 0, `${preset} 不得挂 tool-session-control`)
+  }
+  for (const row of rowsWhereId('preset-tools')) {
+    const deny = listOf(childOf(row, 'config') as YamlRow, 'deny')
+    assert.equal(deny.includes('session_send_message'), false, `第 ${row.lineNumber} 行 preset-tools deny 不得遮挡 session_send_message`)
   }
 })
 

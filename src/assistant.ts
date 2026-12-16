@@ -68,9 +68,9 @@ const isolationInstruction = (agentPreset: string, isolation: IsolationChoice | 
 }
 
 const taskMessage = (task: string, isolationBlock: string | undefined, assistantSessionId: string, position: 'before' | 'after', preset: string | undefined): string => {
-  const report = renderReportInstruction(assistantSessionId, { preset })
-  if (isolationBlock === undefined) return `${task}\n\n${report}`
-  return position === 'before' ? `${isolationBlock}\n\n${task}\n\n${report}` : `${task}\n\n${isolationBlock}\n\n${report}`
+  const report = renderReportInstruction(assistantSessionId, { preset }), guidance = preset === 'orch-explorer' && '\n\n【探索者回传通道】session_send_message 是你当前可直接调用的原生工具。完成查证后直接调用它回传上方要求的回报，不要用 cua_run_code、run_code 或 globalThis.tools 探测、查找或代发，也不要仅以最终回答结束而漏掉回传。' || ''
+  if (isolationBlock === undefined) return `${task}\n\n${report}${guidance}`
+  return position === 'before' ? `${isolationBlock}\n\n${task}\n\n${report}${guidance}` : `${task}\n\n${isolationBlock}\n\n${report}${guidance}`
 }
 
 export interface AssistantWorkspace {
