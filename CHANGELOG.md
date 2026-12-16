@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.13.1（2026-12-17）—— 直派探索者原生回传通道指引
+
+**一句话**：保留 v1.13.0 的执行层程序工具守卫、自适应消息模板、哨兵、心跳与设置页，为助理直派新建的 `orch-explorer` 补充原生回传指引，减少模型误判 `session_send_message` 不可直接调用而漏报；兼容 patch 1.13.0→1.13.1，不改变工具挂载、权限、执行层守卫或其他预设的回报要求。
+
+**根因**：coordinator/explorer/executor 三个直派预设的静态配置与运行时请求工具表都已包含 `session_send_message`，不存在缺失预设；实际失败是模型误判需要经程序入口探测或替代而未直接调用，问题在提示层而非挂载层。
+
+**改了什么**：
+
+- **仅新建直派 explorer 追加专属指引（`src/assistant.ts`）**：保留 `renderReportInstruction` 生成的按 preset 自适应回报要求；仅当新建派发 `preset === 'orch-explorer'` 时，在通用回报要求后追加「探索者回传通道」：`session_send_message` 是当前可直接调用的原生工具，完成查证后直接调用它回传，不要用 `cua_run_code`、`run_code` 或 `globalThis.tools` 探测、查找或代发，不要仅以最终回答结束而漏掉回传。coordinator、executor、复用会话（包含复用 explorer 旧会话，因复用无法得知目标 preset）不追加该专属指引；共享通用回报模板未被改成 explorer 专属文案。
+- **防回归测试（`test/assistant/assistant.test.ts`、`test/platform/cordis-patch-yaml.test.ts`、`test/kernel/write-guard.test.ts`）**：assistant 行为用例覆盖新建 explorer、executor、coordinator 与复用 coordinator/explorer 五条路径——每种只有一个可解析的 `session_send_message({ session_id, message })` 调用形态且目标为 assistant，通用回报要求保留；仅新建 explorer 在通用要求之后有专属后缀，包含原生直调与禁止程序入口探测的语义（不锁逐字措辞），其他路径后缀为空。YAML 结构测试锁定 coordinator/explorer/executor 各挂且只挂一条官方 `tool-session-control`，planner/verifier 不挂，所有 `preset-tools` deny 均不遮挡 `session_send_message`。`write-guard` 的 `.dsh-orch` 未 ignore 用例改用既有 `withIsolatedGitEnv` 隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG_CONFIG_HOME，避免与用户全局 git ignore 冲突；不跳过、不改弱守卫断言、不改用户全局配置。
+- **真机探针取证（`scripts/probe-dsh-bundle.mjs`）**：强化工具面断言——native 与 PTC overlay 下 explorer/executor 保留 `session_send_message`，planner/verifier 不得有，sentinel 保持零工具，PTC 边界与 leak 断言不放宽；B4 由 assistant 实际直派 `orch-explorer` 并解析真实工具表，B5 由该直派 explorer 实际调用 `session_send_message` 回传 assistant 会话并校验 `message_id`。
+
+**已知限制**：`cua_run_code` 的 schema 可见性与宿主 own-tool 注册行为未变，v1.13.0 的执行层拒绝仍生效；直派 explorer 若在非 git 工作区仍可能被编排后检 `ORCH_POSTCHECK_UNAVAILABLE` 拦截，探针以临时 git 工作区验证回传。探针直接调用工具并核对宿主接收回执，不运行模型对话、不宣称观察到模型回复。
+
+**验证**：真实默认环境（未替换用户 git 配置）`pnpm run prepublishOnly`、`pnpm run probe` 与 `pnpm run check:version` 均通过；发布由 `v1.13.1` annotated tag 触发的 release workflow 执行，本地不直接发布。
+
 ## 1.13.0（2026-12-17）—— 受限预设程序工具执行层止血与智能编排设置组
 
 **一句话**：在完整保留上游 v1.12.0 自适应消息模板、七预设零工具哨兵、本地进度心跳与 worktree 隔离的前提下，新增程序工具执行守卫，使六个受限预设直接调用 `run_code`/`cua_run_code` 在执行层被拒且无副作用；同时把「智能编排」设置页扩为看门狗、独立哨兵、进度心跳三组共 17 个可编辑字段。兼容 minor 1.12.0→1.13.0，executor 与其它预设能力不变；`cua_run_code` 的 schema 可见性仍受宿主限制，不能宣称已经隐藏。
