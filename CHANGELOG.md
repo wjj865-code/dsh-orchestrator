@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.2（2026-12-16）—— 测试行为化重构与协调者派发提示加固
+
+**一句话**：五处锁定实现细节、内部调用或提示文案的测试改为验证可观察行为与安全不变量，并在协调者常驻 persona 中加固子代理角色派发；仅一处提示词生产改动，无破坏性运行时变更。
+
+**改了什么**：
+
+- **测试行为化（preset-tools / write-guard / assistant / prompt / auto-memory-degrade / index / cordis YAML）**：`preset-tools` 用按真实 restrict 栈语义过滤的假宿主断言最终可见工具面、晚注册与撤销恢复；`write-guard` 改断快照语义与 Git 调用次数上界，不再锁精确子命令序列；`assistant/prompt` 改断动态任务正文原样投递、实际 `enter_worktree` 的 name/from、关键动作先后、汇报目标与状态卡结构化数据；`auto-memory-degrade` 改用公开 ToolsService/Cordis 装配验证工具与端点族、关键词 warn、回滚与卸载清空；`index/cordis YAML` 改用真实 Loader.update/Fiber 行为切换与公开 interpolate/evaluate 验证热生效和条件守卫。不再精确断言 `ctx.calls`、日志/JSONL 原文、装饰标题与长度阈值、私有字段或 YAML/persona 源码片段。
+- **协调者防错派提示加固（cordis）**：仅协调者常驻 persona prefix 内新增派发硬规则——每次新建角色子代理必须在顶层显式传 `agent_preset`（探索 `orch-explorer`、计划 `orch-planner`、执行 `orch-executor`、验收 `orch-verifier`），不得只靠默认值、name、description 或 prompt；优先逐个直接调用并逐个核实，授权写文件前核对实际 preset 或工具面（可让其用 `orch_mode status` 自报）；错派为只读须立即停止，`send_message` 不能改角色，须换新名称重建。规则需随新版本重新打包、安装并重启后在新协调者会话生效，不回溯已有会话；属于提示约束，不构成确定性遵守证明。
+
+**兼容影响**：无破坏性运行时变更；工具权限、写域后检、证据门禁与公开入口不变。测试覆盖主动收窄：preset-tools 不再锁定插件自有 JSONL/logger 审计输出（权限不受影响）；若干模型提示层安全措辞不再逐字锁定（executor name 唯一性与同 worktree 不并发仍有行为断言）；auto-memory 可选端点仅受全前缀约束。
+
+**验证**：`pnpm run prepublishOnly` 全绿（typecheck、构建、全量静态门禁与 node:test 246/246）；`pnpm run probe` PASS（真实打包安装、六预设、工具面与权限、两协调者状态隔离与直派 executor）；`pnpm run check:version` 通过。以上在隔离 HOME/XDG/GIT_CONFIG_GLOBAL/DSH_HOME 下复验，未改或跳过任何测试。
+
 ## 1.9.1（2026-12-16）—— worktree-first 隔离、全局忽略与只读后检优化
 
 **一句话**：修复多会话并行编排共用主仓 `state.json` 的串扰：状态/证据/违规改按当前检出根隔离，协调者先进入唯一 worktree 再开启编排；新增全局 git ignore 幂等 ensure、只读工具后检白名单、只读角色写工具静态收口与写域后检保守性能优化；执行者保留官方 worktree 工具以支持助理直派自行进入/切换。
