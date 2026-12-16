@@ -834,7 +834,7 @@ export function apply(ctx) {
       for (const [role, inspected] of [['explorer', explorer], ['planner', planner], ['verifier', verifier]]) {
         const slug = 'probe-' + role
         const relativePath = '.dsh-orch/reports/' + role + '-' + slug + '.md'
-        const content = '# ' + role + ' probe report\n\nnative real write\n'
+        const content = '# ' + role + ' probe report (native real write)'
         const diffBefore = spawnSync('git', ['-C', targetRepo, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
         const result = await execOne(inspected.agent, REPORT_WRITER_TOOL, 'probe-report-write-' + role, { slug, content })
         const diffAfter = spawnSync('git', ['-C', targetRepo, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
@@ -1261,6 +1261,10 @@ export function apply(ctx) {
   setTimeout(() => { void run() }, 500)
 }
 `, 'utf8')
+  const probeSyntax = spawnSync(process.execPath, ['--check', probeJsPath], { encoding: 'utf8' })
+  if (probeSyntax.status !== 0) {
+    fail('[probe-dsh-bundle] 生成的探针插件语法检查失败：' + String(probeSyntax.stderr || probeSyntax.stdout || 'unknown error').slice(0, 2000))
+  }
 
   const ptcRootOverlay = PTC_ROOT
     ? '- id: tool-registry-native\n  disabled: true\n- id: tool-registry-ptc\n  disabled: false\n'
