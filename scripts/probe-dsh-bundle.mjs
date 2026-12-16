@@ -173,7 +173,7 @@ try {
   const probePatchPath = join(probeDir, 'probe.patch.yml')
   writeFileSync(probeJsPath, `
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 
 export const name = 'dsh-bundle-probe-runner'
@@ -831,21 +831,27 @@ export function apply(ctx) {
         if (reportVisibility[role]) report.errors.push('orch_write_report leaked to ' + role)
       }
       const reportWrites = {}
-      for (const [role, inspected] of [['explorer', explorer], ['planner', planner], ['verifier', verifier]]) {
+      const reportSandboxRoot = targetRepo + '-report-sandbox'
+      mkdirSync(reportSandboxRoot, { recursive: true })
+      execFileSync('git', ['init', '-q', '-b', 'main', reportSandboxRoot], { stdio: 'ignore' })
+      for (const [role, presetId] of [['explorer', 'orch-explorer'], ['planner', 'orch-planner'], ['verifier', 'orch-verifier']]) {
+        const sandbox = await inspectPreset(presetId, reportSandboxRoot)
         const slug = 'probe-' + role
         const relativePath = '.dsh-orch/reports/' + role + '-' + slug + '.md'
         const content = '# ' + role + ' probe report (native real write)'
-        const diffBefore = spawnSync('git', ['-C', targetRepo, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
-        const result = await execOne(inspected.agent, REPORT_WRITER_TOOL, 'probe-report-write-' + role, { slug, content })
-        const diffAfter = spawnSync('git', ['-C', targetRepo, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
-        const absolutePath = join(targetRepo, relativePath)
+        const diffBefore = spawnSync('git', ['-C', reportSandboxRoot, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
+        const result = await execOne(sandbox.agent, REPORT_WRITER_TOOL, 'probe-report-write-' + role, { slug, content })
+        const diffAfter = spawnSync('git', ['-C', reportSandboxRoot, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
+        const absolutePath = join(reportSandboxRoot, relativePath)
         const fileOk = existsSync(absolutePath) && readFileSync(absolutePath, 'utf8') === content && diffBefore === diffAfter
         reportWrites[role] = { ok: result?.isError === false && fileOk, path: relativePath, result: JSON.stringify(result ?? null).slice(0, 800), fileOk, sourceUnchanged: diffBefore === diffAfter }
         if (result?.isError !== false || !fileOk) report.errors.push('orch_write_report real call failed for ' + role + ': ' + JSON.stringify(reportWrites[role]))
-        const invalid = await execOne(inspected.agent, REPORT_WRITER_TOOL, 'probe-report-invalid-' + role, { slug: '../escape', content: 'must reject' })
+        const invalid = await execOne(sandbox.agent, REPORT_WRITER_TOOL, 'probe-report-invalid-' + role, { slug: '../escape', content: 'must reject' })
         reportWrites[role].invalidRejected = invalid?.isError === true && textOf(invalid).includes('ORCH_REPORT_SLUG_INVALID')
         if (!reportWrites[role].invalidRejected) report.errors.push('orch_write_report invalid slug was not rejected for ' + role + ': ' + textOf(invalid).slice(0, 800))
       }
+      const mainPollutedByReportWriter = existsSync(join(targetRepo, '.dsh-orch'))
+      if (mainPollutedByReportWriter) report.errors.push('orch_write_report probe polluted main checkout targetRepo/.dsh-orch')
       report.checks.reportWriter = { visibility: reportVisibility, writes: reportWrites }
       // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认；导航工具挂协调者与执行者。
       const worktreeTool = coord.toolNames.includes('enter_worktree')
