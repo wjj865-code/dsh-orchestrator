@@ -6,7 +6,7 @@
 // 再断言 preset-tools 的 deny 名单、七个静态预设（含零工具哨兵）的工具面与 deny 锚点复用。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { evaluate, interpolate } from '@deepseek-ai/cordis-plugin-loader'
@@ -355,18 +355,12 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
 })
 
-test('PTC 边界：六个受限预设（含零工具哨兵）各恰挂一条官方 native 根并条件兼容 0.2.x，执行者有意继承宿主根', () => {
+test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader 的 native 行决定本地根启停，执行者有意继承宿主根', () => {
   const NATIVE_NAME = '@deepseek-ai/dsh-tool-registry-native'
   const restricted = ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset', 'orch-sentinel-preset']
   const root = tempDir('orch-native-root-')
   try {
-    const resolvableBase = pathToFileURL(join(root, 'host', 'cordis.patch.yml')).href
     const unresolvableBase = pathToFileURL(join(root, 'missing', 'cordis.patch.yml')).href
-    const stub = join(root, 'host', 'node_modules', '@deepseek-ai', 'dsh-tool-registry-native')
-    mkdirSync(stub, { recursive: true })
-    mkdirSync(join(root, 'missing'), { recursive: true })
-    writeFileSync(join(stub, 'package.json'), JSON.stringify({ name: NATIVE_NAME, version: '0.0.0-stub', main: 'index.js' }))
-    writeFileSync(join(stub, 'index.js'), 'export const name = "native-tool-registry"\n')
     for (const preset of restricted) {
       const plugins = presetPlugins(preset)
       const nativeRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-registry-native')
@@ -376,9 +370,26 @@ test('PTC 边界：六个受限预设（含零工具哨兵）各恰挂一条官�
       assert.equal(childOf(row, 'name')?.text, `name: '${NATIVE_NAME}'`, `${preset} native 根 name 不符`)
       assert.equal(childOf(row, 'config'), undefined, `${preset} native 根行无需配置`)
       const expr = jsScalarOf(row, 'disabled').__jsExpr
-      const disabledAt = (baseUrl: string): boolean => Boolean(evaluate({ process, baseUrl }, expr))
-      assert.equal(disabledAt(resolvableBase), false, `${preset} 宿主提供 native 注册表时必须 enabled`)
-      assert.equal(disabledAt(unresolvableBase), true, `${preset} 0.2.x 缺 native 注册表时必须条件禁用`)
+      const disabledWith = (scope: object): boolean => Boolean(evaluate(scope, expr))
+      const hostLoader: { entries?: () => unknown[] } = {}
+      const loaderRow = (name: string, id: string, tree: object, disabled?: true) => ({
+        id,
+        options: { id: id.replace(/^include:/, ''), name, ...disabled === true ? { disabled: true } : {} },
+        parent: { tree },
+      })
+      const hostScope = { ctx: { loader: hostLoader }, process, baseUrl: unresolvableBase }
+      hostLoader.entries = () => [loaderRow(NATIVE_NAME, 'include:tool-registry-native', hostLoader)]
+      assert.equal(disabledWith(hostScope), false, `${preset} 宿主 native 行在场且启用时必须本地启用，不依赖 baseUrl 解析`)
+      hostLoader.entries = () => [loaderRow(NATIVE_NAME, 'include:tool-registry-native', hostLoader, true)]
+      assert.equal(disabledWith(hostScope), false, `${preset} 宿主 native 行被 PTC overlay 禁用但包仍在时必须本地启用`)
+      const ptcLoader: { entries?: () => unknown[] } = {}
+      ptcLoader.entries = () => [loaderRow('@deepseek-ai/dsh-tool-registry-ptc', 'include:tool-registry-ptc', ptcLoader)]
+      assert.equal(disabledWith({ ctx: { loader: ptcLoader }, process, baseUrl: unresolvableBase }), true, `${preset} 宿主只有 PTC 行、没有 native 行时必须禁用降级`)
+      hostLoader.entries = () => []
+      assert.equal(disabledWith(hostScope), true, `${preset} 宿主 Loader 没有 native 行时必须禁用降级`)
+      assert.equal(disabledWith({ ctx: {}, process, baseUrl: unresolvableBase }), true, `${preset} loader 不可用时必须禁用降级`)
+      const brokenLoader = { entries: () => { throw new Error('loader unavailable') } }
+      assert.equal(disabledWith({ ctx: { loader: brokenLoader }, process, baseUrl: unresolvableBase }), true, `${preset} loader.entries 抛错时必须禁用降级`)
       const presetTools = pluginById(plugins, 'preset-tools')
       if (preset === 'orch-sentinel-preset') {
         assert.equal(presetTools, undefined, '哨兵不用 preset-tools（空 allow 会报错），改用专用空工具面')

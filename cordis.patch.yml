@@ -66,7 +66,7 @@
               # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
-                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+                disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
               - id: tool-ask-user
                 name: '@deepseek-ai/dsh-tool-ask-user'
               - id: assistant
@@ -121,7 +121,7 @@
               # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
-                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+                disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
               - id: tool-ask-user
                 name: '@deepseek-ai/dsh-tool-ask-user'
               - id: tool-schedule
@@ -227,7 +227,7 @@
               # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
-                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+                disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
@@ -317,7 +317,7 @@
               # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
-                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+                disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
@@ -484,7 +484,7 @@
               # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
-                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+                disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
@@ -547,6 +547,6 @@
               # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
-                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+                disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
               - id: sentinel-surface
                 name: '@wjj865-code/dsh-orchestrator/sentinel-surface'
