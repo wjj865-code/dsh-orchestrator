@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PROMPT_NAME, PROMPT_ORDER, registerPrompt, renderStatusCard } from '../../src/prompt.ts'
+import { selectMessageTemplate, type MessageTemplateId } from '../../src/communication.ts'
 import type { GuardAgent } from '../../src/guards.ts'
 import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
@@ -82,6 +83,43 @@ test('状态卡：受管角色按 agentId 取并集有效写域，未开启编�
   assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(state, 'orch-executor', 'e-1')).get('有效写域')), ['docs', 'src'])
   assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(state, 'orch-executor', 'e-2')).get('有效写域')), ['src'])
   assert.equal(renderStatusCard({ ...state, active: false }, 'orch-executor', 'e-1'), '')
+})
+
+test('状态卡：五个编排角色按模板目录显示当前回报模板，ROLE_HINT 保留角色默认与流程例外', () => {
+  const roles: ReadonlyArray<[string, MessageTemplateId]> = [
+    ['orch-coordinator', 'delivery-report'],
+    ['orch-explorer', 'exploration-report'],
+    ['orch-planner', 'plan-summary'],
+    ['orch-executor', 'execution-report'],
+    ['orch-verifier', 'verification-report'],
+  ]
+  for (const [preset, expectedId] of roles) {
+    const template = selectMessageTemplate({ preset })
+    assert.equal(template.id, expectedId)
+    const cardFields = fieldsOf(renderStatusCard(active(), preset, `${preset}-1`))
+    const line = cardFields.get('当前回报模板') ?? ''
+    assert.ok(line.includes(template.name), `${preset} 状态卡应显示默认模板名 ${template.name}：${line}`)
+    let last = -1
+    for (const field of template.fields) {
+      const at = line.indexOf(field, last + 1)
+      assert.ok(at > last, `${preset} 状态卡默认模板字段缺失或顺序错误：${line}`)
+      last = at
+    }
+  }
+  const hintOf = (preset: string): string => fieldsOf(renderStatusCard(active(), preset, `${preset}-1`)).get('本角色护栏') ?? ''
+  const coordinatorHint = hintOf('orch-coordinator')
+  for (const name of [
+    selectMessageTemplate({ preset: 'orch-coordinator' }).name,
+    selectMessageTemplate({ stage: 'task' }).name,
+    selectMessageTemplate({ stage: 'progress' }).name,
+  ]) assert.ok(coordinatorHint.includes(name), `协调者护栏缺少模板语义 ${name}`)
+  const executorHint = hintOf('orch-executor')
+  assert.ok(executorHint.includes(selectMessageTemplate({ preset: 'orch-executor' }).name))
+  assert.match(executorHint, /任务指定其他模板以任务为准/)
+  const verifierHint = hintOf('orch-verifier')
+  assert.ok(verifierHint.includes(selectMessageTemplate({ preset: 'orch-verifier' }).name))
+  assert.match(verifierHint, /VERDICT/)
+  assert.match(verifierHint, /danger-full-access/)
 })
 
 test('registerPrompt：注册固定名称/顺序，并按 agent 的 cwd 读取状态文件', () => {
