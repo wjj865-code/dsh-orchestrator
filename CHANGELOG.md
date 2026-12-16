@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0（2026-12-17）—— 官方 Team write_scopes 单一写域（破坏性）
+
+**一句话**：在已发布 v1.15.0（只读子代理专用 `orch_write_report`、五型团队任务卡、八模板可选任务首字段）及上游 v1.13.x 程序工具守卫与 17 键设置等全部改动的基础上，删除插件自存的第二份写域，改以官方 Agent Teams 任务的 `write_scopes` 作为唯一写域数据源与 advisory 重叠提示；运行时强制仍由执行后 Git 后检与授权来源薄层承担。按仓库 SemVer 惯例，删除公开 `orch_mode` `scope`/`writeScopes` 契约与插件持久化写域属于破坏性变更，版本从 1.15.0 升至 **2.0.0**。
+
+**改了什么**：
+
+- **删除重复状态与接口**：`OrchState.writeScopes`、`state.ts` 的 `writeScopeSchema`/`WriteScope`、`orch_mode` 的 `scope` 动作与 `writeScopes` 参数、按 `agentPreset`/`agentId` 发默认范围的旧逻辑全部删除；`orch_mode` 参数改为 strict，旧 `scope` 调用或携带 `writeScopes` 的调用报参数非法。旧 state 文件仍可读，但残留写域被 zod 忽略、下次写入自然丢弃，不双读、不迁移。保留 start/phase/complete/cancel/status、证据门禁/stale、违规 JSONL、root 锁、受保护分支与只读后检。
+- **官方任务只读适配（`src/team.ts`）**：经 `ctx.get('agentTeams')` 调 `isEnabled/listTasks`；仅 `state.active` 且 Team 可用时取 `ownerId === 调用者 && status === 'in_progress'` 的官方任务 `write_scopes` 并集。仅接受官方规范化后的相对 W 根前缀，绝对/盘符/`..`/`.`/空段/反斜杠/非字符串不授权；服务缺失、disabled、异常、未建板、无本人任务一律只读。不写、不缓存官方任务或 warning。
+- **后检与授权来源强制**：`tools/execute` 快照、`tools/post-execute` 判定仍保留；有效写域按每次调用即时读取，`complete`/`release`、owner 变更或完成/取消编排后立即撤权。受管非 Lead 的 `team_task_update` 若为 `claim` 或携带 `write_scopes` 的 `edit`，在 `next()` 前返回 `ORCH_TEAM_WRITE_SCOPE_DENIED`；Lead 仅以官方 `subagents.rootOf(caller) === caller` 确认，无法确认按非 Lead。`list/get/create`、无 `write_scopes` 的 `edit`、`complete/release` 等不误伤，官方工具与 schema 未改，嵌套 `parent` 也不绕过。
+- **`orch_mode` 与状态卡同步**：`start` 要求官方 Team 可用且本 Team 无遗留 `in_progress` 任务，否则不激活（防旧任务授权重启复活）；未 active、Team 不可用/异常 fail-closed。`status`、prompt/状态卡共用同一派生函数，不落第二份写域；受管 status 返回即时 `writablePaths/writeScopes/readOnly/teamAvailable`，协调者 summary 不再含插件写域。执行者护栏提示只改本人 `in_progress` 任务范围、完成/释放即时撤权。
+- **官方 advisory 能力边界（如实保留）**：`write_scopes` 本身不是锁；官方 `writeScopeWarnings` 只在任务 pending/in_progress 时对照其他 in_progress 动态比较，不阻断保存/认领、不授权、不主动推送、不持久化。pending-pending、completed、大小写不同、语义等价/符号链接别名等不保证告警；插件不复制 warnings，只把官方规范化任务写域作为运行时输入并在越界后判失败不回滚。`cordis.patch.yml` 随包 orch-coordinator/executor/verifier persona 的现行流程、`docs/`、`skills/`、`README.md`、`scripts/probe-dsh-bundle.mjs` 已同步新流程与盲区（保留上游 `orch_write_report` 只读报告通道），历史 ROADMAP/旧计划/旧 CHANGELOG 条目不改；告警调用统一经 `src/team.ts` 导出的安全同步 `invoke`，宿主 logger 缺失、缺 `warn` 或抛错时安全吞错，并补行为测试。
+- **测试与度量**：新增 `test/kernel/team-authorization-source.test.ts`（真实 Cordis ToolsService 派发验证前置拒绝/Lead 放行及完整矩阵）、只读官方任务替身与 `team-persona-contract.test.ts`（随包 persona 不再残留旧 scope 文案并保留 `orch_write_report`）；`write-guard/index/prompt/state` 行为测试覆盖动态授权、畸形路径、旧状态忽略、未开启/disabled/异常、start 门禁、撤权、嵌套 parent、官方 schema 删除与 logger 缺 warn/抛错安全降级；上游 `report-writer.test.ts` 的行为断言保留，仅移除其夹具中已删除的 `writeScopes: []` 旧状态字段。最终 `metrics-baseline.json` 按同步 v1.15.0 后实际值收紧：src 23 文件/代码 4191 行（上游基线 4217）、AST 3575（3581）、as 52、? token 320、catch 94（96）、JSON.parse 8（未校验 0）；assertions raw 2205/adjusted 2196（上游 2114/2105，增加）；tests 36 文件/8596 行、docs 1198 行；`state.ts` 两处仍 validated。不新增状态、兼容层或任何写域副本。
+
+**破坏性变更与迁移**：`orch_mode` 不再接受 `scope` 动作或 `writeScopes` 参数，继续调用会被 strict schema 拒绝；`state.json` 不再含 `writeScopes`，旧文件可读但残留字段被忽略且下次写入自然丢弃，没有双读/迁移/兼容层。写域迁移到官方 `team_task_create/edit` 的 `write_scopes`，由 Lead `reassign` 分配给具名执行者；受管非 Lead 的 `claim` 或携带 `write_scopes` 的编辑在工具执行前被拒（`ORCH_TEAM_WRITE_SCOPE_DENIED`）。依赖旧 `scope` 的脚本、提示词或状态读取方需改读官方任务板/受管 `orch_mode status` 的派生 `writablePaths`。
+
+**验证**：2.0.0 最终工作树上 `pnpm test` exit 0（pretest typecheck/build/check:metrics/boundaries/contracts/docs/docrefs 全过，node:test 355/355 pass、0 fail/skip）；`pnpm run probe` exit 0（native-default、`ok:true`、`errors:[]`：保留上游 `orch_write_report` 三只读角色可见性/真实写报告/非法参数拒绝，且协调者 Team 遗留 in_progress 时 start 被拒、真实官方 `team_task_create(write_scopes)`→`reassign`、执行者授权写/越界后检、官方 release/再次 reassign/complete 即时撤权与恢复、B 独立任务/证据/状态隔离、直派 executor worktree 可用）；`pnpm run prepublishOnly`、`pnpm run check:version`（版本口径一致 2.0.0）与 `git diff --check` 通过，发布包不含 `.dsh-orch/` 本地垃圾。真实非 Lead 模型子代理的自授权拒绝由真实 Cordis ToolsService 行为测试覆盖，probe 未自动创建模型子代理，属手工/未覆盖风险。
+
 ## 1.15.0（2026-12-17）—— 团队任务卡、只读报告写盘通道与消息任务引用
 
 **一句话**：在已发布 v1.14.0（团队任务卡与消息任务引用、上游 v1.13.0 程序工具执行层守卫与智能编排 17 键设置组、v1.13.1 直派探索者原生回传通道指引）的基础上，补齐只读子代理专用受限报告写盘通道 `orch_write_report`（仅 explorer/planner/verifier，可写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`）及同目录临时文件+硬链接原子发布加固，并同步模板/persona/技能/文档/探针/测试；官方 `team_task_*` schema、程序工具守卫、Native/PTC 边界、设置面板与全部哨兵/心跳行为不变。

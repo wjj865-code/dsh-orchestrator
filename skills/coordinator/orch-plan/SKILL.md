@@ -1,6 +1,6 @@
 ---
 name: orch-plan
-description: 复杂任务的按需编排规划流程：先判级，只有「先计划」命中才加载；派一个 orch-planner 按 plan-protocol 做机制分析，先给〈计划摘要〉任务（可选 task id）/判断/依据/方案/待定短回报（完整计划草稿是交付物例外），回报后建带 blockedBy 与 writeScopes 的官方任务 DAG（按探索/计划/执行/验收/通用五型任务卡填写原生 subject/description/write_scopes），最后把结论压成决策完备、形式紧凑的短计划并取得批准。
+description: 复杂任务的按需编排规划流程：先判级，只有「先计划」命中才加载；派一个 orch-planner 按 plan-protocol 做机制分析，先给〈计划摘要〉任务（可选 task id）/判断/依据/方案/待定短回报（完整计划草稿是交付物例外），回报后建带 blocked_by 与 write_scopes 的官方任务 DAG（按探索/计划/执行/验收/通用五型任务卡填写原生 subject/description/write_scopes），最后把结论压成决策完备、形式紧凑的短计划并取得批准。
 whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、推远端/发布、写仓库外，或命中两条「先确认」时。只有一份交付、单点、可回退的小改动不要加载本技能，直接派 orch-executor。
 ---
 
@@ -43,10 +43,10 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
    - 把任务拆成粒度清晰的子任务（每个子任务目标单一、可独立验证），通过官方 `team_task_create` 录入任务板：
      - `subject`：简短祈使句标题
      - `description`：按任务类型用对应任务卡纯渲染（`renderTaskCard`）——`explore` 探索任务→探索回报（问题/范围/证据要求/边界，边界可省）；`plan` 计划任务→计划摘要（决策/约束/交付/边界，边界可省）；`execute` 执行任务→执行回报（目标/交付/验收/边界，边界可省）；`verify` 验收任务→验收回报（复核对象/通过标准/复现要求/边界，边界可省）；`general` 通用任务→通用回报（目标/范围/验收/边界，边界可省）。首行 `【<中文卡名>｜回报：<模板名>（<report id>）】`，随后按字段顺序 `字段：值`，空可选整项省略、未知 key 忽略，不校验不截断；持久说明可精炼保留必要验收/边界细节。任务卡首行声明默认回报模板，显式指定其他模板仍优先；派发消息用〈任务单〉并遵守正文尽量≤200字软约束，必要证据可略超
-     - `writeScopes`：官方机器可读相对路径写域——explore/plan/verify 必须 `[]`，execute 非空（如 `["src/auth/","test/auth/"]`），general 有写才填；只是 advisory 非锁，实际授权仍靠 `orch_mode scope`。`blockedBy` 只放原生前置 task id，不写进 description；status/owner/ready/revision 由 Team 板维护，用 claim/release/complete/edit/set_dependencies/reassign/delete 与 `expected_revision` CAS 更新，subject 只写动作开头短标题。职责细节见 orch-execute 任务卡约定
+     - `write_scopes`（工具参数为相对 W 根的路径前缀，如 `["src/auth","test/auth"]`；官方会规范化为无尾 `/`）：官方唯一写域数据源，也是插件运行时授权来源——explore/plan/verify 建议 `[]`，execute 非空，general 有写才填；执行者只能写本人 `in_progress` 任务的范围，完成/释放/改派即时撤销。它仍是 advisory 非锁：官方 `writeScopeWarnings` 只对 pending/in_progress 对照其他 in_progress 动态提示，不阻断、不授权、不主动推送、不持久化；pending-pending、completed、大小写不同等可能不告警，不能把“没有 warning”当授权。`blocked_by` 只放原生前置 task id，不写进 description；status/owner/ready/revision 由 Team 板维护，用 claim/release/complete/edit/set_dependencies/reassign/delete 与 `expected_revision` CAS 更新，subject 只写动作开头短标题。职责细节见 orch-execute 任务卡约定
      - `blockedBy`：有输入/输出先后依赖、或写域重叠的任务填前置任务 ID，串成链；互不依赖且写域不重叠的任务**不要**人为串行
-     - `writeScopes` 与 `blockedBy` 均使用官方原生字段：写域是 advisory 非锁、前置只放 task id；不要把它们或 status/owner/revision 抄进任务卡 description
-   - 任务板是规划声明；运行期执行后后检以当前 worktree W 根的 `.dsh-orch/state.json` 为准。协调者先按 `orch-execute` 用 `workspace_active_branches` 选 base 并 `enter_worktree` 一次进入唯一 W（同一任务图默认只进一次，子代理继承 W 常规无需再 enter/exit；executor 仍保留 worktree 工具可直派切换），再在 W 内调用 `orch_mode({action:"start"})`，把全部任务的写域一次传给 `orch_mode({action:"scope"})`（整表覆盖，路径相对 W 根，按 `agentPreset` 合并或按实际子代理 `agentId` 分组）。
+     - `write_scopes` 与 `blocked_by` 均使用官方原生字段：写域是 advisory 非锁但为插件唯一运行时来源，路径相对 W 根，由 Lead 分配后执行者仅对本人 in_progress 任务范围有授权；前置只放 task id；不要把它们或 status/owner/revision 抄进任务卡 description
+   - 任务板是规划与写域的唯一真源；插件不再有 `state.writeScopes`/`orch_mode scope`，旧 state 残留被忽略。协调者先按 `orch-execute` 用 `workspace_active_branches` 选 base 并 `enter_worktree` 一次进入唯一 W（同一任务图默认只进一次，子代理继承 W 常规无需再 enter/exit；executor 仍保留 worktree 工具可直派切换），确认官方 Team 可用且无遗留 in_progress 后 `orch_mode({action:"start"})`；建任务时把每个任务的相对 W 根 `write_scopes` 写在官方 `team_task_create`/`edit` 上，并由 Lead `reassign` 给具名执行者。受管 non-Lead 不能 `claim` 或携带 `write_scopes` 编辑；执行者只对本人 in_progress 任务范围有授权，完成/释放即撤权。运行时后检仍按当前 W 根的 `state.active` + 官方任务即时判定，未开启/Team 不可用/重启缺一即只读；主分支保护与越界不回滚不变。
    - 分阶段：每阶段可独立回滚、不共享未提交的中间状态；纯重构阶段测试零改动；修 bug 阶段先把失败复现成用例再修。
    - 同一交付内、同一角色和上下文顺手就能做完的相邻改动，合并成一个任务；不要为了并行把它们拆成多个任务各派一个子代理。
    - 长计划与完整证据写进任务 `description`（v1 的落盘处），不另建计划文件。

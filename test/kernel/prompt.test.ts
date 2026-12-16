@@ -7,10 +7,10 @@ import { selectMessageTemplate, type MessageTemplateId } from '../../src/communi
 import type { GuardAgent } from '../../src/guards.ts'
 import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
+import { fakeTeam, teamTask } from '../team-fixtures.ts'
 
 const active = () => ({
   ...defaultState(1), active: true, phase: 'execute' as const,
-  writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }],
   evidence: [
     { command: 'pnpm test', at: 1, exitCode: 1, stale: true },
     { command: 'pnpm run lint', at: 2, exitCode: 0, stale: true },
@@ -26,11 +26,6 @@ const fieldsOf = (card: string): Map<string, string> => new Map(card.split('\n')
   return match === null ? [] : [[(match[1] ?? '').trim(), (match[2] ?? '').trim()] as const]
 }))
 
-const firstNumber = (value: string | undefined): number | undefined => {
-  const match = /\d+/.exec(value ?? '')
-  return match === null ? undefined : Number(match[0])
-}
-
 const evidenceCounts = (value: string | undefined): [number, number] | undefined => {
   const match = /(\d+)[^\d]*新鲜[^\d]*(\d+)[^\d]*失效/.exec(value ?? '')
   return match === null ? undefined : [Number(match[1]), Number(match[2])]
@@ -39,50 +34,60 @@ const evidenceCounts = (value: string | undefined): [number, number] | undefined
 const scopePaths = (value: string | undefined): string[] =>
   (value ?? '').split(/[、,，\s]+/).filter(Boolean).sort()
 
+const callerOf = (preset: string, id = `${preset}-1`, cwd?: string) => ({
+  id, session: { id, header: { agentPreset: preset, ...cwd === undefined ? {} : { cwd } } },
+})
+const ctxWith = (team: ReturnType<typeof fakeTeam>) => asContext({ get: team.services.get })
+
 test('状态卡：未开启编排或未知角色不注入', () => {
-  assert.equal(renderStatusCard(defaultState(1), 'orch-coordinator'), '')
-  assert.equal(renderStatusCard(active(), undefined), '')
-  assert.equal(renderStatusCard(active(), 'standard'), '')
-  assert.equal(renderStatusCard(active(), 'orch-unknown'), '')
+  const ctx = ctxWith(fakeTeam())
+  assert.equal(renderStatusCard(ctx, defaultState(1), 'orch-coordinator', callerOf('orch-coordinator')), '')
+  assert.equal(renderStatusCard(ctx, active(), undefined, callerOf('orch-executor')), '')
+  assert.equal(renderStatusCard(ctx, active(), 'standard', callerOf('standard')), '')
+  assert.equal(renderStatusCard(ctx, active(), 'orch-unknown', callerOf('orch-unknown')), '')
 })
 
-test('状态卡：呈现阶段、写域数量与互异证据数；受管角色带越界不回滚提示，协调者不带', () => {
-  const card = renderStatusCard(active(), 'orch-coordinator')
+test('状态卡：呈现阶段、官方 Team 写域来源与互异证据数；受管角色带越界不回滚提示，协调者不带', () => {
+  const ctx = ctxWith(fakeTeam({ tasks: [teamTask('orch-executor-1', ['src']), teamTask('orch-verifier-1', ['docs'])] }))
+  const card = renderStatusCard(ctx, active(), 'orch-coordinator', callerOf('orch-coordinator'))
   const coordinator = fieldsOf(card)
   assert.equal(coordinator.get('阶段'), 'execute')
-  assert.equal(firstNumber(coordinator.get('写域')), 1)
+  assert.match(coordinator.get('写域') ?? '', /官方 Team/)
   assert.deepEqual(evidenceCounts(coordinator.get('验证证据')), [2, 3])
   assert.equal(coordinator.has('有效写域'), false)
   assert.doesNotMatch(card, /越界[^。\n]*不会回滚/)
 
-  const executor = renderStatusCard(active(), 'orch-executor', 'e-1')
+  const executor = renderStatusCard(ctx, active(), 'orch-executor', callerOf('orch-executor', 'orch-executor-1'))
   const executorFields = fieldsOf(executor)
   assert.equal(executorFields.get('阶段'), 'execute')
   assert.deepEqual(scopePaths(executorFields.get('有效写域')), ['src'])
   assert.match(executor, /越界[^。\n]*不会回滚/)
 
-  const verifier = renderStatusCard(active(), 'orch-verifier', 'v-1')
-  assert.match(fieldsOf(verifier).get('有效写域') ?? '', /只读/)
+  const verifier = renderStatusCard(ctx, active(), 'orch-verifier', callerOf('orch-verifier', 'orch-verifier-1'))
+  assert.deepEqual(scopePaths(fieldsOf(verifier).get('有效写域')), ['docs'])
   assert.match(verifier, /越界[^。\n]*不会回滚/)
 
-  assert.equal(fieldsOf(renderStatusCard(active(), 'orch-planner')).get('阶段'), 'execute')
+  const planner = renderStatusCard(ctx, active(), 'orch-planner', callerOf('orch-planner'))
+  assert.equal(fieldsOf(planner).get('阶段'), 'execute')
+  assert.match(fieldsOf(planner).get('有效写域') ?? '', /只读/)
 
-  const explorer = renderStatusCard(active(), 'orch-explorer')
+  const explorer = renderStatusCard(ctx, active(), 'orch-explorer', callerOf('orch-explorer'))
   assert.match(fieldsOf(explorer).get('有效写域') ?? '', /只读/)
   assert.match(explorer, /越界[^。\n]*不会回滚/)
 })
 
-test('状态卡：受管角色按 agentId 取并集有效写域，未开启编排不注入', () => {
-  const state = {
-    ...active(),
-    writeScopes: [
-      { agentPreset: 'orch-executor', paths: ['src'] },
-      { agentId: 'e-1', paths: ['docs'] },
-    ],
-  }
-  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(state, 'orch-executor', 'e-1')).get('有效写域')), ['docs', 'src'])
-  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(state, 'orch-executor', 'e-2')).get('有效写域')), ['src'])
-  assert.equal(renderStatusCard({ ...state, active: false }, 'orch-executor', 'e-1'), '')
+test('状态卡：有效写域只按官方 task ownerId 与 in_progress 即时派生；未开启编排不注入', () => {
+  const team = fakeTeam({ tasks: [
+    teamTask('e-1', ['src'], 'in_progress', 'task-1'), teamTask('e-1', ['docs'], 'in_progress', 'task-2'),
+    teamTask('e-1', ['ignored'], 'completed', 'task-3'), teamTask('e-2', ['other'], 'in_progress', 'task-4'),
+  ] })
+  const state = active()
+  const e1 = callerOf('orch-executor', 'e-1')
+  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(ctxWith(team), state, 'orch-executor', e1)).get('有效写域')), ['docs', 'src'])
+  assert.match(fieldsOf(renderStatusCard(ctxWith(team), state, 'orch-executor', callerOf('orch-executor', 'e-3'))).get('有效写域') ?? '', /只读/)
+  team.control.tasks = [teamTask('e-2', ['other'], 'in_progress', 'task-4')]
+  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(ctxWith(team), state, 'orch-executor', callerOf('orch-executor', 'e-2'))).get('有效写域')), ['other'])
+  assert.equal(renderStatusCard(ctxWith(team), { ...state, active: false }, 'orch-executor', callerOf('orch-executor', 'e-2')), '')
 })
 
 test('状态卡：五个编排角色按模板目录显示当前回报模板，ROLE_HINT 保留角色默认与流程例外', () => {
@@ -96,7 +101,7 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
   for (const [preset, expectedId] of roles) {
     const template = selectMessageTemplate({ preset })
     assert.equal(template.id, expectedId)
-    const cardFields = fieldsOf(renderStatusCard(active(), preset, `${preset}-1`))
+    const cardFields = fieldsOf(renderStatusCard(ctxWith(fakeTeam()), active(), preset, callerOf(preset)))
     const line = cardFields.get('当前回报模板') ?? ''
     assert.ok(line.includes(template.name), `${preset} 状态卡应显示默认模板名 ${template.name}：${line}`)
     assert.ok(line.startsWith(`${template.name}（任务 / `), `${preset} 状态卡模板首个字段应为可省略任务：${line}`)
@@ -108,7 +113,7 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
       last = at
     }
   }
-  const hintOf = (preset: string): string => fieldsOf(renderStatusCard(active(), preset, `${preset}-1`)).get('本角色护栏') ?? ''
+  const hintOf = (preset: string): string => fieldsOf(renderStatusCard(ctxWith(fakeTeam()), active(), preset, callerOf(preset))).get('本角色护栏') ?? ''
   const coordinatorHint = hintOf('orch-coordinator')
   for (const name of [
     selectMessageTemplate({ preset: 'orch-coordinator' }).name,
@@ -154,27 +159,37 @@ test('registerPrompt：systemPrompt 缺失时只 warn，不抛错', () => {
   assert.match(warnings[0], /systemPrompt/)
 })
 
-test('registerPrompt：状态卡按宿主 workingDirectory 投影读当前 worktree 状态，而不是 session.header.cwd 的主仓状态', () => {
+test('registerPrompt：logger 存在但缺 warn 或 warn 抛错时安全吞错，降级仍不抛', () => {
+  assert.doesNotThrow(() => registerPrompt(asContext({ logger: {} })))
+  assert.doesNotThrow(() => registerPrompt(asContext({ logger: { warn() { throw new Error('logger offline') } } })))
+})
+
+test('registerPrompt：阶段按宿主 workingDirectory 投影读当前 worktree 状态，有效写域由官方 Team 即时读取', () => {
   const main = join(tempDir('orch-prompt-proj-'), 'main')
   mkdirSync(join(main, '.git'), { recursive: true })
   const wt = join(main, '.agents', 'worktrees', 'wt-a')
   mkdirSync(wt, { recursive: true })
   writeFileSync(join(wt, '.git'), 'gitdir: ../../../.git/worktrees/wt-a\n', 'utf8')
   writeStateAt(stateFileForRoot(main), active())
-  writeStateAt(stateFileForRoot(wt), { ...active(), phase: 'verify', writeScopes: [{ agentPreset: 'orch-executor', paths: ['wt-src'] }] })
+  writeStateAt(stateFileForRoot(wt), { ...active(), phase: 'verify' })
   const entries: Array<{ text: (ctx: { agent?: GuardAgent }) => string }> = []
   const agent = { id: 'e-1', session: { id: 'e-1', header: { agentPreset: 'orch-executor', cwd: main } } }
   let projected: string | undefined
+  const team = fakeTeam({ tasks: [teamTask('e-1', ['main-src'])] })
   registerPrompt(asContext({
-    get: (name: string) => name === 'workingDirectory' ? { get: (session: object) => session === agent.session ? projected : undefined } : undefined,
+    get: (name: string) => {
+      if (name === 'workingDirectory') return { get: (session: object) => session === agent.session ? projected : undefined }
+      return team.services.get(name)
+    },
     systemPrompt: { context: (entry: { text: (ctx: { agent?: GuardAgent }) => string }) => { entries.push(entry); return () => {} } },
   }))
   projected = wt
   const projectedFields = fieldsOf(entries[0].text({ agent }))
   assert.equal(projectedFields.get('阶段'), 'verify')
-  assert.deepEqual(scopePaths(projectedFields.get('有效写域')), ['wt-src'])
+  assert.deepEqual(scopePaths(projectedFields.get('有效写域')), ['main-src'])
   projected = undefined
+  team.control.tasks = [teamTask('e-1', ['main-src'], 'completed')]
   const fallbackFields = fieldsOf(entries[0].text({ agent }))
   assert.equal(fallbackFields.get('阶段'), 'execute')
-  assert.deepEqual(scopePaths(fallbackFields.get('有效写域')), ['src'])
+  assert.match(fallbackFields.get('有效写域') ?? '', /只读/)
 })

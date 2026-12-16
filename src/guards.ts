@@ -12,7 +12,8 @@ import {
   evidenceFileForRoot, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
   violationsFileForRoot,
 } from './state.ts'
-import type { Evidence, OrchState, Violation, WriteScope } from './state.ts'
+import type { Evidence, OrchState, Violation } from './state.ts'
+import { invoke, isTeamLead, writableScopesOf } from './team.ts'
 
 export const COORDINATOR_PRESET = 'orch-coordinator'
 export const EXECUTOR_PRESET = 'orch-executor'
@@ -52,25 +53,9 @@ export interface GuardExecution {
   signal?: AbortSignal
 }
 
-export const presetOf = (agent: GuardAgent | undefined): string | undefined => {
-  const value = agent?.session?.header?.agentPreset
-  return typeof value === 'string' && value !== '' ? value : undefined
-}
-
-export const cwdOf = (agent: GuardAgent | undefined): string => {
-  const value = agent?.session?.header?.cwd
-  return typeof value === 'string' && value !== '' ? value : process.cwd()
-}
-
-/** 写域按仓库根登记。保持旧版并集语义：命中的 preset 默认与 agentId 精确条目都生效。 */
-export const effectiveScopes = (state: OrchState, preset: string | undefined, agentId: string | undefined): WriteScope[] =>
-  state.active
-    ? state.writeScopes.filter(scope =>
-      (scope.agentPreset === undefined || scope.agentPreset === preset)
-      && (scope.agentId === undefined || scope.agentId === agentId))
-    : []
-
-export const writablePathsOf = (scopes: readonly WriteScope[]): string[] => [...new Set(scopes.flatMap(scope => scope.paths))]
+const nonEmpty = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined
+export const presetOf = (agent: GuardAgent | undefined): string | undefined => nonEmpty(agent?.session?.header?.agentPreset)
+export const cwdOf = (agent: GuardAgent | undefined): string => nonEmpty(agent?.session?.header?.cwd) ?? process.cwd()
 
 const normalizeCase = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
 const pathWithin = (base: string, target: string): boolean => {
@@ -78,7 +63,7 @@ const pathWithin = (base: string, target: string): boolean => {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 const scopeAllows = (root: string, scopePath: string, relPath: string): boolean =>
-  pathWithin(isAbsolute(scopePath) ? resolve(scopePath) : resolve(root, scopePath), resolve(root, relPath))
+  pathWithin(resolve(root, scopePath), resolve(root, relPath))
 
 const describeError = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -94,9 +79,8 @@ const git: SnapshotGit = (root, args, input) => {
 }
 
 const refsOf = (root: string, runGit: SnapshotGit): { headOid: string | null; mainTip: string | null; masterTip: string | null } => {
-  const result = runGit(root, ['show-ref', '--head', 'refs/heads/main', 'refs/heads/master'])
+  const result = runGit(root, ['show-ref', '--head', 'refs/heads/main', 'refs/heads/master']), refs = new Map<string, string>()
   if (result.status !== 0 && result.status !== 1) throw new Error(`git show-ref 失败：${result.stderr.trim()}`)
-  const refs = new Map<string, string>()
   for (const line of result.stdout.split(/\r?\n/)) {
     const space = line.indexOf(' ')
     if (space <= 0) continue
@@ -131,9 +115,8 @@ export interface RepoSnapshot {
 
 /** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；ignore 命中与插件自身产物目录不计入受管改动。 */
 export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnapshot => {
-  const status = runGit(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all'])
+  const status = runGit(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all']), parsed: Array<{ path: string; header: string }> = []
   if (status.status !== 0) throw new Error(`git status 失败：${status.stderr.trim()}`)
-  const parsed: Array<{ path: string; header: string }> = []
   for (const record of status.stdout.split('\0')) {
     if (record === '') continue
     if (record.startsWith('? ')) { parsed.push({ path: record.slice(2), header: '??' }); continue }
@@ -143,8 +126,7 @@ export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnaps
     if (fields.length <= pathIndex) throw new Error('git status 条目格式异常')
     parsed.push({ path: fields.slice(pathIndex).join(' '), header: fields.slice(0, pathIndex).join(' ') })
   }
-  const candidates = parsed.filter(item => !item.path.split('/').includes(INFRA_DIR))
-  const ignored = new Set<string>()
+  const candidates = parsed.filter(item => !item.path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
   if (candidates.length > 0) {
     const checked = runGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(item => `${item.path}\0`).join(''))
     if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
@@ -178,11 +160,10 @@ interface CallStart {
   readonly statePath: string
   readonly preset: string
   readonly agentId: string | undefined
-  readonly writable: readonly string[]
   readonly protectionOn: boolean
   readonly active: boolean
 }
-type CallOrigin = Omit<CallStart, 'writable' | 'protectionOn' | 'active'>
+type CallOrigin = Omit<CallStart, 'protectionOn' | 'active'>
 
 interface CheckResult {
   readonly changed: boolean
@@ -190,18 +171,16 @@ interface CheckResult {
 }
 
 /** 对比前后快照：受管路径按写域判定；只读时 Git 状态变化也是违规；保护分支只认 main/master。 */
-const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapshot): CheckResult => {
-  const entries: Array<{ path: string; reason: string }> = []
-  const onProtected = start.protectionOn && (isProtectedRef(before.headRef) || isProtectedRef(after.headRef))
-  const add = (path: string, reasons: string[]): void => {
-    if (reasons.length > 0) entries.push({ path, reason: reasons.join(', ') })
-  }
+const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapshot, writable: readonly string[]): CheckResult => {
+  const entries: Array<{ path: string; reason: string }> = [],
+    onProtected = start.protectionOn && (isProtectedRef(before.headRef) || isProtectedRef(after.headRef)),
+    add = (path: string, reasons: string[]): void => { if (reasons.length > 0) entries.push({ path, reason: reasons.join(', ') }) }
   let changed = false
   for (const path of new Set([...before.paths.keys(), ...after.paths.keys()])) {
     if (before.paths.get(path) === after.paths.get(path)) continue
     changed = true
     const reasons: string[] = []
-    if (!start.writable.some(scopePath => scopeAllows(start.root, scopePath, path))) reasons.push('outside-scope')
+    if (!writable.some(scopePath => scopeAllows(start.root, scopePath, path))) reasons.push('outside-scope')
     if (onProtected) reasons.push('protected-branch')
     add(path, reasons)
   }
@@ -210,8 +189,7 @@ const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapsho
     ['index', before.index !== after.index, onProtected],
     ['refs/heads/main', before.mainTip !== after.mainTip, true],
     ['refs/heads/master', before.masterTip !== after.masterTip, true],
-  ]
-  const readonly = start.writable.length === 0
+  ], readonly = writable.length === 0
   for (const [path, fieldChanged, protectedField] of fields) {
     if (!fieldChanged) continue
     changed = true
@@ -246,8 +224,7 @@ const VERIFY_PATTERNS: readonly RegExp[] = [
 /** 验证命令正则只用于识别证据，不用于拦截；只认成功的前台 Shell 结果（真实 exitCode 0、未超时、未中止）。 */
 const verificationOf = (exec: ToolDispatchExecution, result: ToolExecutionResult | undefined, preset: string): string | undefined => {
   if ((preset !== EXECUTOR_PRESET && preset !== VERIFIER_PRESET) || (exec.name !== 'bash' && exec.name !== 'pwsh')) return undefined
-  const args = exec.arguments !== null && typeof exec.arguments === 'object' ? exec.arguments as Record<string, unknown> : undefined
-  const command = args?.command
+  const args = exec.arguments !== null && typeof exec.arguments === 'object' ? exec.arguments as Record<string, unknown> : undefined, command = args?.command
   if (args?.run_in_background === true || typeof command !== 'string' || !VERIFY_PATTERNS.some(pattern => pattern.test(command))) return undefined
   if (result === undefined || result.isError) return undefined
   const value = result.value
@@ -274,11 +251,11 @@ const failureResult = (message: string, info?: ToolErrorInfo): ToolExecutionResu
 const statusText = (result: ToolExecutionResult | undefined): string =>
   result === undefined ? '异常（原始错误保留在上方）' : result.isError ? '失败（原始输出保留在上方）' : '成功（原始输出保留在上方）'
 
-const formatViolation = (start: CallStart, entries: CheckResult['entries'], result: ToolExecutionResult | undefined): string => [
+const formatViolation = (start: CallStart, entries: CheckResult['entries'], result: ToolExecutionResult | undefined, writable: readonly string[]): string => [
   '【编排写域后检】发现越界改动：工具已执行，改动未回滚。',
   `原工具结果：${statusText(result)}。`,
   `角色：${start.preset}${start.agentId === undefined ? '' : `（${start.agentId}）`}。`,
-  `有效写域：${start.writable.length === 0 ? '只读（无有效写域）' : start.writable.join('、')}。`,
+  `有效写域：${writable.length === 0 ? '只读（无有效写域）' : writable.join('、')}。`,
   `违规清单（${entries.length} 项）：`,
   ...entries.map(entry => `- ${entry.path}：${entry.reason}`),
   '已记录违规（state.violations 与 .dsh-orch/violations.jsonl）；旧验证证据已作废，请改回越界改动后重新验证。',
@@ -306,16 +283,14 @@ const invalidate = (target: Pick<CallStart, 'stateRoot' | 'statePath'>, warn: (m
 const commitOutcome = (
   start: CallStart, check: CheckResult, now: number, verifiedCommand: string | undefined, warn: (message: string) => void,
 ): void => {
-  const latest = readStateAt(start.statePath)
-  const invalidated = check.changed || check.entries.length > 0
+  const latest = readStateAt(start.statePath), invalidated = check.changed || check.entries.length > 0
   let next = invalidated
     ? { ...latest, evidence: staleAll(latest.evidence), lastWriteAt: now }
     : latest
   const added: Evidence | undefined = verifiedCommand !== undefined && !invalidated && latest.active && start.active
     ? { command: verifiedCommand, at: now, exitCode: 0, stale: false } : undefined
   if (added !== undefined) next = { ...next, evidence: [...next.evidence, added].slice(-MAX_EVIDENCE) }
-  const agent = start.agentId === undefined ? start.preset : `${start.preset}（${start.agentId}）`
-  const violations: Violation[] = [...new Set(check.entries.map(entry => entry.reason))].map(reason => ({
+  const agent = start.agentId === undefined ? start.preset : `${start.preset}（${start.agentId}）`, violations: Violation[] = [...new Set(check.entries.map(entry => entry.reason))].map(reason => ({
     time: now, agent, reason, paths: check.entries.filter(entry => entry.reason === reason).map(entry => entry.path),
   }))
   if (violations.length > 0) next = { ...next, violations: [...next.violations, ...violations].slice(-MAX_VIOLATIONS) }
@@ -333,27 +308,27 @@ interface WriteGuardOptions { readonly protectDefaultBranch?: () => boolean }
 
 const originOf = (ctx: Context, exec: ToolDispatchExecution, preset: string): CallOrigin => {
   const cwd = workingDirectoryOf(ctx, exec.agent) ?? cwdOf(exec.agent)
-  const root = findRepoRoot(cwd)
-  const stateRoot = findStateRoot(cwd)
-  const id = exec.agent?.id
-  return { root, stateRoot, statePath: stateFileForRoot(stateRoot), preset, agentId: typeof id === 'string' && id !== '' ? id : undefined }
+  return {
+    root: findRepoRoot(cwd), stateRoot: findStateRoot(cwd), statePath: stateFileForRoot(findStateRoot(cwd)),
+    preset, agentId: nonEmpty(exec.agent?.id),
+  }
 }
 
-const startOf = (origin: CallOrigin, options: WriteGuardOptions): CallStart => {
-  const state = readStateAt(origin.statePath)
-  const protect = options.protectDefaultBranch?.() ?? true
-  return {
-    ...origin, active: state.active, writable: writablePathsOf(effectiveScopes(state, origin.preset, origin.agentId)),
-    protectionOn: protect,
-  }
+const startOf = (origin: CallOrigin, options: WriteGuardOptions): CallStart => ({
+  ...origin, active: readStateAt(origin.statePath).active, protectionOn: options.protectDefaultBranch?.() ?? true,
+})
+
+/** 授权来源薄层：写域只能由 Lead 经官方板分配，受管非 Lead 不得自行 claim 或改写 write_scopes。 */
+const selfGrantAction = (raw: unknown): unknown => {
+  if (raw === null || typeof raw !== 'object') return undefined
+  const action: unknown = Reflect.get(raw, 'action')
+  return action === 'claim' || action === 'edit' && Object.hasOwn(raw, 'write_scopes') ? action : undefined
 }
 
 /** worktree 导航策略：协调者只进一次、活动编排期间不得退出；任何角色 enter/create 前先确保全局 ignore。 */
 const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution): Promise<ToolExecutionResult | undefined> => {
   if (!WORKTREE_NAV_TOOLS.has(exec.name)) return undefined
-  const preset = presetOf(exec.agent)
-  const cwd = workingDirectoryOf(ctx, exec.agent) ?? cwdOf(exec.agent)
-  const root = findRepoRoot(cwd)
+  const preset = presetOf(exec.agent), cwd = workingDirectoryOf(ctx, exec.agent) ?? cwdOf(exec.agent), root = findRepoRoot(cwd)
   if (preset === COORDINATOR_PRESET) {
     if (WORKTREE_ENTER_TOOLS.has(exec.name) && isLinkedWorktreeRoot(root)) {
       return failureResult(
@@ -386,16 +361,12 @@ const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution): 
  * 每个真实检出根一条 promise 队列，不同 worktree 并行；返回后由 ctx 生命周期销毁监听。
  */
 export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}): void {
-  const locks = new Map<string, Promise<void>>()
-  const receipts = new WeakMap<ToolExecution, Receipt>()
-  const warn = (message: string): void => { try { ctx.logger?.warn?.(`orchestrator write-guard: ${message}`) } catch { /* 忽略 */ } }
+  const locks = new Map<string, Promise<void>>(), receipts = new WeakMap<ToolExecution, Receipt>(),
+    warn = (message: string): void => { invoke(ctx.logger, 'warn', `orchestrator write-guard: ${message}`) }
 
   const withRootLock = async <T>(root: string, work: () => Promise<T>): Promise<T> => {
-    const key = process.platform === 'win32' ? root.toLowerCase() : root
-    const previous = locks.get(key) ?? Promise.resolve()
-    let release: () => void = () => {}
-    const gate = new Promise<void>(resolveGate => { release = resolveGate })
-    const tail = previous.then(() => gate)
+    const key = process.platform === 'win32' ? root.toLowerCase() : root, previous = locks.get(key) ?? Promise.resolve()
+    let release: () => void = () => {}, gate = new Promise<void>(resolveGate => { release = resolveGate }), tail = previous.then(() => gate)
     locks.set(key, tail)
     await previous.catch(() => undefined)
     try { return await work() } finally {
@@ -420,8 +391,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         invalidate(start, warn)
         return failureResult(`编排后检不可用（工具未执行）：before 快照失败：${describeError(error)}`, UNAVAILABLE_INFO)
       }
-      let result: ToolExecutionResult | undefined
-      let thrown: unknown
+      let result: ToolExecutionResult | undefined, thrown: unknown
       try { result = await next() } catch (error) { thrown = error }
       const original = (): ToolExecutionResult => result ?? failureResult(`工具异常：${describeError(thrown)}`)
       let after: RepoSnapshot
@@ -430,8 +400,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         receipts.set(exec, { kind: 'unavailable', text: formatUnavailable(`after 快照失败：${describeError(error)}`, result) })
         return original()
       }
-      const verified = verificationOf(exec, result, start.preset)
-      const check = checkChanges(start, before, after)
+      const verified = verificationOf(exec, result, start.preset), writable = writableScopesOf(ctx, readStateAt(start.statePath), exec.agent), check = checkChanges(start, before, after, writable)
       try { commitOutcome(start, check, Date.now(), verified, warn) } catch (error) {
         warn(`后检状态提交失败：${describeError(error)}`)
         invalidate(start, warn)
@@ -439,7 +408,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         return original()
       }
       if (check.entries.length > 0) {
-        receipts.set(exec, { kind: 'violation', text: formatViolation(start, check.entries, result) })
+        receipts.set(exec, { kind: 'violation', text: formatViolation(start, check.entries, result, writable) })
         return original()
       }
       if (thrown !== undefined) throw thrown
@@ -453,6 +422,13 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
       return failureResult(
         `【编排权限】受限预设 ${preset} 不得直接调用程序执行工具 ${exec.name}；程序执行仅允许 orch-executor。`,
         PROGRAM_TOOL_DENIED_INFO,
+      )
+    }
+    const deniedAction = preset !== undefined && isManagedPreset(preset) && exec.name === 'team_task_update' ? selfGrantAction(exec.arguments) : undefined
+    if (deniedAction !== undefined && !isTeamLead(ctx, exec.agent)) {
+      return failureResult(
+        `【编排授权】受管子代理（${preset}）不得通过 team_task_update 的 ${String(deniedAction)} 自行认领任务或修改 write_scopes；写域只能由 Team Lead 通过官方任务板分配，无法确认 Lead 身份时按非 Lead 拒绝。`,
+        { name: 'OrchestratorTeamWriteScopeDenied', code: 'ORCH_TEAM_WRITE_SCOPE_DENIED' },
       )
     }
     const navigation = await worktreeNavigationOf(ctx, exec)
