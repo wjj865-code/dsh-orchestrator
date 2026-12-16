@@ -7,18 +7,18 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 19,
-    "totalLines": 4373,
-    "codeLines": 3870,
-    "commentLines": 138,
-    "blankLines": 365,
-    "astStatements": 3319
+    "files": 20,
+    "totalLines": 4465,
+    "codeLines": 3950,
+    "commentLines": 141,
+    "blankLines": 374,
+    "astStatements": 3357
   },
   "type": {
     "asExpressions": 52,
-    "asConst": 9,
-    "questionTokens": 301,
-    "conditionalExpressions": 198,
+    "asConst": 10,
+    "questionTokens": 307,
+    "conditionalExpressions": 201,
     "catchClauses": 85,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -127,7 +127,7 @@
     {
       "file": "src/assistant.ts",
       "name": "name",
-      "line": 12,
+      "line": 13,
       "kind": "value"
     },
     {
@@ -258,8 +258,8 @@
     }
   ],
   "assertions": {
-    "raw": 1894,
-    "adjusted": 1885,
+    "raw": 1972,
+    "adjusted": 1963,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -267,11 +267,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 32,
-    "lines": 7477
+    "files": 33,
+    "lines": 7699
   },
   "docs": {
     "files": 11,
-    "lines": 1198
+    "lines": 1200
   }
 }

@@ -42,7 +42,7 @@ whenToUse: 判为「先确认」（需求给的是现象、多方案代价不同
 
 ## 决策记录（三栏）
 
-拷问结束必须产出一张表，并把结论写入 `team_task_create` 的 `description` 与派发给 `orch-executor` / `orch-verifier` 的 prompt 中，别让子代理再猜一遍；写入任务板 `description` 时按结论/改动/验证/风险四字段组织，决策记录作为范围、约束与风险的依据保留：
+拷问结束必须产出一张表，并把结论写入 `team_task_create` 的 `description` 与派发给 `orch-executor` / `orch-verifier` 的 prompt 中，别让子代理再猜一遍；写入任务板 `description` 与派发 prompt 时按〈任务单〉模板目标/范围/验收/边界组织（可附决策表），决策记录作为范围、验收与边界的依据保留：
 
 | 决策点 | 你定的 | 影响 / 后续动作 |
 |---|---|---|
@@ -56,7 +56,7 @@ whenToUse: 判为「先确认」（需求给的是现象、多方案代价不同
 
 - **直答 / 直接做 不 grill**：能直接答就答；单点可回退的改动直接做，只在回复里写一句「我的理解：…」。
 - **先确认**：先 Grill，通常 1–2 问就够；最后用 `ask_user_question` **一次**汇总「我的理解 + 决策记录」请求确认，确认后才派发。
-- **先计划**：Grill 的结论写进 `team_task_create` 的 description（按四字段组织）与 planner 的 prompt，再走 orch-plan；计划批准仍然**必须用户拍板**，grill 不替代它。
+- **先计划**：Grill 的结论写进 `team_task_create` 的 description（按〈任务单〉模板组织）与 planner 的 prompt，再走 orch-plan；计划批准仍然**必须用户拍板**，grill 不替代它。
 - **执行期不 grill**：开工后只处理四类堵塞项（验收不可达 / 需要新授权 / 子代理卡住 / 事实查不到）；用户追加需求先评估，动范围或验收先确认，不可逆或推翻已交付结论先拍板。
 - **禁止反复确认**：同一需求只确认一轮；用户已拍板的点不再问，答案变化时先说明影响再重新确认。
 
