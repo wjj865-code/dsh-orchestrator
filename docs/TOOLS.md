@@ -31,7 +31,7 @@
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `assistant_list_workspaces` | — | 返回已登记工作区的 `{ id, title, path }`，最多 100 条 |
-| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`；另有纯只读 `orch-explorer` 与保留的直派 `orch-executor`）；`isolation?`（仅新建 `orch-coordinator` 或 `orch-executor`：`{ name, from? }`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；新建协调者时把准确的 `enter_worktree({ name, from? })` 前置块放最前（先进入、再 `orch_mode start`、再任何工作）、正文随后；新建执行者时正文开头、隔离要求居中；最后固定附向助理会话汇报的要求 |
+| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`；另有纯只读 `orch-explorer` 与保留的直派 `orch-executor`）；`isolation?`（仅新建 `orch-coordinator` 或 `orch-executor`：`{ name, from? }`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；新建协调者时把准确的 `enter_worktree({ name, from? })` 前置块放最前（先进入、再 `orch_mode start`、再任何工作）、正文随后；新建执行者时正文开头、隔离要求居中；最后固定附向助理会话按四字段（结论/改动/验证/风险）回报的要求，正文尽量≤200字，超长详细版由执行者落盘并只引用相对路径（见[四字段沟通约定](ARCHITECTURE.md#四字段沟通约定)） |
 
 新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`，不再有 `worktree` 字段。宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。入参用 zod 可辨识联合校验：复用、新建写会话、新建只读会话三种形态互斥，`agent_preset` 只能是白名单值，互斥参数、未知字段（含旧 `worktree_branch` / `base_branch`）直接由 zod 报错并列出允许值。
 
@@ -39,7 +39,7 @@
 
 `workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话；`workspace_active_branches` 不在任何 deny 名单，六个预设都可见。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设的 `preset-tools` deny 名单原样保留：写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`wait_agent`、`orch_mode` 与 `team_task_*`；协调者的 `&readOnlyDeny` 名单也原样保留（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`），协调者与执行者都挂官方 `tool-worktree`。四个受管子代理共用窄名单 `&managedRootDeny`，只遮根作用域里的 `exec_command` / `write_stdin` / `terminal_*` / `user_terminal_*` / `cua_run_code` / `wait_agent` / `working_directory` / `plugin_manager`，不遮 `read` / `bash` / `pwsh`，也不遮执行者自己挂载的 worktree 工具；`run_code` 是平台保留传输，不能 deny。只读三角色在挂载层关闭 `write`/`edit`/`apply_patch`（见下表），executor 保留写工具与 `tool-fs` 全开及 worktree 工具。工具数量与名单由 `test/platform/cordis-patch-yaml.test.ts` 锁定，真机由 `pnpm run probe` 复核。
 
-协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
+协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 按四字段（结论/改动/验证/风险）向发起任务的助理会话回报：结论一句话结果或判断，改动写实际改动、关键文件及分支/worktree 路径，验证写实际命令、退出码与关键输出，风险写未覆盖/未决项（没有则省略整行），不复述过程。正文尽量≤200字，命令/路径/退出码/短证据按原样保留、证据需要可略超；这只是提示约定，不校验、不截断、不新增协议或服务，投递链路不变。超长详细版由有写权限的 executor 写成当前 W 根下 `.dsh-orch/reports/<slug>.md`，消息只留短结论与相对路径；详见[四字段沟通约定](ARCHITECTURE.md#四字段沟通约定)。
 
 ## 各角色工具面
 
@@ -62,7 +62,9 @@
 | `skill` | ✓ | — | ✓ | ✓ | — | `dsh-tool-skill` |
 | `todo` | — | — | — | ✓ | — | `dsh-tool-todo`（四个受管子代理都不挂 `tool-jobs`，无 `job_*` 与后台 Shell） |
 
-协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`。默认流程协调者先 `workspace_active_branches` 选 base 再 `enter_worktree` 一次进入唯一 W，活动编排期间 exit 被拒，complete/cancel 后放行；协调者已在 linked W 时二次 enter/create 被拒。执行者同样保留官方 worktree 工具，常规由协调者派发时继承同一 W 无需再 enter/exit，助理直派时可用 `isolation` 要求执行者自己进入/切换；任何角色 enter/create 前都先 ensure 全局 ignore。探索者、计划者与验收者不挂 `write`/`edit`/`apply_patch`（仅 `read` + `glob`/`grep` + 平台 Shell 探索/验证），Shell 写入、未知/新工具与 `run_code` 仍由执行后后检兜底；它们不是安全沙箱，空写域后写不允许，动态只读由后检覆盖。执行者始终保留写文件工具与 Shell，写权限由 `active` + `orch_mode scope` 授权并在执行后判定，越界不回滚。主分支保护始终对受管子代理生效（仅 `protectDefaultBranch: false` 关闭）。`read`/`glob`/`grep` 白名单跳过快照/锁；其余默认后检。`working_directory` 对协调者与四个受管子代理都遮掉，避免会话 cwd 漂移。
+协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`。默认流程协调者先 `workspace_active_branches` 选 base 再 `enter_worktree` 一次进入唯一 W，活动编排期间 exit 被拒，complete/cancel 后放行；协调者已在 linked W 时二次 enter/create 被拒。执行者同样保留官方 worktree 工具，常规由协调者派发时继承同一 W 无需再 enter/exit，助理直派时可用 `isolation` 要求执行者自己进入/切换；任何角色 enter/create 前都先 ensure 全局 ignore。探索者、计划者与验收者不挂 `write`/`edit`/`apply_patch`（仅 `read` + `glob`/`grep` + 平台 Shell 探索/验证），Shell 写入与未知/新工具仍由执行后后检兜底（只读三角色保留平台 Shell 用于探索与验证，写边界仍靠后检而非前置阻止）；它们不是安全沙箱，空写域后写不允许，动态只读由后检覆盖。执行者始终保留写文件工具与 Shell，写权限由 `active` + `orch_mode scope` 授权并在执行后判定，越界不回滚。主分支保护始终对受管子代理生效（仅 `protectDefaultBranch: false` 关闭）。`read`/`glob`/`grep` 白名单跳过快照/锁；其余默认后检。`working_directory` 对协调者与四个受管子代理都遮掉，避免会话 cwd 漂移。
+
+**PTC 入口边界（0.3+）**：`run_code` 是官方 `@deepseek-ai/dsh-tool-registry-ptc` 的唯一程序入口，不是 `cua_run_code`；`preset-tools` 的 `restrict` 永远不能命名或 deny 它，所以不能靠 deny 名单禁用。assistant/coordinator/explorer/planner/verifier 五个受限预设各显式挂一条官方 `@deepseek-ai/dsh-tool-registry-native`（id `tool-registry-native`；`disabled: !!js` 仅在宿主可解析该包时启用，0.2.x 无此注册表时条件禁用、保留原兼容），最近 native 根使模型直接面不再提供 `run_code`。coordinator/assistant 仍无 Shell；explorer/planner/verifier 仍保留平台 Shell（`pwsh`/`bash`）用于只读探索与验证，禁的是 PTC 程序入口而不是取消 Shell，其后检非阻止的局限不变。executor 有意不挂该行、继承宿主根：native 默认保留直接写/Shell，外层 unscoped PTC 根时直接面仅 `run_code`，overlay 实测其 `read`/`write` 绑定调用成功、保留执行能力；其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，Shell/worktree 等绑定未逐项实调）。
 
 ## 官方 Team 板工具
 
@@ -70,7 +72,7 @@
 
 | 工具 | 用途 |
 |---|---|
-| `team_task_create` | 建任务：`subject` / `description` / `blockedBy` / `writeScopes` 等 |
+| `team_task_create` | 建任务：`subject` / `description` / `blockedBy` / `writeScopes` 等；`description` 是持久任务说明，用结论/改动/验证/风险四字段组织（结论=交付结果/目标；改动=写域、涉及文件/交付物/约束；验证=验收标准与必须实际运行的命令；风险=依赖/前置阻塞/边界禁止/已知风险），可保留必要验收与写域细节、可较长，不丢约束；派发消息仍遵守正文尽量≤200字软约束 |
 | `team_task_update` | 改状态、认领、完成；带 `expectedRevision` 时做 CAS |
 | `team_task_list` / `team_task_get` | 读任务板与单任务 |
 
@@ -80,11 +82,13 @@
 
 | 预设 | 技能目录 | 技能 |
 |---|---|---|
-| 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-plan`（按需计划与计划预算）、`orch-execute`（回报格式）、`orch-verify`（按需复核）、`plan-protocol` |
+| 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-memory`（记忆查询、写入与清理）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、派发硬规则、任务 description 与回报格式）、`orch-verify`（按需复核）、`plan-protocol` |
 | 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
-| 执行者 | `skills/worker` | `karpathy-guidelines`、`refactor` |
+| 执行者 | `skills/worker` | `executor-protocol`（写域、隔离、真实自测、四字段结算与长报告落盘）、`karpathy-guidelines`、`refactor` |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
+
+六个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 无技能，分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 与 verifier 不挂技能，只读检索/证据分级或只读验收的核心自含 persona。
 
 ## 旧工具
 

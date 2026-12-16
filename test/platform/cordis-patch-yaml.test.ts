@@ -6,7 +6,7 @@
 // 再断言 preset-tools 的 deny 名单、六个静态预设的工具面与 deny 锚点复用。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { evaluate, interpolate } from '@deepseek-ai/cordis-plugin-loader'
@@ -304,7 +304,7 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
     'wait_agent', 'working_directory', 'plugin_manager',
   ])
   const assistant = presetPlugins('orch-assistant-preset')
-  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-ask-user', 'assistant', 'preset-tools'])
+  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-registry-native', 'tool-ask-user', 'assistant', 'preset-tools'])
   const assistantTools = pluginById(assistant, 'preset-tools')
   assert.ok(assistantTools !== undefined, '助理缺 preset-tools')
   assert.deepEqual(listOf(childOf(assistantTools, 'config') as YamlRow, 'deny'), [
@@ -320,6 +320,51 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
     }
   }
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
+})
+
+test('PTC 边界：五个受限预设各恰挂一条官方 native 根并条件兼容 0.2.x，执行者有意继承宿主根', () => {
+  const NATIVE_NAME = '@deepseek-ai/dsh-tool-registry-native'
+  const restricted = ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset']
+  const root = tempDir('orch-native-root-')
+  try {
+    const resolvableBase = pathToFileURL(join(root, 'host', 'cordis.patch.yml')).href
+    const unresolvableBase = pathToFileURL(join(root, 'missing', 'cordis.patch.yml')).href
+    const stub = join(root, 'host', 'node_modules', '@deepseek-ai', 'dsh-tool-registry-native')
+    mkdirSync(stub, { recursive: true })
+    mkdirSync(join(root, 'missing'), { recursive: true })
+    writeFileSync(join(stub, 'package.json'), JSON.stringify({ name: NATIVE_NAME, version: '0.0.0-stub', main: 'index.js' }))
+    writeFileSync(join(stub, 'index.js'), 'export const name = "native-tool-registry"\n')
+    for (const preset of restricted) {
+      const plugins = presetPlugins(preset)
+      const nativeRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-registry-native')
+      assert.equal(nativeRows.length, 1, `${preset} 必须恰有一条 id 为 tool-registry-native 的行`)
+      assert.equal(plugins.filter(row => childOf(row, 'name')?.text === `name: '${NATIVE_NAME}'`).length, 1, `${preset} 必须恰挂一条 ${NATIVE_NAME}`)
+      const row = nativeRows[0] as YamlRow
+      assert.equal(childOf(row, 'name')?.text, `name: '${NATIVE_NAME}'`, `${preset} native 根 name 不符`)
+      assert.equal(childOf(row, 'config'), undefined, `${preset} native 根行无需配置`)
+      const expr = jsScalarOf(row, 'disabled').__jsExpr
+      const disabledAt = (baseUrl: string): boolean => Boolean(evaluate({ process, baseUrl }, expr))
+      assert.equal(disabledAt(resolvableBase), false, `${preset} 宿主提供 native 注册表时必须 enabled`)
+      assert.equal(disabledAt(unresolvableBase), true, `${preset} 0.2.x 缺 native 注册表时必须条件禁用`)
+      const presetTools = pluginById(plugins, 'preset-tools')
+      assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
+      const deny = listOf(childOf(presetTools, 'config') as YamlRow, 'deny')
+      for (const reserved of ['run_code', 'tool-registry-native']) {
+        assert.equal(deny.includes(reserved), false, `${preset} 不得靠 deny 名单遮 ${reserved}`)
+      }
+      assert.equal(pluginById(plugins, 'tool-registry-ptc'), undefined, `${preset} 不挂 PTC 根`)
+    }
+    const executor = presetPlugins('orch-executor-preset')
+    assert.equal(pluginById(executor, 'tool-registry-native'), undefined, '执行者有意不挂 native 根，继承宿主根保留脚本执行')
+    assert.equal(executor.some(row => childOf(row, 'name')?.text === `name: '${NATIVE_NAME}'`), false, '执行者不挂 native 根行')
+    assert.equal(pluginById(executor, 'tool-registry-ptc'), undefined, '执行者不强制挂 PTC 根')
+    const executorTools = pluginById(executor, 'preset-tools')
+    assert.ok(executorTools !== undefined, '执行者缺 preset-tools')
+    assert.equal(listOf(childOf(executorTools, 'config') as YamlRow, 'deny').includes('run_code'), false, '执行者 deny 不得点名 run_code')
+    assert.equal(rowsWhereId('preset-tools').length, 6, '六份 preset-tools deny 行保持不变')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('自动记忆插入行经本包包装入口加载上游：已有实例或模块不可解析时跳过（缺失不致命）', () => {

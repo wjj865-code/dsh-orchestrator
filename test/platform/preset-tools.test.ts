@@ -300,9 +300,10 @@ test('0.3.0：allow 只保留名单内全局工具、隐藏名单外全局工具
   assert.deepEqual(ctx.visible(), ['bash', 'glob', 'read', 'task_create'])
 })
 
-test('0.3.0：平台 restrict 拒绝 allow 含 run_code；插件传给平台前已剔除它，run_code 因不在名单内隐藏，撤销后恢复', () => {
+test('0.3.0：平台 restrict 拒绝 allow 含 run_code，插件传给平台前剔除它；假宿主按 allow 隐藏 run_code 只验证不改名过滤，不是 PTC 禁用证据', () => {
   const ctx = makeCtx(['read', 'run_code', 'bash'], false)
   // 假宿主与平台一致：原始 allow 含保留入口 run_code 会抛错，preset-tools 必须先过滤再下发。
+  // 真实 PTC 根下 run_code 是唯一程序入口，预设层 restrict 不能命名也不能隐藏它；禁用靠受限预设显式挂 native 根，见 cordis-patch-yaml 的 PTC 边界用例与 probe。
   assert.throws(() => ctx.tools.restrict({ allow: ['run_code'] }), /run_code/)
   assert.throws(() => ctx.tools.restrict({ allow: ['read', 'run_code'] }), /run_code/)
   assert.deepEqual(ctx.visible(), ['bash', 'read', 'run_code'])

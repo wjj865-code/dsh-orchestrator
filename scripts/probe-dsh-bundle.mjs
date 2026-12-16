@@ -8,7 +8,8 @@
 //      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell、无任务板/orch_mode
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）与 skills/planner（plan-protocol）
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor
+//      - PTC 边界（默认 native 宿主）：五受限预设（assistant/coordinator/explorer/planner/verifier）显式挂 native 根后模型直接面不含 run_code，仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口）；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 根工具 workspace_active_branches：六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
 //      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell；只读三角色挂载层不含 write/edit/apply_patch，
@@ -24,7 +25,8 @@
 //        A 复验后 complete 通过并保留违规历史、exit_worktree 退回主仓；B 仍保持自己的 scope/evidence，随后以自己的新鲜证据 complete 通过
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
-// 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build]
+// 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build] [--ptc-root]
+// --ptc-root 是可选轻量 PTC overlay 回归：仅在隔离临时 DSH_HOME/HOME 下用 --patch 关闭 unscoped native、启用 unscoped PTC，验证五受限预设仍走本地 native 根而无 run_code，executor 继承 unscoped PTC 直接用 run_code 执行只读/写绑定，内置 ptc 预设仍可见 run_code；不跑默认全量生命周期。
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -37,6 +39,7 @@ const REPO_ROOT = resolve(__dirname, '..')
 const ARGS = new Set(process.argv.slice(2))
 const KEEP_TEMP = ARGS.has('--keep-temp')
 const SKIP_BUILD = ARGS.has('--skip-build')
+const PTC_ROOT = ARGS.has('--ptc-root')
 
 const DSH_BIN = process.env.DSH_CLI_PATH
   ?? (process.platform === 'win32'
@@ -201,9 +204,10 @@ export function apply(ctx) {
   const resultFile = ${JSON.stringify(resultFile)}
   const targetRepo = ${JSON.stringify(targetRepo)}
   const globalIgnoreFile = ${JSON.stringify(runtimeIgnoreFile)}
+  const PTC_ROOT_MODE = ${PTC_ROOT}
 
   const run = async () => {
-    const report = { ok: false, errors: [], presets: [], checks: {} }
+    const report = { ok: false, mode: PTC_ROOT_MODE ? 'ptc-root-overlay' : 'native-default', errors: [], presets: [], checks: {} }
     if (fixtureError !== null) report.errors.push(fixtureError)
     try {
       // A. 检查 6 个静态 Preset 是否由 cordis:group 原子挂载
@@ -301,6 +305,61 @@ export function apply(ctx) {
       }
       const isViolation = r => r?.isError === true && codeOf(r) === 'ORCH_WRITE_VIOLATION'
 
+      if (PTC_ROOT_MODE) {
+        // 可选轻量 PTC overlay：外层 unscoped native 已关、unscoped PTC 已开（见外层 --patch）。
+        // 五受限预设必须靠自己挂的 native 根挡住继承来的 PTC；executor 有意继承 PTC 根并保留执行能力。
+        step('PTC overlay: inspecting restricted presets, executor and built-in ptc control')
+        const restrictedIds = ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-verifier']
+        const restrictedInspected = {}
+        for (const presetId of restrictedIds) restrictedInspected[presetId] = await inspectPreset(presetId)
+        const executorOverlay = await inspectPreset('orch-executor')
+        const ptcControlOverlay = await inspectPreset('ptc')
+        const requiredByRestricted = {
+          'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator'],
+          'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
+          'orch-explorer': ['read', 'glob', 'grep', shellName],
+          'orch-planner': ['read', 'glob', 'grep', shellName],
+          'orch-verifier': ['read', 'glob', 'grep', shellName],
+        }
+        const restrictedSummary = {}
+        for (const presetId of restrictedIds) {
+          const inspected = restrictedInspected[presetId]
+          const hasRunCode = inspected.toolNames.includes('run_code')
+          const missingOriginal = requiredByRestricted[presetId].filter(name => !inspected.toolNames.includes(name))
+          restrictedSummary[presetId] = { hasRunCode, missingOriginal, toolNames: inspected.toolNames }
+          if (hasRunCode) report.errors.push('ptc overlay leaked run_code to restricted preset ' + presetId + ': ' + JSON.stringify(inspected.toolNames))
+          if (missingOriginal.length > 0) report.errors.push('ptc overlay restricted preset lost native tools ' + presetId + ': ' + missingOriginal.join(', '))
+        }
+        const executorRunCode = executorOverlay.toolNames.includes('run_code')
+        const executorOnlyRunCode = executorOverlay.toolNames.length === 1 && executorRunCode
+        if (!executorRunCode) report.errors.push('ptc overlay executor did not inherit run_code: ' + JSON.stringify(executorOverlay.toolNames))
+        if (!executorOnlyRunCode) report.errors.push('ptc overlay executor direct face should be run_code only: ' + JSON.stringify(executorOverlay.toolNames))
+        const controlRunCode = ptcControlOverlay.toolNames.includes('run_code')
+        if (!controlRunCode) report.errors.push('ptc overlay built-in ptc preset missing run_code: ' + JSON.stringify(ptcControlOverlay.toolNames))
+        const overlayProgram = 'const before = await tools.read({ file_path: "README.md" }); const wrote = await tools.write({ file_path: ".dsh-orch/ptc-overlay-probe.txt", content: "ptc-overlay-ok" }); const after = await tools.read({ file_path: ".dsh-orch/ptc-overlay-probe.txt" }); inspect(before, wrote, after)'
+        let overlayRun
+        try {
+          overlayRun = await execOne(executorOverlay.agent, 'run_code', 'probe-ptc-overlay-run', { code: overlayProgram, description: '调用只读与写绑定验证 PTC 执行能力' })
+        } catch (err) {
+          report.errors.push('ptc overlay run_code threw: ' + String(err?.stack ?? err))
+        }
+        const overlayText = JSON.stringify(overlayRun ?? null)
+        const overlayArtifact = join(targetRepo, '.dsh-orch', 'ptc-overlay-probe.txt')
+        const overlayArtifactOk = existsSync(overlayArtifact) && readFileSync(overlayArtifact, 'utf8').includes('ptc-overlay-ok')
+        const overlayRunOk = overlayRun?.isError === false && overlayText.includes('ptc-overlay-ok') && overlayText.includes('# target-repo')
+        report.checks.ptcOverlay = {
+          restricted: restrictedSummary,
+          executor: { toolNames: executorOverlay.toolNames, hasRunCode: executorRunCode, onlyRunCode: executorOnlyRunCode },
+          control: { toolNames: ptcControlOverlay.toolNames, hasRunCode: controlRunCode },
+          program: { isError: overlayRun?.isError ?? null, artifactOk: overlayArtifactOk, text: overlayText.slice(0, 1600) },
+        }
+        if (!overlayArtifactOk) report.errors.push('ptc overlay write binding did not create artifact: ' + overlayArtifact)
+        if (!overlayRunOk) report.errors.push('ptc overlay run_code read/write binding program failed: ' + overlayText.slice(0, 1800))
+        report.ok = report.errors.length === 0
+        step('done ok=' + report.ok)
+        return
+      }
+
       // B. 校验 orch-coordinator
       const coord = await inspectPreset('orch-coordinator')
       const coordHasWriteOrShell = coord.toolNames.some(n =>
@@ -314,7 +373,7 @@ export function apply(ctx) {
       const hasWaitAgent = coord.toolNames.includes('wait_agent')
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
       const coordLeakedRootTools = leakedRootTools(coord.toolNames)
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me', 'plan-protocol']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const MEMORY_TOOLS = ['memory_search', 'memory_read', 'memory_write', 'memory_list', 'memory_delete', 'memory_prune']
       const missingMemoryTools = MEMORY_TOOLS.filter(name => !coord.toolNames.includes(name))
@@ -486,10 +545,36 @@ export function apply(ctx) {
       const plannerMissingSkills = ['plan-protocol'].filter(s => !planner.skillNames.includes(s))
       report.checks.planner.missingSkills = plannerMissingSkills
       if (plannerMissingSkills.length > 0) report.errors.push('missing planner skills: ' + plannerMissingSkills.join(', '))
-      const workerSkillsExpected = ['karpathy-guidelines', 'refactor']
+      const workerSkillsExpected = ['karpathy-guidelines', 'refactor', 'executor-protocol']
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
+      // PTC 边界（默认 native 宿主）：五受限预设显式挂 native 根后直接面无 run_code，且原有工具面不丢；
+      // executor 默认 native 不要求出现 run_code；内置 ptc 预设的 run_code 作为观察器正控制，排除负断言空命题。
+      const PTC_RESTRICTED = [
+        ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator']],
+        ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
+        ['explorer', explorer, ['read', 'glob', 'grep', shellName]],
+        ['planner', planner, ['read', 'glob', 'grep', shellName]],
+        ['verifier', verifier, ['read', 'glob', 'grep', shellName]],
+      ]
+      const ptcRestricted = {}
+      for (const [role, inspected, requiredTools] of PTC_RESTRICTED) {
+        const hasRunCode = inspected.toolNames.includes('run_code')
+        const missingOriginal = requiredTools.filter(name => !inspected.toolNames.includes(name))
+        ptcRestricted[role] = { hasRunCode, missingOriginal, toolNames: inspected.toolNames }
+        if (hasRunCode) report.errors.push(role + ' exposes PTC run_code on native root: ' + JSON.stringify(inspected.toolNames))
+        if (missingOriginal.length > 0) report.errors.push(role + ' lost original tools on native root: ' + missingOriginal.join(', '))
+      }
+      const ptcControl = await inspectPreset('ptc')
+      const ptcControlHasRunCode = ptcControl.toolNames.includes('run_code')
+      report.checks.ptc = {
+        mode: 'native-default',
+        restricted: ptcRestricted,
+        executorRunCode: executor.toolNames.includes('run_code'),
+        control: { toolNames: ptcControl.toolNames, hasRunCode: ptcControlHasRunCode },
+      }
+      if (!ptcControlHasRunCode) report.errors.push('built-in ptc control preset does not expose run_code; PTC observer may be blind: ' + JSON.stringify(ptcControl.toolNames))
       // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认；导航工具挂协调者与执行者。
       const worktreeTool = coord.toolNames.includes('enter_worktree')
         ? 'enter_worktree'
@@ -903,9 +988,14 @@ export function apply(ctx) {
 }
 `, 'utf8')
 
-  writeFileSync(probePatchPath, `- insert:\n    - id: dsh-bundle-probe-runner\n      name: ${JSON.stringify(pathToFileURL(probeJsPath).href)}\n`, 'utf8')
+  const ptcRootOverlay = PTC_ROOT
+    ? '- id: tool-registry-native\n  disabled: true\n- id: tool-registry-ptc\n  disabled: false\n'
+    : ''
+  writeFileSync(probePatchPath, `- insert:\n    - id: dsh-bundle-probe-runner\n      name: ${JSON.stringify(pathToFileURL(probeJsPath).href)}\n${ptcRootOverlay}`, 'utf8')
 
-  log('[probe-dsh-bundle] 3/5 启动真实 dsh web 运行探针断言...')
+  log(PTC_ROOT
+    ? '[probe-dsh-bundle] 3/5 启动真实 dsh web（PTC overlay：unscoped native disabled / unscoped PTC enabled）运行轻量断言...'
+    : '[probe-dsh-bundle] 3/5 启动真实 dsh web 运行探针断言...')
   const webEnv = {
     ...env,
     HOME: runtimeHome,
@@ -976,9 +1066,13 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
-  assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
+  if (!PTC_ROOT) {
+    const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
+    assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
+    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
+  } else {
+    console.log('[probe-dsh-bundle] PASS (ptc-root overlay): 单次装卸、五受限预设靠本地 native 根屏蔽 PTC run_code 且保留原工具面、executor 继承 unscoped PTC 的 run_code 并实际调用只读/写绑定、内置 ptc 正控制全部真机通过。')
+  }
 } finally {
   cleanup()
 }

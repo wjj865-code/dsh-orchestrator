@@ -13,9 +13,9 @@ import type { OrchState } from './state.ts'
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, ...MANAGED_PRESETS])
 
 const ROLE_HINT: Record<string, string> = {
-  [COORDINATOR_PRESET]: '禁止写文件/Shell；开工先用 workspace_active_branches 选 base、enter_worktree 进入唯一 worktree，再 orch_mode start/scope；常规子代理继承你的 worktree 无需再进入/退出（直派 executor 保留 worktree 工具）；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；计划/汇报先结论、只留改变决策的信息，报告落 .dsh-orch/reports/；验收先看证据，高风险或自证不足才派 orch-verifier。',
-  [EXECUTOR_PRESET]: '协调者已进入的工作目录由你继承时直接在其中工作（常规无需再 enter/exit；直派任务按 isolation 要求用官方 worktree 工具切换）；只改分配的 writeScopes；回报结论+改动+验证输出+未决项，报告落 .dsh-orch/reports/。',
-  [VERIFIER_PRESET]: '只读复查改动面与直接依赖；验证必须发生在最后一次写入之后；报告先给 PASS 或 FAIL（环境阻塞标 ENV-BLOCKED），再列证据。',
+  [COORDINATOR_PRESET]: '禁止写文件/Shell；开工先用 workspace_active_branches 选 base、enter_worktree 进入唯一 worktree，再 orch_mode start/scope；常规子代理继承你的 worktree 无需再进入/退出（直派 executor 保留 worktree 工具）；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；派任务用结论/改动/验证/风险四字段约定（目标/写域或只读/通过标准与必跑验收/隔离与约束），续派与回报要求同用四字段、正文尽量≤200字；回报、向用户总结只留改变决策的信息，长细节由执行者写 .dsh-orch/reports/<slug>.md，你只引用相对路径并按需 present，自己不写盘；验收先看证据，高风险或自证不足才派 orch-verifier。',
+  [EXECUTOR_PRESET]: '协调者已进入的工作目录由你继承时直接在其中工作（常规无需再 enter/exit；直派任务按 isolation 要求用官方 worktree 工具切换）；只改分配的 writeScopes；结算与所有回报按结论、改动、验证、风险四字段，正文尽量≤200字；改动写实际改动、关键文件及分支与 worktree 路径，验证写实际命令、退出码与关键输出，有验证动作必须写，无风险省略风险行；超长时你先把详细版写到当前 worktree 根下 .dsh-orch/reports/<slug>.md，消息只给四字段短结论并引用该相对路径。',
+  [VERIFIER_PRESET]: '只读复查改动面与直接依赖，不写盘；验证必须发生在最后一次写入之后；回报按结论、改动、验证、风险四字段，结论写 VERDICT: PASS、FAIL 或 ENV-BLOCKED 并给一句话判断，证据放验证，阻塞项带 file:line、未覆盖项放风险，无风险省略风险行；正文尽量≤200字，但完整独立验收报告是交付物例外可超出、保留完整证据；纯只读可省改动。',
 }
 
 export function renderStatusCard(state: OrchState, preset: string | undefined, agentId?: string): string {

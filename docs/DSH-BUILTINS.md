@@ -53,6 +53,7 @@ sequenceDiagram
   1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell，挂 `tool-worktree`；executor 也挂 `tool-worktree` 且 `tool-fs` 全开；只读三角色 `tool-fs` 仅 `read: true`）。
   2. 继承与按 Agent 下发：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`workspace_active_branches`、`memory_*`；终端类与插件管理类是否在根注册取决于宿主版本与组合——当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，不能从安装目录存在源码推定当前根注册）；`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 用 `AgentToolRegistry` 按 Agent 下发——根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）根及其后代子代理都可见，preset 的 `deny` 仍可遮掉（助理行就显式 deny 了 `team_task_*`）。`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
   3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库 `preset-tools.ts` 只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补）；实现里另保留 `allow`（兼容旧 profile 与探针）和 `keep`（仅声明与审计，当前没有预设配置它），名单收敛在 `cordis.patch.yml` 的两个 YAML 锚点：`&readOnlyDeny` 只给协调者（原完整遮罩，顺带遮掉同预设 `subagent-control` 的 `wait_agent`）；`&managedRootDeny` 给四个受管子代理共用，只遮根作用域外部工具（`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`），不遮自己挂的 `read`/Shell/`tool-worktree` 工具，也不含任何写文件工具名；只读三角色写文件工具在挂载层关闭，executor 保留完整写文件和 worktree 能力。
+- PTC / native 根：`ctx.tools.setRoot()` 按调用 scope 登记工具根，`selectBaseRoot` 选最近根；`@deepseek-ai/dsh-tool-registry-native` 的 `apply` 只在挂载 scope 安装 `NativeToolRegistry`，`@deepseek-ai/dsh-tool-registry-ptc` 是只直接暴露 `run_code` 的 PTC 根（native 根注册表从 0.3.0-alpha.1 起才有；0.2.x 走旧 executor 机制）。本插件 assistant/coordinator/explorer/planner/verifier 五受限预设各条件挂 native 根，executor 有意继承宿主根；`run_code` 是平台保留的 PTC 程序入口，`restrict` 不能命名或 deny 它。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
 - 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、按角色复用对应 deny 锚点（协调者 `&readOnlyDeny`；四个受管子代理 `&managedRootDeny`）、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。
 
@@ -201,7 +202,7 @@ sequenceDiagram
 | 包 | 在本仓库的用途 | 关键配置 / 产出 |
 |---|---|---|
 | `@deepseek-ai/dsh-agent-preset` | 声明 6 个静态预设 | `config.id/plugins/name/description/order`；见 `cordis.patch.yml` |
-| `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只写角色边界与流程路由，不复制技能正文 |
+| `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只留核心决策、安全不变量与流程路由，细节下放随包技能或工具 description（assistant 无技能，细则在 `src/assistant.ts` 工具描述与 schema），不复制技能正文 |
 | `@deepseek-ai/dsh-agent-instructions` | 读取 `AGENTS.md` 等指令 | `maxBytes: 65536` |
 | `@deepseek-ai/dsh-time-context` | 时间上下文 | 无配置 |
 | `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；只读三角色只开 `read`，executor 全开；Shell/未知工具仍靠执行后后检 |
