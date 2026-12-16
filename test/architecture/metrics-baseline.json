@@ -7,19 +7,19 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 23,
-    "totalLines": 4906,
-    "codeLines": 4334,
-    "commentLines": 155,
-    "blankLines": 417,
-    "astStatements": 3693
+    "files": 24,
+    "totalLines": 4887,
+    "codeLines": 4308,
+    "commentLines": 159,
+    "blankLines": 420,
+    "astStatements": 3687
   },
   "type": {
     "asExpressions": 53,
     "asConst": 11,
     "questionTokens": 326,
     "conditionalExpressions": 215,
-    "catchClauses": 97,
+    "catchClauses": 95,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 3,
@@ -84,13 +84,13 @@
       },
       {
         "file": "src/state.ts",
-        "line": 111,
+        "line": 100,
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       },
       {
         "file": "src/state.ts",
-        "line": 126,
+        "line": 115,
         "classification": "validated",
         "reason": "peekStateAt 由 zod stateSchema.safeParse 校验，失败返回 undefined 且不改名不写盘"
       }
@@ -258,8 +258,8 @@
     }
   ],
   "assertions": {
-    "raw": 2225,
-    "adjusted": 2216,
+    "raw": 2316,
+    "adjusted": 2307,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -267,11 +267,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 34,
-    "lines": 8468
+    "files": 36,
+    "lines": 8953
   },
   "docs": {
     "files": 11,
-    "lines": 1200
+    "lines": 1199
   }
 }

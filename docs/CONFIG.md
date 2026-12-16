@@ -48,17 +48,17 @@
 
 | 路径 | 内容 |
 |---|---|
-| `<当前检出根>/.dsh-orch/state.json` | `active` / `phase` / `writeScopes` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；旧文件里的 `requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不再更新/返回/参与判定 |
+| `<当前检出根>/.dsh-orch/state.json` | `active` / `phase` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；不再含写域。旧文件里的 `writeScopes` 读取时忽略、下次写入丢弃；`requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不更新/返回/参与判定 |
 | `<当前检出根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
 | `<当前检出根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
 | `<当前检出根>/.dsh-orch/reports/sentinel-*.md` / `heartbeat-*.md` | 哨兵达标提醒的独占报告与心跳催办的本地证据报告（`wx` 不覆盖；报告写失败时心跳仍发无路径短提醒） |
 | `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本：助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账 |
 | `$DSH_HOME/state/orchestrator/sentinel-state.json` | 哨兵私有运行态：审视限频/退避/类别窗口/指纹与每目标可选 `heartbeat` 锚点（原子写，损坏回默认；旧版本无 `heartbeat` 仍可读） |
 
-- 状态根是当前检出根：主仓与每个 linked worktree 各一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态。`orch_mode` 写动作（start/phase/scope/complete）只允许在 linked worktree 根执行；`status` 任意目录只读可用，`cancel` 任意目录可用作旧主仓 active 清理出口。
+- 状态根是当前检出根：主仓与每个 linked worktree 各一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态。`orch_mode` 写动作（start/phase/complete）只允许在 linked worktree 根执行，`scope` 已删除；`status` 任意目录只读可用，`cancel` 任意目录可用作旧主仓 active 清理出口。
 - 原子写（`.tmp` + rename）；损坏文件改名为 `state.json.corrupt-<时间戳>` 后回落默认值。
 - 全局 git ignore 由插件在任何角色 enter/create 与 W 内 orch_mode 写动作前幂等补齐 `.agents/` 与 `.dsh-orch/`（优先 `core.excludesfile` 最后非空值、相对路径按目标检出根解析，否则 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、保留原格式、不改 git 配置键、不改仓库 `.gitignore`，同进程单飞；失败则拒绝进入/start 且不写状态，不静默退回本地 ignore）。`.dsh-orch` 下的路径由后检无条件豁免；`status`/`cancel`/`read`/`glob`/`grep` 不 ensure。
-- `violations` 上限 50 条，超过丢最旧；`start` / `complete` / `cancel` 都保留历史。`writeScopes[].paths` 为空数组表示只读；非空项相对目标检出根或为绝对路径。`start` 与 `complete` 都会清空写域，`active=false` 时受管子代理一律只读。
+- `violations` 上限 50 条，超过丢最旧；`start` / `complete` / `cancel` 都保留历史。写域不在状态文件：只读官方 Team 任务上 `ownerId===调用者 id && status==='in_progress'` 的 `write_scopes` 并集，仅接受官方规范化相对 W 根前缀，畸形/绝对/`..` 不授权。`state.active=false`、Team disabled/缺失/异常、无本人 in_progress 任务或空写域一律只读；`complete`/`release` 或 owner 变更后即时撤权。重启需官方 Lead 日志恢复任务且插件 state 恢复 `active=true`，缺一只读；`start` 要求 Team 可用且无遗留 in_progress，避免旧授权复活。
 - 旧版 SQLite/台账/日志数据不被读取或删除；同目录下本版只使用 `workspace/`（指挥舱，`src/cabin.ts`）、`logs/`（`preset-tools` 审计）与 `sentinel-bindings.jsonl`/`sentinel-state.json`（哨兵/心跳）。
 
 ## 已删除的配置
