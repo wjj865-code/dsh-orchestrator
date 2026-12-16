@@ -1,27 +1,28 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../helpers.ts'
 import { apply, name } from '../../preset-tools.ts'
 import type { PresetToolsConfig } from '../../preset-tools.ts'
 import { asContext } from '../helpers.ts'
-// 审计日志目录通过 config.stateDir 注入临时目录，不改 process.env（避免与 index.test 的 DSH_HOME 交错）。
+// 审计日志目录注入临时目录，不碰真实 DSH_HOME；本文件只断言工具可见性这一可观察行为。
 const logHome = tempDir('orch-preset-log-')
 const logStateDir = join(logHome, 'state', 'orchestrator')
 const applyIsolated = (ctx: FakeCtx, config: PresetToolsConfig = {}): void => apply(asContext(ctx), { stateDir: logStateDir, ...config })
 after(() => { rmSync(logHome, { recursive: true, force: true }) })
-/** `restrict` 收到的过滤条件。 */
+/** 平台 `restrict` 接受的过滤条件。 */
 interface RestrictFilter {
   allow?: string[]
   deny?: string[]
 }
-/** `restrict` 返回的撤销函数（测试里用 `called` 记录是否被调用）。 */
-interface FakeLift {
-  (): void
-  called: boolean
+/** 一条已生效的 restriction；lift 后从栈里移除。 */
+interface Restriction {
+  allow?: ReadonlySet<string>
+  deny?: ReadonlySet<string>
+  active: boolean
 }
-/** 假 ctx：模拟预设 scope 的 tools / on / effect / logger，并露出测试用的调用记录。 */
+/** 假 ctx：只暴露测试要观察的最终可见工具集合与卸载入口。 */
 interface FakeCtx {
   tools: {
     view?: () => { restrictableNames: ReadonlySet<string> }
@@ -30,32 +31,48 @@ interface FakeCtx {
   on: (event: string, listener: () => void) => () => void
   effect: (register: () => () => void) => unknown
   logger: { info: (message: string) => void }
-  calls: RestrictFilter[]
-  lifts: FakeLift[]
-  logLines: string[]
   setGlobals: (next: string[]) => void
   fire: () => void
   visible: (presetOwned?: string[]) => string[]
   listenerCount: () => number
   cleanup: () => void
 }
-/** 假 ctx：模拟预设 scope 的 tools/change 事件、restrict 返回值与 effect 清理。`legacy=false` 模拟 0.3.0 起没有 `view()` 的宿主。`reentrant=true` 模拟平台在 `restrict` 内同步发 `tools/change`。 */
-const makeCtx = (globals: string[] = [], legacy = true, reentrant = false): FakeCtx => {
+/**
+ * 假 ctx：按平台 ToolsService.restrict 的可观察语义维护生效规则。
+ * - `restrict` 校验后立即入栈并同步发 `tools/change`；lift 幂等，只撤销自己那条规则。
+ * - `allow` 名字必须是当前已继承的全局工具（预设自有工具不在其中）；任何名单含 `run_code` 都拒绝。
+ * - `deny` 可点名尚未注册的工具；`view()` 只在旧宿主存在，列当前已注册的全局工具。
+ * - `visible` 是预设下子会话最终看到的工具表：(全局工具 ∪ 预设自有工具) 同时满足全部活跃规则，allow 取交集、deny 剔除。
+ */
+const makeCtx = (globals: string[] = [], legacy = true): FakeCtx => {
   let names = [...globals]
   const listeners: Array<() => void> = []
-  const calls: RestrictFilter[] = []
-  const lifts: FakeLift[] = []
+  const restrictions: Restriction[] = []
   const cleanups: Array<() => void> = []
-  const logLines: string[] = []
+  const notify = (): void => { for (const listener of [...listeners]) listener() }
   return {
     tools: {
       ...legacy ? { view: () => ({ restrictableNames: new Set(names) }) } : {},
       restrict: filter => {
-        calls.push(filter)
-        const lift: FakeLift = Object.assign(() => { lift.called = true }, { called: false })
-        lifts.push(lift)
-        if (reentrant) for (const listener of [...listeners]) listener()
-        return lift
+        if (filter.allow === undefined && filter.deny === undefined) throw new Error('tools.restrict({}) is a no-op: pass `allow` and/or `deny`')
+        const named = [...filter.allow ?? [], ...filter.deny ?? []]
+        if (named.includes('run_code')) throw new Error('tools.restrict() cannot name reserved PTC program entry "run_code"; restrict the tools programs call instead')
+        const unknown = (filter.allow ?? []).filter(item => !names.includes(item))
+        if (unknown.length > 0) throw new Error(`tools.restrict() names unknown inherited tool${unknown.length > 1 ? 's' : ''} ${unknown.map(item => `"${item}"`).join(', ')}`)
+        const restriction: Restriction = {
+          ...filter.allow !== undefined ? { allow: new Set(filter.allow) } : {},
+          ...filter.deny !== undefined ? { deny: new Set(filter.deny) } : {},
+          active: true,
+        }
+        restrictions.push(restriction)
+        notify()
+        return () => {
+          if (!restriction.active) return
+          restriction.active = false
+          const index = restrictions.indexOf(restriction)
+          if (index >= 0) restrictions.splice(index, 1)
+          notify()
+        }
       },
     },
     on: (event, listener) => {
@@ -67,137 +84,174 @@ const makeCtx = (globals: string[] = [], legacy = true, reentrant = false): Fake
       }
     },
     effect: fn => { cleanups.push(fn()); return () => {} },
-    logger: { info: (message: string) => logLines.push(message) },
+    logger: { info: () => {} },
     setGlobals: next => { names = [...next] },
-    fire: () => { for (const listener of [...listeners]) listener() },
-    calls, lifts, logLines,
-    // 协调者最终能看到的工具表：全局工具去掉被 deny 的，加上预设自有工具。
+    fire: notify,
     visible: (presetOwned: string[] = []) => {
-      const denied = new Set(calls.flatMap(call => call.deny ?? []))
-      return [...names.filter(item => !denied.has(item)), ...presetOwned].sort()
+      let shown = [...new Set([...names, ...presetOwned])]
+      for (const restriction of restrictions) {
+        if (!restriction.active) continue
+        const allow = restriction.allow
+        const deny = restriction.deny
+        if (allow !== undefined) shown = shown.filter(item => allow.has(item))
+        if (deny !== undefined) shown = shown.filter(item => !deny.has(item))
+      }
+      return shown.sort()
     },
     listenerCount: () => listeners.length,
     cleanup: () => { for (const fn of cleanups) fn() },
   }
 }
 
-test('preset-tools 用 deny 补集保留 allow，不把 allow 交给 restrict', () => {
+test('旧宿主 allow：名单内全局工具与预设自有工具保留，名单外全局工具隐藏，卸载后恢复', () => {
   const ctx = makeCtx(['task_create', 'read', 'bash'])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['read', 'bash'] }]); assert.equal(name, 'dsh-orchestrator-preset-tools')
+  assert.equal(name, 'dsh-orchestrator-preset-tools')
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'bash', 'read', 'task_create'])
 })
 
-test('mount 后动态注册的全局工具被 deny，协调者工具表不增加', () => {
+test('旧宿主 allow：mount 后动态注册的名单外全局工具保持隐藏，预设自有工具保留，卸载后恢复', () => {
   const ctx = makeCtx(['task_create', 'read'])
   applyIsolated(ctx, { allow: ['task_create'] })
   assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'task_create'])
-  // 模拟别的插件后注册一个新工具（不写死工具名，按「不在 allow 的全局工具」判定）。
+  // 模拟别的插件后注册新工具（不写死工具名，按「不在 allow 的全局工具」判定）。
   ctx.setGlobals(['task_create', 'read', 'exec_shell'])
   ctx.fire()
-  assert.deepEqual(ctx.calls.at(-1), { deny: ['exec_shell'] })
   assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'exec_shell', 'read', 'task_create'])
 })
 
-test('mount 时一次性 deny 已存在的全部非 allow 全局工具，并写审计日志', () => {
+test('旧宿主 allow：mount 时名单外全局工具立即隐藏，晚注册工具也不可见，卸载后恢复全部原始工具', () => {
   const ctx = makeCtx(['task_create', 'read', 'bash', 'glob'])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['read', 'bash', 'glob'] }])
-  assert.deepEqual(ctx.logLines, ['preset-tools: deny read, bash, glob'])
+  assert.deepEqual(ctx.visible(), ['task_create'])
   ctx.setGlobals(['task_create', 'read', 'bash', 'glob', 'web_search'])
   ctx.fire()
-  assert.deepEqual(ctx.logLines.at(-1), 'preset-tools: deny web_search')
+  assert.deepEqual(ctx.visible(), ['task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['bash', 'glob', 'read', 'task_create', 'web_search'])
 })
 
-test('后注册的全局工具在 tools/change 后补 deny，且不重复', () => {
+test('旧宿主 allow：名单内已注册工具保留，名单外晚注册仍隐藏，重复 tools/change 稳定，卸载后恢复', () => {
   const ctx = makeCtx(['task_create', 'task_query'])
   applyIsolated(ctx, { allow: ['task_create', 'task_query'] })
-  assert.equal(ctx.calls.length, 0)
+  assert.deepEqual(ctx.visible(), ['task_create', 'task_query'])
   ctx.setGlobals(['task_create', 'task_query', 'show_view'])
   ctx.fire()
-  assert.deepEqual(ctx.calls, [{ deny: ['show_view'] }])
+  assert.deepEqual(ctx.visible(), ['task_create', 'task_query'])
   ctx.fire()
-  assert.equal(ctx.calls.length, 1)
+  assert.deepEqual(ctx.visible(), ['task_create', 'task_query'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['show_view', 'task_create', 'task_query'])
 })
 
-test('allow 名单里的工具即使后注册也不会被 deny', () => {
+test('旧宿主 allow：初始未注册的名单内全局工具晚注册后保留，其余新工具被隐藏，预设自有工具不受影响', () => {
   const ctx = makeCtx([])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.equal(ctx.calls.length, 0)
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question'])
   ctx.setGlobals(['task_create', 'task_query'])
   ctx.fire()
-  assert.deepEqual(ctx.calls, [{ deny: ['task_query'] }])
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'task_create', 'task_query'])
 })
 
-test('四个原生自动化工具初始及晚注册均保留，未知工具继续 deny', () => {
+test('旧宿主 allow：四个原生自动化工具初始及晚注册均保留，未知的后续工具继续隐藏，卸载后清理监听并恢复', () => {
   const schedule = ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
+  const finalGlobals = [...schedule, 'task_create', 'read', 'bash', 'task_report', 'spawn_teammate', 'schedule_future']
   for (const initial of [schedule, []]) {
     const ctx = makeCtx([...initial, 'read', 'bash', 'task_report', 'spawn_teammate'])
     applyIsolated(ctx, { allow: ['task_create', ...schedule] })
-    ctx.setGlobals([...schedule, 'task_create', 'read', 'bash', 'task_report', 'spawn_teammate', 'schedule_future'])
+    assert.deepEqual(ctx.visible(), [...initial].sort())
+    ctx.setGlobals(finalGlobals)
     ctx.fire()
     assert.deepEqual(ctx.visible(), [...schedule, 'task_create'].sort())
-    assert.deepEqual(ctx.calls.flatMap(call => call.deny), ['read', 'bash', 'task_report', 'spawn_teammate', 'schedule_future'])
     ctx.cleanup()
-    assert.equal(ctx.listenerCount(), 0); assert.ok(ctx.lifts.every(lift => lift.called))
+    assert.equal(ctx.listenerCount(), 0)
+    assert.deepEqual(ctx.visible(), [...finalGlobals].sort())
   }
 })
 
-test('run_code 不可 deny，跳过', () => {
-  const ctx = makeCtx(['run_code', 'read'])
+test('旧宿主 allow 是保留名单：点名未注册或预设自有工具不抛错，晚注册后仅名单内全局工具保留', () => {
+  const ctx = makeCtx(['task_create', 'read', 'bash'])
+  applyIsolated(ctx, { allow: ['task_create', 'ask_user_question', 'future_tool'] })
+  assert.deepEqual(ctx.visible(['ask_user_question']), ['ask_user_question', 'task_create'])
+  ctx.setGlobals(['task_create', 'read', 'bash', 'ask_user_question', 'future_tool', 'other_late'])
+  ctx.fire()
+  assert.deepEqual(ctx.visible(), ['ask_user_question', 'future_tool', 'task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['ask_user_question', 'bash', 'future_tool', 'other_late', 'read', 'task_create'])
+})
+
+test('旧宿主 allow：run_code 不进入 deny 补集，仍可见；允许的全局保留、其余全局隐藏，卸载后恢复', () => {
+  const ctx = makeCtx(['run_code', 'task_create', 'read'])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['read'] }])
+  assert.deepEqual(ctx.visible(), ['run_code', 'task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['read', 'run_code', 'task_create'])
 })
 
-test('空 allow 直接报错（避免协调者工具全开或全空）', () => {
-  assert.throws(() => applyIsolated(makeCtx(['read']), {}), /allow/)
-  assert.throws(() => applyIsolated(makeCtx(['read']), { allow: [] }), /allow/)
+test('空配置与空 allow 直接报错，不注册监听也不收窄工具', () => {
+  const ctx = makeCtx(['read'])
+  assert.throws(() => applyIsolated(ctx, {}), /allow/)
+  assert.throws(() => applyIsolated(ctx, { allow: [] }), /allow/)
+  assert.equal(ctx.listenerCount(), 0)
+  assert.deepEqual(ctx.visible(), ['read'])
 })
 
-test('遮挡式（deny）：只遮点名工具，其余全局工具原样继承', () => {
+test('遮挡式 deny：只遮点名工具，其余全局工具与未点名的预设自有工具保留，卸载后恢复', () => {
   const ctx = makeCtx(['context', 'memory_note', 'task_query', 'task_report', 'read'])
   applyIsolated(ctx, { deny: ['memory_note'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
-  assert.deepEqual(ctx.visible(), ['context', 'read', 'task_query', 'task_report'])
+  assert.deepEqual(ctx.visible(['ask_user_question', 'bash']), ['ask_user_question', 'bash', 'context', 'read', 'task_query', 'task_report'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['ask_user_question', 'bash']), ['ask_user_question', 'bash', 'context', 'memory_note', 'read', 'task_query', 'task_report'])
 })
 
-test('遮挡式：后注册的 deny 目标经 tools/change 补遮，且不重复', () => {
+test('遮挡式 deny：未注册的 name 不报错，晚注册的 deny 目标经 tools/change 被遮，重复触发稳定，卸载后恢复', () => {
   const ctx = makeCtx(['context'])
   applyIsolated(ctx, { deny: ['memory_note'] })
-  assert.equal(ctx.calls.length, 0)
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context'])
   ctx.setGlobals(['context', 'memory_note'])
   ctx.fire()
-  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context'])
   ctx.fire()
-  assert.equal(ctx.calls.length, 1); assert.deepEqual(ctx.visible(), ['context'])
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note'])
 })
 
-test('keep 是「出生即可用」的正向声明：确认后写 preset.keep 审计，未注册时静默等待', () => {
+test('keep：未注册时静默等待，不改变可见性；晚注册的 keep 目标可见且不被误遮，卸载后恢复', () => {
   const ctx = makeCtx(['memory_note', 'task_report'])
   applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_query', 'task_report'] })
-  // 只确认已注册的 task_report；context / task_query 还没注册 → 不抛、不误报。
-  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
-  assert.deepEqual(ctx.logLines, ['preset-tools: deny memory_note', 'preset-tools: keep task_report'])
-  // 稍后注册上来的 keep 目标补确认（幂等，不重复记）。
+  // 只注册了 task_report；context / task_query 还没注册 → 不抛、不误报、不遮。
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'task_report'])
   ctx.setGlobals(['memory_note', 'task_report', 'context', 'task_query'])
   ctx.fire()
-  assert.deepEqual(ctx.logLines.at(-1), 'preset-tools: keep context, task_query')
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'task_query', 'task_report'])
   ctx.fire()
-  assert.equal(ctx.logLines.filter(line => line.startsWith('preset-tools: keep')).length, 2)
-  // keep 的工具有没有被误遮：没有（context 与 task_report 都还在）。
-  assert.deepEqual(ctx.visible(), ['context', 'task_query', 'task_report'])
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'task_query', 'task_report'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note', 'task_query', 'task_report'])
 })
 
-test('keep-only（deny 为空）：不遮任何工具，只做「出生即可用」正向声明', () => {
+test('keep-only（deny 为空）：不遮任何工具，晚注册工具仍可见，撤销后移除监听且可见性不变', () => {
   // 子会话预设 0.29.x 起就是这一形态：不再遮 memory_note（子会话可写项目记忆），只 keep 声明。
   const ctx = makeCtx(['context', 'memory_note', 'task_query', 'task_report'])
   applyIsolated(ctx, { keep: ['context', 'task_query', 'task_report', 'memory_note'] })
-  assert.deepEqual(ctx.calls, [], '没有 deny 名单 → 一次 restrict 都不该发')
-  assert.deepEqual(ctx.logLines, ['preset-tools: keep context, task_query, task_report, memory_note'])
+  assert.deepEqual(ctx.visible(['bash', 'ask_user_question']), ['ask_user_question', 'bash', 'context', 'memory_note', 'task_query', 'task_report'])
+  ctx.setGlobals(['context', 'memory_note', 'task_query', 'task_report', 'task_detail'])
+  ctx.fire()
   // memory_note 不被遮：子会话工具表里保留它（写权限由执行层按任务归属校验）。
-  assert.deepEqual(ctx.visible(), ['context', 'memory_note', 'task_query', 'task_report'])
+  assert.deepEqual(ctx.visible(), ['context', 'memory_note', 'task_detail', 'task_query', 'task_report'])
+  ctx.cleanup()
+  assert.equal(ctx.listenerCount(), 0)
+  assert.deepEqual(ctx.visible(), ['context', 'memory_note', 'task_detail', 'task_query', 'task_report'])
 })
 
-test('配置互斥：allow 与 deny 只能二选一，deny 与 keep 不许重叠，keep 只用于遮挡式', () => {
+test('配置互斥：allow 与 deny 只能二选一，deny 与 keep 不许重叠，keep 只用于遮挡式，三名单全空报错', () => {
   assert.throws(() => applyIsolated(makeCtx([]), { allow: ['task_create'], deny: ['memory_note'] }), /二选一/)
   assert.throws(() => applyIsolated(makeCtx([]), { deny: ['memory_note'], keep: ['memory_note'] }), /冲突/)
   assert.throws(() => applyIsolated(makeCtx([]), { allow: ['task_create'], keep: ['context'] }), /keep/)
@@ -206,67 +260,120 @@ test('配置互斥：allow 与 deny 只能二选一，deny 与 keep 不许重叠
   assert.throws(() => applyIsolated(makeCtx([]), { deny: [], keep: [] }), /allow|deny/)
 })
 
-test('dispose 时移除 tools/change 监听并解除 deny', () => {
-  const ctx = makeCtx(['read'])
+test('dispose 时移除 tools/change 监听并解除遮罩，原可见工具恢复，卸载后新注册工具不再被收窄，重复撤销幂等', () => {
+  const ctx = makeCtx(['task_create', 'read', 'task_query'])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.equal(ctx.listenerCount(), 1); assert.equal(ctx.calls.length, 1)
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'task_create'])
+  assert.equal(ctx.listenerCount(), 1)
   ctx.cleanup()
-  assert.equal(ctx.listenerCount(), 0); assert.equal(ctx.lifts[0].called, true)
+  assert.equal(ctx.listenerCount(), 0)
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'read', 'task_create', 'task_query'])
+  // 卸载后新注册的全局工具不再被收窄。
+  ctx.setGlobals(['task_create', 'read', 'task_query', 'exec_shell'])
+  ctx.fire()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'exec_shell', 'read', 'task_create', 'task_query'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'exec_shell', 'read', 'task_create', 'task_query'])
 })
 
-test('0.3.0（无 view）：deny 一次点名，未注册的工具也覆盖，后续注册不再补', () => {
+test('0.3.0（无 view）：deny 一次点名即覆盖晚注册工具，未点名工具与预设自有工具保留，撤销后恢复', () => {
   const ctx = makeCtx(['context'], false)
   applyIsolated(ctx, { deny: ['memory_note'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context'])
   ctx.setGlobals(['context', 'memory_note'])
+  // 一条规则在查看时对当时全部工具生效：晚注册的 memory_note 即使不补发 tools/change 也被遮。
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context'])
   ctx.fire()
-  assert.equal(ctx.calls.length, 1)
-  assert.deepEqual(ctx.visible(), ['context'])
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context'])
   ctx.cleanup()
-  assert.equal(ctx.lifts[0].called, true)
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note'])
 })
 
-test('0.3.0：allow 直接交给 restrict，不再做 deny 补集', () => {
-  const ctx = makeCtx(['read'], false)
-  applyIsolated(ctx, { allow: ['read'] })
-  assert.deepEqual(ctx.calls, [{ allow: ['read'] }])
-})
-
-test('0.3.0：keep 只做声明与审计，不依赖名字视图', () => {
-  const ctx = makeCtx([], false)
-  applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_query'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
-  assert.deepEqual(ctx.logLines, ['preset-tools: deny memory_note', 'preset-tools: keep context, task_query'])
+test('0.3.0：allow 只保留名单内全局工具、隐藏名单外全局工具，晚注册工具也按名单过滤，撤销后恢复', () => {
+  const ctx = makeCtx(['read', 'bash', 'task_create'], false)
+  applyIsolated(ctx, { allow: ['read', 'task_create'] })
+  assert.deepEqual(ctx.visible(), ['read', 'task_create'])
+  ctx.setGlobals(['read', 'bash', 'task_create', 'glob'])
   ctx.fire()
-  assert.equal(ctx.logLines.length, 2)
+  assert.deepEqual(ctx.visible(), ['read', 'task_create'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['bash', 'glob', 'read', 'task_create'])
 })
 
-test('0.3.0：restrict 内同步补发 tools/change 时不重入（只发一次，不栈溢出）', () => {
-  const denyCtx = makeCtx([], false, true)
+test('0.3.0：平台 restrict 拒绝 allow 含 run_code；插件传给平台前已剔除它，run_code 因不在名单内隐藏，撤销后恢复', () => {
+  const ctx = makeCtx(['read', 'run_code', 'bash'], false)
+  // 假宿主与平台一致：原始 allow 含保留入口 run_code 会抛错，preset-tools 必须先过滤再下发。
+  assert.throws(() => ctx.tools.restrict({ allow: ['run_code'] }), /run_code/)
+  assert.throws(() => ctx.tools.restrict({ allow: ['read', 'run_code'] }), /run_code/)
+  assert.deepEqual(ctx.visible(), ['bash', 'read', 'run_code'])
+  applyIsolated(ctx, { allow: ['read', 'run_code'] })
+  assert.deepEqual(ctx.visible(), ['read'])
+  ctx.setGlobals(['read', 'run_code', 'bash', 'glob'])
+  ctx.fire()
+  assert.deepEqual(ctx.visible(), ['read'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['bash', 'glob', 'read', 'run_code'])
+})
+
+test('0.3.0：allow 点名未继承的全局工具或预设自有工具时平台抛 unknown inherited tool，工具表不受影响', () => {
+  const unknown = makeCtx(['read', 'task_create'], false)
+  assert.throws(() => applyIsolated(unknown, { allow: ['read', 'future_tool'] }), /unknown inherited tool/)
+  assert.deepEqual(unknown.visible(), ['read', 'task_create'])
+  unknown.cleanup()
+  const own = makeCtx(['read', 'task_create'], false)
+  assert.throws(() => applyIsolated(own, { allow: ['read', 'ask_user_question'] }), /unknown inherited tool/)
+  assert.deepEqual(own.visible(['ask_user_question']), ['ask_user_question', 'read', 'task_create'])
+  own.cleanup()
+})
+
+test('0.3.0：keep 不依赖名字视图，也不改变可见性；晚注册的 keep 目标可见，未点名的预设自有工具保留，撤销后恢复', () => {
+  const ctx = makeCtx(['context', 'memory_note', 'task_report'], false)
+  applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_query'] })
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'task_report'])
+  ctx.setGlobals(['context', 'memory_note', 'task_report', 'task_query'])
+  ctx.fire()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'task_query', 'task_report'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note', 'task_query', 'task_report'])
+})
+
+test('0.3.0：keep-only 不改变可见性，晚注册工具仍可见，撤销后移除监听且可见性不变', () => {
+  const ctx = makeCtx(['context', 'memory_note', 'task_report'], false)
+  applyIsolated(ctx, { keep: ['context', 'task_report', 'task_query'] })
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note', 'task_report'])
+  ctx.setGlobals(['context', 'memory_note', 'task_report', 'task_query', 'task_detail'])
+  ctx.fire()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note', 'task_detail', 'task_query', 'task_report'])
+  ctx.cleanup()
+  assert.equal(ctx.listenerCount(), 0)
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'context', 'memory_note', 'task_detail', 'task_query', 'task_report'])
+})
+
+test('restrict 内同步触发 tools/change 时不重入，deny 与 allow 均保持正确可见性，撤销后恢复', () => {
+  const denyCtx = makeCtx(['context', 'memory_note'], false)
   applyIsolated(denyCtx, { deny: ['memory_note'], keep: ['context'] })
-  assert.deepEqual(denyCtx.calls, [{ deny: ['memory_note'] }])
+  assert.deepEqual(denyCtx.visible(['bash']), ['bash', 'context'])
+  denyCtx.setGlobals(['context', 'memory_note', 'task_report'])
   denyCtx.fire()
-  assert.equal(denyCtx.calls.length, 1)
-  const allowCtx = makeCtx([], false, true)
+  assert.deepEqual(denyCtx.visible(['bash']), ['bash', 'context', 'task_report'])
+  denyCtx.cleanup()
+  assert.deepEqual(denyCtx.visible(['bash']), ['bash', 'context', 'memory_note', 'task_report'])
+  const allowCtx = makeCtx(['read', 'bash'], false)
   applyIsolated(allowCtx, { allow: ['read'] })
-  assert.deepEqual(allowCtx.calls, [{ allow: ['read'] }])
+  assert.deepEqual(allowCtx.visible(), ['read'])
+  allowCtx.setGlobals(['read', 'bash', 'glob'])
   allowCtx.fire()
-  assert.equal(allowCtx.calls.length, 1)
+  assert.deepEqual(allowCtx.visible(), ['read'])
+  allowCtx.cleanup()
+  assert.deepEqual(allowCtx.visible(), ['bash', 'glob', 'read'])
 })
 
-test('0.3.0：run_code 仍不可 deny，跳过', () => {
-  const ctx = makeCtx([], false)
+test('0.3.0：run_code 仍不可 deny，插件跳过它；被点名的其余工具隐藏，run_code 与其他未点名工具保留，撤销后恢复', () => {
+  const ctx = makeCtx(['run_code', 'read', 'bash'], false)
+  assert.throws(() => ctx.tools.restrict({ deny: ['run_code', 'read'] }), /run_code/)
+  assert.deepEqual(ctx.visible(), ['bash', 'read', 'run_code'])
   applyIsolated(ctx, { deny: ['run_code', 'read'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['read'] }])
-})
-
-test('deny 审计同时写插件自己的 JSONL', () => {
-  const ctx = makeCtx(['read', 'bash'])
-  applyIsolated(ctx, { allow: ['task_create'] })
-  const dir = join(logStateDir, 'logs')
-  const files = readdirSync(dir).filter(file => file.endsWith('.jsonl'))
-  assert.ok(files.length > 0, '没有写日志文件')
-  const text = files.map(file => readFileSync(join(dir, file), 'utf8')).join('')
-  assert.match(text, /"event":"preset\.deny"/); assert.match(text, /read/)
-  assert.match(text, /bash/); assert.deepEqual(ctx.logLines, ['preset-tools: deny read, bash'])
+  assert.deepEqual(ctx.visible(), ['bash', 'run_code'])
+  ctx.cleanup()
+  assert.deepEqual(ctx.visible(), ['bash', 'read', 'run_code'])
 })

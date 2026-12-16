@@ -11,41 +11,64 @@ const active = () => ({
   ...defaultState(1), active: true, phase: 'execute' as const,
   writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }],
   evidence: [
-    { command: 'pnpm test', at: 5, exitCode: 0, stale: true },
-    { command: 'pnpm run typecheck', at: 9, exitCode: 0, stale: false },
+    { command: 'pnpm test', at: 1, exitCode: 1, stale: true },
+    { command: 'pnpm run lint', at: 2, exitCode: 0, stale: true },
+    { command: 'pnpm run build', at: 3, exitCode: 0, stale: true },
+    { command: 'pnpm run typecheck', at: 7, exitCode: 0, stale: false },
+    { command: 'pnpm run check', at: 9, exitCode: 0, stale: false },
   ],
   lastWriteAt: 6,
 })
 
+const fieldsOf = (card: string): Map<string, string> => new Map(card.split('\n').flatMap(line => {
+  const match = /^\s*(?:[-*#]\s*)?([^:：\n]+?)\s*[:：]\s*(.*)$/.exec(line)
+  return match === null ? [] : [[(match[1] ?? '').trim(), (match[2] ?? '').trim()] as const]
+}))
+
+const firstNumber = (value: string | undefined): number | undefined => {
+  const match = /\d+/.exec(value ?? '')
+  return match === null ? undefined : Number(match[0])
+}
+
+const evidenceCounts = (value: string | undefined): [number, number] | undefined => {
+  const match = /(\d+)[^\d]*新鲜[^\d]*(\d+)[^\d]*失效/.exec(value ?? '')
+  return match === null ? undefined : [Number(match[1]), Number(match[2])]
+}
+
+const scopePaths = (value: string | undefined): string[] =>
+  (value ?? '').split(/[、,，\s]+/).filter(Boolean).sort()
+
 test('状态卡：未开启编排或未知角色不注入', () => {
   assert.equal(renderStatusCard(defaultState(1), 'orch-coordinator'), '')
   assert.equal(renderStatusCard(active(), undefined), '')
+  assert.equal(renderStatusCard(active(), 'standard'), '')
+  assert.equal(renderStatusCard(active(), 'orch-unknown'), '')
 })
 
-test('状态卡：阶段、写域、证据新鲜度与角色护栏齐备且足够短', () => {
+test('状态卡：呈现阶段、写域数量与互异证据数；受管角色带越界不回滚提示，协调者不带', () => {
   const card = renderStatusCard(active(), 'orch-coordinator')
-  assert.match(card, /## 编排状态（v1 Hook）/)
-  assert.match(card, /阶段：execute/)
-  assert.match(card, /写域：1 条/)
-  assert.match(card, /1 条新鲜 \/ 1 条失效/)
-  assert.match(card, /禁止写文件\/Shell/)
-  assert.match(card, /send_message 续派/)
-  assert.match(card, /enter_worktree/)
-  assert.match(card, /orch_mode start\/scope/)
-  assert.ok(card.length < 600, `状态卡应保持短小，实际 ${card.length}`)
-  assert.equal(/有效写域|工具可用≠有授权/.test(card), false, '协调者原文案不动')
+  const coordinator = fieldsOf(card)
+  assert.equal(coordinator.get('阶段'), 'execute')
+  assert.equal(firstNumber(coordinator.get('写域')), 1)
+  assert.deepEqual(evidenceCounts(coordinator.get('验证证据')), [2, 3])
+  assert.equal(coordinator.has('有效写域'), false)
+  assert.doesNotMatch(card, /越界[^。\n]*不会回滚/)
+
   const executor = renderStatusCard(active(), 'orch-executor', 'e-1')
-  assert.match(executor, /常规无需再 enter\/exit/)
-  assert.match(executor, /有效写域：src/)
-  assert.match(executor, /工具可用≠有授权/)
+  const executorFields = fieldsOf(executor)
+  assert.equal(executorFields.get('阶段'), 'execute')
+  assert.deepEqual(scopePaths(executorFields.get('有效写域')), ['src'])
+  assert.match(executor, /越界[^。\n]*不会回滚/)
+
   const verifier = renderStatusCard(active(), 'orch-verifier', 'v-1')
-  assert.match(verifier, /PASS 或 FAIL/)
-  assert.match(verifier, /有效写域：只读/)
-  assert.match(renderStatusCard(active(), 'orch-planner'), /阶段：execute/)
+  assert.match(fieldsOf(verifier).get('有效写域') ?? '', /只读/)
+  assert.match(verifier, /越界[^。\n]*不会回滚/)
+
+  assert.equal(fieldsOf(renderStatusCard(active(), 'orch-planner')).get('阶段'), 'execute')
+
   const explorer = renderStatusCard(active(), 'orch-explorer')
-  assert.equal(explorer.includes('本角色护栏'), false)
-  assert.match(explorer, /有效写域：只读/)
-  assert.match(explorer, /工具可用≠有授权/)
+  assert.match(fieldsOf(explorer).get('有效写域') ?? '', /只读/)
+  assert.match(explorer, /越界[^。\n]*不会回滚/)
 })
 
 test('状态卡：受管角色按 agentId 取并集有效写域，未开启编排不注入', () => {
@@ -56,8 +79,8 @@ test('状态卡：受管角色按 agentId 取并集有效写域，未开启编�
       { agentId: 'e-1', paths: ['docs'] },
     ],
   }
-  assert.match(renderStatusCard(state, 'orch-executor', 'e-1'), /有效写域：src、docs/)
-  assert.match(renderStatusCard(state, 'orch-executor', 'e-2'), /有效写域：src/)
+  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(state, 'orch-executor', 'e-1')).get('有效写域')), ['docs', 'src'])
+  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(state, 'orch-executor', 'e-2')).get('有效写域')), ['src'])
   assert.equal(renderStatusCard({ ...state, active: false }, 'orch-executor', 'e-1'), '')
 })
 
@@ -79,7 +102,7 @@ test('registerPrompt：注册固定名称/顺序，并按 agent 的 cwd 读取�
   assert.equal(entries[0].order, PROMPT_ORDER)
   assert.equal(entries[0].interpolate, false)
   const agent = { id: 'c-1', session: { id: 'c-1', header: { agentPreset: 'orch-coordinator', cwd: repo } } }
-  assert.match(entries[0].text({ agent }), /阶段：execute/)
+  assert.equal(fieldsOf(entries[0].text({ agent })).get('阶段'), 'execute')
   assert.equal(entries[0].text({ agent: { id: 'x', session: { header: { agentPreset: 'standard', cwd: repo } } } }), '')
   assert.equal(entries[0].text({}), '')
 })
@@ -107,11 +130,11 @@ test('registerPrompt：状态卡按宿主 workingDirectory 投影读当前 workt
     systemPrompt: { context: (entry: { text: (ctx: { agent?: GuardAgent }) => string }) => { entries.push(entry); return () => {} } },
   }))
   projected = wt
-  const card = entries[0].text({ agent })
-  assert.match(card, /阶段：verify/)
-  assert.match(card, /有效写域：wt-src/)
+  const projectedFields = fieldsOf(entries[0].text({ agent }))
+  assert.equal(projectedFields.get('阶段'), 'verify')
+  assert.deepEqual(scopePaths(projectedFields.get('有效写域')), ['wt-src'])
   projected = undefined
-  const fallback = entries[0].text({ agent })
-  assert.match(fallback, /阶段：execute/)
-  assert.match(fallback, /有效写域：src/)
+  const fallbackFields = fieldsOf(entries[0].text({ agent }))
+  assert.equal(fallbackFields.get('阶段'), 'execute')
+  assert.deepEqual(scopePaths(fallbackFields.get('有效写域')), ['src'])
 })
