@@ -44,7 +44,7 @@ pnpm run check:version
 pnpm run probe       # 真机 E2E：工具面/导航/主仓拒绝 → 临时全局 ignore → 协调者进入 W → 两 W 生命周期与隔离
 ```
 
-`probe` 用隔离的 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG 加载桌面安装包，创建临时会话与 worktree 并在结束时清理；任一步报错都视为基线不成立，先核对宿主版本与安装副本再改断言。它验证七个静态预设加载、`orch-sentinel` 工具表为空且不在协调者/助理白名单、根工具 `workspace_active_branches` 仅六个非哨兵预设可见且协调者真机调用返回含 `main` 的合法 JSON、只读三角色静态无 write/edit/apply_patch 但保留 read/glob/grep/Shell、executor 写文件工具与 worktree 工具齐全、协调者也挂 worktree 工具（其余角色不挂）、主仓 `orch_mode start` 被拒且零副作用、首次 enter 前临时全局 ignore 生效、协调者二次 enter 被导航守卫拒绝、两协调者各自 worktree 的 state/scope/evidence/violations 隔离（确定性 fixture 经宿主 `tools.execute`，不声称完整多会话模型调度已实跑）、直派 executor 可自行 enter/exit worktree、越界写 `ORCH_WRITE_VIOLATION` 不回滚、证据 stale 与 complete 拒绝/复验通过/退出。
+`probe` 用隔离的 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG 加载桌面安装包，创建临时会话与 worktree 并在结束时清理；任一步报错都视为基线不成立，先核对宿主版本与安装副本再改断言。它验证七个静态预设加载、`orch-sentinel` 工具表为空且不在协调者/助理白名单、根工具 `workspace_active_branches` 仅六个非哨兵预设可见且协调者真机调用返回含 `main` 的合法 JSON、只读三角色静态无 write/edit/apply_patch 但保留 read/glob/grep/Shell、executor 写文件工具与 worktree 工具齐全、协调者也挂 worktree 工具（其余角色不挂）、主仓 `orch_mode start` 被拒且零副作用、首次 enter 前临时全局 ignore 生效、协调者二次 enter 被导航守卫拒绝、两协调者各自 worktree 的 state/evidence/violations 与官方 Team 任务写域隔离（确定性 fixture 经宿主 `tools.execute`，不声称完整多会话模型调度已实跑）、直派 executor 可自行 enter/exit worktree、越界写 `ORCH_WRITE_VIOLATION` 不回滚、证据 stale 与 complete 拒绝/复验通过/退出。
 
 ## 4. 宿主能力依赖
 

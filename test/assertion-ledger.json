@@ -331,22 +331,22 @@
       "replacements": [
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 208
+          "line": 362
         },
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 209
+          "line": 363
         },
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 450
+          "line": 605
         },
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 451
+          "line": 606
         }
       ],
-      "reason": "删掉独立的 executor 授权写入整例：同一路径的授权写入成功与旧证据失效已由绝对路径 scope 用例（L208-209）和 feature 分支提交用例（L450-451）覆盖，worktree 侧另有 L490-492。"
+      "reason": "删掉独立的 executor 授权写入整例：同一路径的授权写入成功与旧证据失效已由官方 Team 相对前缀授权用例（L362-363、L605-606）和 feature 分支提交用例覆盖，worktree 侧另有 L590-591。"
     },
     {
       "removed": {
@@ -358,19 +358,19 @@
       "replacements": [
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 139
-        },
-        {
-          "file": "test/kernel/write-guard.test.ts",
           "line": 149
         },
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 150
+          "line": 159
         },
         {
           "file": "test/kernel/write-guard.test.ts",
-          "line": 153
+          "line": 160
+        },
+        {
+          "file": "test/kernel/write-guard.test.ts",
+          "line": 163
         }
       ],
       "reason": "只读循环里删除的 4 条冗余断言：r.result.isError 由 r.code=ORCH_WRITE_VIOLATION 蕴含（L139）；文案 outside-scope 由违规记录 reason 精确断言（L150）取代；violation.time 由最小审计记录键集含 time（L153）覆盖；logged.paths 重复了 state.violations.paths（L149）。四种只读来源与不回滚、证据失效的核心断言保留。"

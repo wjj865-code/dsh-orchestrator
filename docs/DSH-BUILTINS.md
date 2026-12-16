@@ -21,7 +21,7 @@ sequenceDiagram
   A->>SC: prompt({ requestId, sessionId, mode: 'queue', content }, signal)
   SC->>C: 首条任务入箱（最前进入 worktree 块、尾部汇报要求）
   C->>W: enter_worktree({ name, from }) 进入唯一 W（先 ensure 全局 ignore）
-  C->>C: orch_mode start / scope；team_task_* 建图
+  C->>C: orch_mode start（Team 可用且无遗留 in_progress）；team_task_create(write_scopes) → reassign 给具名执行者
   C->>S: subagent({ description, name?, prompt, agent_preset? })
   S->>P: 子代理按选中 preset 或父 preset 组装
   S-->>C: { kind: 'activation', name }（结果完成后自动回投）
