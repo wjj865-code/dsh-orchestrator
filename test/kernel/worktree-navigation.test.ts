@@ -172,8 +172,10 @@ test('协调者在主检出首次 enter/create 可通过并先确保全局 ignor
     })
   }
   await withIsolatedGitEnv(async env => {
-    mkdirSync(env.ignoreFile, { recursive: true })
     const { main } = makeTree()
+    // 夹具先完成 git init/add/commit，再把默认全局 ignore 路径变成目录模拟不可写：
+    // Linux Git 在读写仓库时就会校验已存在的 exclude 路径，提前创建目录会让 makeTree 自身失败。
+    mkdirSync(env.ignoreFile, { recursive: true })
     const g = makeGuard()
     const r = await g.run(callOf('enter_worktree', { name: 'feat/a', from: 'main' }, agentOf(main, 'orch-coordinator', 'c-1')), () => ok('must not run'))
     assert.equal(r.executed, false)
