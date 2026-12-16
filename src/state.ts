@@ -117,6 +117,19 @@ export function readStateAt(path: string, now = Date.now()): OrchState {
   return defaultState(now)
 }
 
+/**
+ * 无副作用窥视：文件缺失、半写或损坏都返回 undefined，不回落默认值、不改名、不写盘。
+ * 供后台只读审视判定 active；无法判定时调用方必须放弃本次动作。
+ */
+export function peekStateAt(path: string): OrchState | undefined {
+  try {
+    const parsed = stateSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function writeStateAt(path: string, state: OrchState): void {
   mkdirSync(dirname(path), { recursive: true })
   const temp = `${path}.tmp`

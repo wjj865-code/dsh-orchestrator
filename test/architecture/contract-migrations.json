@@ -20,6 +20,14 @@
     {
       "label": "cordis id",
       "reason": "新增预设内 tool-registry-native 行 id（0.3+ 条件启用，0.2.x 缺该注册表包时禁用）"
+    },
+    {
+      "label": "cordis 插件名",
+      "reason": "新增第七预设 orch-sentinel 的专用零工具面入口 @wjj865-code/dsh-orchestrator/sentinel-surface"
+    },
+    {
+      "label": "cordis id",
+      "reason": "新增 orch-sentinel 与 orch-sentinel-preset（静态预设从 6 扩为 7）及预设内 sentinel-surface 行"
     }
   ]
 }

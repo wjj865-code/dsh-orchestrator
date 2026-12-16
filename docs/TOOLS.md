@@ -19,7 +19,7 @@
 
 ## `workspace_active_branches`
 
-根作用域只读工具：回答「这个工作区近 N 日哪些本地分支活跃」。六个预设（助理 / 协调者 / 探索者 / 计划者 / 执行者 / 验收者）都可见，不在任何 `preset-tools` deny 名单；不写任何状态，不依赖当前编排或助理会话。
+根作用域只读工具：回答「这个工作区近 N 日哪些本地分支活跃」。除零工具 `orch-sentinel` 外的六个预设（助理 / 协调者 / 探索者 / 计划者 / 执行者 / 验收者）都可见，不在任何 `preset-tools` deny 名单；哨兵的工具表为空所以看不到；不写任何状态，不依赖当前编排或助理会话。
 
 - **入参**（strict object，无必填）：`workspace_id?` 为宿主 `workspaceRegistry` 的 id；`workspace_path?` 为绝对路径，或相对当前会话有效 cwd（`workingDirectory` 投影优先于 `header.cwd`）；两者都不传用当前会话有效 cwd；两者都传时必须指向同一规范化绝对路径，否则报错。`days?` 为整数 1–365，默认 7；窗口为 `lastCommit >= now - days*86400000`（含边界）。
 - **输出**（成功为 JSON 字符串）：`{ workspace: 规范化绝对路径, branches: [{ name, lastCommitAt, worktreePath? }], truncated?: true }`。只列本地 `refs/heads`；`lastCommitAt` 为 ISO8601 UTC（提交者时间）；按 `lastCommitAt` 降序，并列按 `name` 升序；`git worktree list --porcelain` 第一块为主检出，主检出上的分支不带 `worktreePath`，被 linked worktree 检出的分支带该路径且**不排除**；最多 50 条，超过时取最新 50 并带 `truncated: true`，≤50 不出现该字段；0 分支 / 空仓库 / 窗口内无匹配返回 `branches: []`。
@@ -37,7 +37,7 @@
 
 `isolation` 是 transport-only 入参，仅新建 `orch-coordinator` 或 `orch-executor` 可用：服务端不查 git、不预建 worktree、不挑 base、不校验分支存在性，只把模型选定的 `name` / `from` 写进任务消息。新建协调者：有 `from` 的任务消息最前是协调者本人调用官方 `enter_worktree({ name, from })` 新建，省略 `from` 只传 `name` 表示复用已有同名 worktree，未传 `isolation` 给通用兜底（先查 `workspace_active_branches` 选 base，base 以任务正文或用户确认为准，不猜，再 `enter_worktree` 一次）；随后才是正文，汇报最后。新建执行者沿用 main 既有格式：正文开头、隔离要求居中（有 `from` 要求执行者自己的会话调用 `enter_worktree({ name, from })` 新建；省略 `from` 只传 `name` 复用；未传给 `workspace_active_branches` 兜底），汇报最后。`orch-explorer`、planner、verifier 不追加；`reuse_session_id`、explorer 或其它不支持 preset 传 `isolation` 报参数错误。复用会话不注入 enter 块；重试文案不承诺自动带隔离（reuse 不能传 isolation，需把进入要求写进 task 正文）。每个独立顶层写任务用唯一 name/worktree，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 W 无需再 enter/exit，直派 executor 保留自己的 worktree 工具可自行进入/切换；失败由模型换唯一 name 或处理，不自动清理。插件不加锁。
 
-`workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话；`workspace_active_branches` 不在任何 deny 名单，六个预设都可见。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设的 `preset-tools` deny 名单原样保留：写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`wait_agent`、`orch_mode` 与 `team_task_*`；协调者的 `&readOnlyDeny` 名单也原样保留（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`），协调者与执行者都挂官方 `tool-worktree`。四个受管子代理共用窄名单 `&managedRootDeny`，只遮根作用域里的 `exec_command` / `write_stdin` / `terminal_*` / `user_terminal_*` / `cua_run_code` / `wait_agent` / `working_directory` / `plugin_manager`，不遮 `read` / `bash` / `pwsh`，也不遮执行者自己挂载的 worktree 工具；`run_code` 是平台保留传输，不能 deny。只读三角色在挂载层关闭 `write`/`edit`/`apply_patch`（见下表），executor 保留写工具与 `tool-fs` 全开及 worktree 工具。工具数量与名单由 `test/platform/cordis-patch-yaml.test.ts` 锁定，真机由 `pnpm run probe` 复核。
+`workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话；`workspace_active_branches` 不在任何 deny 名单，除零工具哨兵外六个预设都可见。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设的 `preset-tools` deny 名单原样保留：写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`wait_agent`、`orch_mode` 与 `team_task_*`；协调者的 `&readOnlyDeny` 名单也原样保留（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`），协调者与执行者都挂官方 `tool-worktree`。四个受管子代理共用窄名单 `&managedRootDeny`，只遮根作用域里的 `exec_command` / `write_stdin` / `terminal_*` / `user_terminal_*` / `cua_run_code` / `wait_agent` / `working_directory` / `plugin_manager`，不遮 `read` / `bash` / `pwsh`，也不遮执行者自己挂载的 worktree 工具；`run_code` 是平台保留传输，不能 deny。只读三角色在挂载层关闭 `write`/`edit`/`apply_patch`（见下表），executor 保留写工具与 `tool-fs` 全开及 worktree 工具；`orch-sentinel` 不挂 `preset-tools`，改用专用 `sentinel-surface` 的 `restrict({ allow: [] })` 空工具面。工具数量与名单由 `test/platform/cordis-patch-yaml.test.ts` 锁定，真机由 `pnpm run probe` 复核。
 
 协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 按四字段（结论/改动/验证/风险）向发起任务的助理会话回报：结论一句话结果或判断，改动写实际改动、关键文件及分支/worktree 路径，验证写实际命令、退出码与关键输出，风险写未覆盖/未决项（没有则省略整行），不复述过程。正文尽量≤200字，命令/路径/退出码/短证据按原样保留、证据需要可略超；这只是提示约定，不校验、不截断、不新增协议或服务，投递链路不变。超长详细版由有写权限的 executor 写成当前 W 根下 `.dsh-orch/reports/<slug>.md`，消息只留短结论与相对路径；详见[四字段沟通约定](ARCHITECTURE.md#四字段沟通约定)。
 
@@ -46,7 +46,7 @@
 | 工具 | 协调者 | 探索者 | 计划者 | 执行者 | 验收者 | 来源 |
 |---|:-:|:-:|:-:|:-:|:-:|---|
 | `orch_mode` | ✓ | ✓ | ✓ | ✓ | ✓ | 本插件（五个编排角色都能看到；仅协调者可写，四个受管子代理仅 `status`） |
-| `workspace_active_branches` | ✓ | ✓ | ✓ | ✓ | ✓ | 本插件（根作用域只读工具；六个预设含助理都可见，不在任何 deny 名单） |
+| `workspace_active_branches` | ✓ | ✓ | ✓ | ✓ | ✓ | 本插件（根作用域只读工具；除零工具 `orch-sentinel` 外六个预设含助理都可见，不在任何 deny 名单） |
 | `subagent` / 子代理控制 | ✓ | — | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
 | `team_task_*` | ✓ | ✓ | ✓ | ✓ | ✓ | `dsh-agent-team` + `dsh-tool-agent-team`：Team 模式开启时按 Agent 下发，根与全部后代子代理可见（`defaultEnabled`）；助理行单独 deny |
 | `session_send_message` | ✓ | ✓ | — | ✓ | — | `dsh-tool-session-control`（向助理会话回报） |
@@ -64,7 +64,10 @@
 
 协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`。默认流程协调者先 `workspace_active_branches` 选 base 再 `enter_worktree` 一次进入唯一 W，活动编排期间 exit 被拒，complete/cancel 后放行；协调者已在 linked W 时二次 enter/create 被拒。执行者同样保留官方 worktree 工具，常规由协调者派发时继承同一 W 无需再 enter/exit，助理直派时可用 `isolation` 要求执行者自己进入/切换；任何角色 enter/create 前都先 ensure 全局 ignore。探索者、计划者与验收者不挂 `write`/`edit`/`apply_patch`（仅 `read` + `glob`/`grep` + 平台 Shell 探索/验证），Shell 写入与未知/新工具仍由执行后后检兜底（只读三角色保留平台 Shell 用于探索与验证，写边界仍靠后检而非前置阻止）；它们不是安全沙箱，空写域后写不允许，动态只读由后检覆盖。执行者始终保留写文件工具与 Shell，写权限由 `active` + `orch_mode scope` 授权并在执行后判定，越界不回滚。主分支保护始终对受管子代理生效（仅 `protectDefaultBranch: false` 关闭）。`read`/`glob`/`grep` 白名单跳过快照/锁；其余默认后检。`working_directory` 对协调者与四个受管子代理都遮掉，避免会话 cwd 漂移。
 
-**PTC 入口边界（0.3+）**：`run_code` 是官方 `@deepseek-ai/dsh-tool-registry-ptc` 的唯一程序入口，不是 `cua_run_code`；`preset-tools` 的 `restrict` 永远不能命名或 deny 它，所以不能靠 deny 名单禁用。assistant/coordinator/explorer/planner/verifier 五个受限预设各显式挂一条官方 `@deepseek-ai/dsh-tool-registry-native`（id `tool-registry-native`；`disabled: !!js` 仅在宿主可解析该包时启用，0.2.x 无此注册表时条件禁用、保留原兼容），最近 native 根使模型直接面不再提供 `run_code`。coordinator/assistant 仍无 Shell；explorer/planner/verifier 仍保留平台 Shell（`pwsh`/`bash`）用于只读探索与验证，禁的是 PTC 程序入口而不是取消 Shell，其后检非阻止的局限不变。executor 有意不挂该行、继承宿主根：native 默认保留直接写/Shell，外层 unscoped PTC 根时直接面仅 `run_code`，overlay 实测其 `read`/`write` 绑定调用成功、保留执行能力；其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，Shell/worktree 等绑定未逐项实调）。
+**PTC 入口边界（0.3+）**：`run_code` 是官方 `@deepseek-ai/dsh-tool-registry-ptc` 的唯一程序入口，不是 `cua_run_code`；`preset-tools` 的 `restrict` 永远不能命名或 deny 它，所以不能靠 deny 名单禁用。assistant/coordinator/explorer/planner/verifier/sentinel 六个受限预设各显式挂一条官方 `@deepseek-ai/dsh-tool-registry-native`（id `tool-registry-native`；`disabled: !!js` 仅在宿主可解析该包时启用，0.2.x 无此注册表时条件禁用、保留原兼容），最近 native 根使模型直接面不再提供 `run_code`。coordinator/assistant 仍无 Shell；explorer/planner/verifier 仍保留平台 Shell（`pwsh`/`bash`）用于只读探索与验证，禁的是 PTC 程序入口而不是取消 Shell，其后检非阻止的局限不变。executor 有意不挂该行、继承宿主根：native 默认保留直接写/Shell，外层 unscoped PTC 根时直接面仅 `run_code`，overlay 实测其 `read`/`write` 绑定调用成功、保留执行能力；其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，Shell/worktree 等绑定未逐项实调）。
+
+## `orch-sentinel` 零工具审视者
+独立临时预设：只挂 persona、条件 native 根与本包 `sentinel-surface`，不挂文件/Shell/技能/指令加载/时间/压缩/会话/任务板/记忆或 `preset-tools`；空 `allow` 遮住全部继承工具（含继承的 `run_code`）且不注册自有工具，默认与 PTC overlay 真机 probe 都测得工具表为空。它不在协调者 `allowedAgentPresets`、助理派发白名单、`MANAGED_PRESETS` 写域角色集合或看门狗表内，只由哨兵运行时经官方 `subagents.startActivation(..., delivery:'caller')` 调用，输出严格 JSON 发现，不直接面向用户、不调用工具、不修改任务。
 
 ## 官方 Team 板工具
 
@@ -88,7 +91,7 @@
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 
-六个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 无技能，分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 与 verifier 不挂技能，只读检索/证据分级或只读验收的核心自含 persona。
+七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 无技能，分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 与 verifier 不挂技能，只读检索/证据分级或只读验收的核心自含 persona；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
 
 ## 旧工具
 

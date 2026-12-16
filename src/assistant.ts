@@ -7,6 +7,7 @@ import {
   type Context, type HostToolOutput, type HostWorkspace, type SessionId, type SessionRequestId,
 } from './context.ts'
 import type { GuardExecution } from './guards.ts'
+import { recordDispatchBinding } from './sentinel-state.ts'
 
 export const name = 'dsh-orchestrator-assistant'
 export const inject = ['tools', 'sessionController', 'workspaceRegistry']
@@ -186,6 +187,7 @@ const prompted = async (
 }
 
 const reuseSession = async (
+  ctx: Context,
   controller: NonNullable<Context['sessionController']>,
   assistantSessionId: string,
   sessionId: string,
@@ -195,9 +197,20 @@ const reuseSession = async (
   try {
     const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId, 'after'), signal)
     if (error !== undefined) return error
+    await recordDispatchSafely(ctx, assistantSessionId, sessionId)
     return JSON.stringify({ sessionId, reused: true })
   } catch (error) {
     return `向会话投递任务失败：${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+const recordDispatchSafely = async (ctx: Context, sourceSessionId: string, targetSessionId: string): Promise<void> => {
+  try {
+    await recordDispatchBinding(ctx, { sourceSessionId, targetSessionId })
+  } catch (error) {
+    try {
+      ctx.logger?.warn?.(`orchestrator: 哨兵关联账本追加失败（不影响派发结果）：${error instanceof Error ? error.message : String(error)}`)
+    } catch { /* 日志不可用不影响派发 */ }
   }
 }
 
@@ -282,7 +295,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     if (args.isolation !== undefined) {
       return 'assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-coordinator 或 orch-executor 会话，复用已有会话不能传 isolation（续派请在 task 里写清隔离要求）。'
     }
-    return reuseSession(controller, assistantSessionId, args.reuse_session_id, args.task, signal)
+    return reuseSession(ctx, controller, assistantSessionId, args.reuse_session_id, args.task, signal)
   }
 
   const selected = resolveWorkspace(ctx, args)
@@ -320,6 +333,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
   } catch (error) {
     return `会话 ${sessionId} 已创建，但投递任务失败：${error instanceof Error ? error.message : String(error)}${retry}`
   }
+  await recordDispatchSafely(ctx, assistantSessionId, sessionId)
   return JSON.stringify({
     sessionId,
     cwd: selected.path,

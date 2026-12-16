@@ -3,7 +3,7 @@
 // 缩进错层不会红。这里用只看结构的极简解析器（不依赖 `yaml`，锁两条硬规则）：
 //   1. 同一父节点下的兄弟必须同列（`All mapping items must start at the same column`）；
 //   2. 标量 / 序列项不能再带子行（缩进错层的另一半表现）。
-// 再断言 preset-tools 的 deny 名单、六个静态预设的工具面与 deny 锚点复用。
+// 再断言 preset-tools 的 deny 名单、七个静态预设（含零工具哨兵）的工具面与 deny 锚点复用。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -136,22 +136,23 @@ const guardValue = (node: YamlRow, scope: object): boolean =>
 test('cordis.patch.yml 整文件结构可解析（同层键同列、标量不带子行）', () => {
   const tree = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
   assert.ok(tree.children.length > 0, '整份文件必须解析出顶层节点（不能是空的）')
-  // 助理、协调者各一份完整遮罩；四个受管子代理共用只挡根作用域外部工具的窄遮罩。
+  // 助理、协调者各一份完整遮罩；四个受管子代理共用只挡根作用域外部工具的窄遮罩；哨兵用专用空工具面。
   assert.equal(rowsWhereId('preset-tools').length, 6, '六个角色预设各一条 preset-tools 行')
+  assert.equal(rowsWhereId('sentinel-surface').length, 1, '哨兵必须有且只有一条 sentinel-surface 行')
 })
 
-test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () => {
+test('v1 bundle 拓扑：cordis:group 收口 7 个静态 preset 与内核', () => {
   const source = readFileSync(PATCH_FILE, 'utf8')
   const tree = parseYamlStructure(source)
   const groups = findAll(tree, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'dsh-orchestrator-bundle')
   assert.equal(groups.length, 1, '必须有一个 dsh-orchestrator-bundle 组')
   const group = groups[0]
   assert.ok(group !== undefined)
-  // 组内直接子节点（config 下的 - id: 行）包含 1 个内核 + 1 个 worktree 服务 + 6 个 preset。
+  // 组内直接子节点（config 下的 - id: 行）包含 1 个内核 + 1 个 worktree 服务 + 7 个 preset。
   const config = childOf(group, 'config')
   assert.ok(config !== undefined)
   const ids = config.children.flatMap(row => findOwnId(row))
-  for (const expected of ['orchestrator', 'orch-cabin', 'orch-worktree-service', 'orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
+  for (const expected of ['orchestrator', 'orch-cabin', 'orch-worktree-service', 'orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset', 'orch-sentinel-preset']) {
     assert.ok(ids.includes(expected), `bundle 组缺少 ${expected}`)
   }
   // worktree 是根服务：宿主的 forge 等 bundle 已经注册时，本行必须跳过，否则重复注册会让
@@ -169,7 +170,7 @@ test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () =
     { id: 'host-worktree', name: '@deepseek-ai/dsh-experimental-worktree' },
     { id: 'orch-worktree-service', name: '@deepseek-ai/dsh-experimental-worktree' },
   ])), true, '宿主已有同名 worktree 服务行时必须跳过本行')
-  for (const preset of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier']) {
+  for (const preset of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-sentinel']) {
     assert.ok(source.includes(`id: ${preset}`), `缺少静态 preset id：${preset}`)
   }
   // agent-team 默认启用，team_task_* 才对新会话暴露。
@@ -179,6 +180,38 @@ test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () =
   assert.ok(teamConfig !== undefined)
   const defaultEnabled = childOf(teamConfig, 'defaultEnabled')
   assert.ok(defaultEnabled !== undefined && defaultEnabled.text.endsWith('true'), 'agent-team.defaultEnabled 必须为 true')
+})
+
+test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空工具面，不挂任何工具插件，且不在协调者/助理白名单', () => {
+  const sentinel = rowsWhereId('orch-sentinel-preset')[0]
+  assert.ok(sentinel !== undefined, '缺少 orch-sentinel-preset')
+  const config = childOf(sentinel, 'config')
+  assert.ok(config !== undefined, 'orch-sentinel-preset 缺 config')
+  assert.equal(keyOf((config.children.find(node => keyOf(node.text)?.key === 'id') as YamlRow).text)?.value, 'orch-sentinel', '预设 id 必须是 orch-sentinel')
+  const plugins = presetPlugins('orch-sentinel-preset')
+  assert.deepEqual(plugins.map(row => keyOf(row.text)?.value), ['persona', 'tool-registry-native', 'sentinel-surface'], '哨兵只挂 persona、条件 native 根与专用空工具面')
+  const surface = pluginById(plugins, 'sentinel-surface')
+  assert.ok(surface !== undefined, '哨兵缺 sentinel-surface')
+  assert.equal(childOf(surface, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/sentinel-surface'", '空工具面入口名不符')
+  assert.equal(childOf(surface, 'config'), undefined, '空工具面无需配置')
+  for (const forbidden of ['preset-tools', 'tool-fs', 'tool-fs-search', 'tool-bash', 'tool-pwsh', 'tool-web', 'tool-skill', 'skill-filesystem', 'agent-instructions', 'time-context', 'compaction', 'tool-session-control', 'tool-subagent', 'tool-subagent-control', 'tool-worktree', 'tool-ask-user', 'present', 'tool-schedule', 'tool-todo', 'assistant', 'tool-registry-ptc']) {
+    assert.equal(pluginById(plugins, forbidden), undefined, `哨兵不得挂 ${forbidden}`)
+  }
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports?: Record<string, string> }
+  assert.equal(pkg.exports?.['./sentinel-surface'], './lib/src/sentinel-surface.js', 'package.json 必须导出哨兵空工具面入口')
+
+  const coordinatorRow = rowsWhereId('orch-coordinator-preset')[0] as YamlRow
+  const coordinatorPlugins = childOf(childOf(coordinatorRow, 'config') as YamlRow, 'plugins') as YamlRow
+  const subagent = findAll(coordinatorPlugins, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'tool-subagent')[0]
+  assert.ok(subagent !== undefined, '协调者缺 tool-subagent')
+  const allowed = listOf(childOf(subagent, 'config') as YamlRow, 'allowedAgentPresets')
+  assert.equal(allowed.includes('orch-sentinel'), false, '协调者 subagent 白名单不得加入哨兵')
+  assert.deepEqual(allowed, ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier'], '协调者子代理白名单保持四角色')
+
+  const assistantSource = readFileSync(new URL('../../src/assistant.ts', import.meta.url), 'utf8')
+  const assistantPresets = /const ASSISTANT_AGENT_PRESETS = \[([^\]]*)\]/.exec(assistantSource)?.[1] ?? ''
+  assert.ok(assistantPresets.length > 0, '未找到助理派发白名单 ASSISTANT_AGENT_PRESETS')
+  assert.equal(assistantPresets.includes('orch-sentinel'), false, '助理派发白名单不得加入哨兵')
 })
 
 /** 一个节点自身行的 id（`- id: x`）或它唯一子节点里的 id。 */
@@ -227,7 +260,7 @@ test('协调者、探索者与执行者预设各挂一条官方 session_send_mes
   }
 })
 
-test('preset-tools 的 config 形状：deny 是非空字符串数组，六个预设都不暴露 wait_agent', () => {
+test('preset-tools 的 config 形状：deny 是非空字符串数组，六个非哨兵预设都不暴露 wait_agent', () => {
   const rows = rowsWhereId('preset-tools')
   for (const row of rows) {
     const config = childOf(row, 'config')
@@ -322,9 +355,9 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
 })
 
-test('PTC 边界：五个受限预设各恰挂一条官方 native 根并条件兼容 0.2.x，执行者有意继承宿主根', () => {
+test('PTC 边界：六个受限预设（含零工具哨兵）各恰挂一条官方 native 根并条件兼容 0.2.x，执行者有意继承宿主根', () => {
   const NATIVE_NAME = '@deepseek-ai/dsh-tool-registry-native'
-  const restricted = ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset']
+  const restricted = ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset', 'orch-sentinel-preset']
   const root = tempDir('orch-native-root-')
   try {
     const resolvableBase = pathToFileURL(join(root, 'host', 'cordis.patch.yml')).href
@@ -347,10 +380,17 @@ test('PTC 边界：五个受限预设各恰挂一条官方 native 根并条件�
       assert.equal(disabledAt(resolvableBase), false, `${preset} 宿主提供 native 注册表时必须 enabled`)
       assert.equal(disabledAt(unresolvableBase), true, `${preset} 0.2.x 缺 native 注册表时必须条件禁用`)
       const presetTools = pluginById(plugins, 'preset-tools')
-      assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
-      const deny = listOf(childOf(presetTools, 'config') as YamlRow, 'deny')
-      for (const reserved of ['run_code', 'tool-registry-native']) {
-        assert.equal(deny.includes(reserved), false, `${preset} 不得靠 deny 名单遮 ${reserved}`)
+      if (preset === 'orch-sentinel-preset') {
+        assert.equal(presetTools, undefined, '哨兵不用 preset-tools（空 allow 会报错），改用专用空工具面')
+        const surface = pluginById(plugins, 'sentinel-surface')
+        assert.ok(surface !== undefined, '哨兵缺 sentinel-surface')
+        assert.equal(childOf(surface, 'config'), undefined, 'sentinel-surface 无需配置')
+      } else {
+        assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
+        const deny = listOf(childOf(presetTools, 'config') as YamlRow, 'deny')
+        for (const reserved of ['run_code', 'tool-registry-native']) {
+          assert.equal(deny.includes(reserved), false, `${preset} 不得靠 deny 名单遮 ${reserved}`)
+        }
       }
       assert.equal(pluginById(plugins, 'tool-registry-ptc'), undefined, `${preset} 不挂 PTC 根`)
     }

@@ -48,6 +48,7 @@ const fixture = (options: FixtureOptions = {}) => {
     [COORDINATOR, coordinator],
     [PLAIN, plain],
     ['c-1', { session: { header: { agentPreset: 'orch-executor' } } }],
+    ['c-sentinel', { session: { header: { agentPreset: 'orch-sentinel' } } }],
   ])
   const agents = { get: (id: string) => known.get(id) }
   const ctx = {
@@ -250,4 +251,14 @@ test('createWatchdog：关闭时定时器不扫描，重新开启后继续提醒
   await new Promise(resolve => setTimeout(resolve, 200))
   assert.equal(messages.length, 1)
   watchdog.stop()
+})
+
+test('哨兵子代理不进入超时看门狗：即使父协调者在线、超时很久也不提醒', () => {
+  const f = fixture()
+  f.start(COORDINATOR, 'c-sentinel')
+  f.advance(120)
+  f.scan()
+  assert.equal(f.messages.length, 0)
+  assert.deepEqual(f.warnings, [])
+  f.open()
 })
