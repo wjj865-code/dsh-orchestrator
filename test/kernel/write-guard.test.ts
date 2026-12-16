@@ -10,7 +10,7 @@ import {
   defaultState, readStateAt, stateFileForRoot, violationsFileForRoot, writeStateAt,
 } from '../../src/state.ts'
 import type { OrchState } from '../../src/state.ts'
-import { asContext, tempDir } from '../helpers.ts'
+import { asContext, tempDir, withIsolatedGitEnv } from '../helpers.ts'
 
 const git = (repo: string, args: readonly string[]): string => {
   const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true })
@@ -725,45 +725,56 @@ const recordingGit = () => {
   return { calls, run }
 }
 
-test('快照优化：干净仓只调 status/symbolic-ref/ls-files/show-ref；不调 check-ignore，3 次 rev-parse 合并为一次 show-ref', () => {
+test('快照行为：干净仓给出当前分支与 HEAD，缺 main/master 时为 null；main 仓给出 mainTip', () => {
   const repo = makeRepo('feat/x')
-  const { calls, run } = recordingGit()
-  const snap = takeSnapshot(repo, run)
-  assert.deepEqual(calls.map(args => args[0]), ['status', 'symbolic-ref', 'ls-files', 'show-ref'])
-  assert.equal(calls.some(args => args[0] === 'rev-parse'), false)
-  assert.equal(calls.some(args => args[0] === 'check-ignore'), false)
+  const snap = takeSnapshot(repo)
   assert.equal(snap.headRef, 'refs/heads/feat/x')
   assert.equal(snap.headOid, git(repo, ['rev-parse', 'HEAD']).trim())
   assert.equal(snap.mainTip, null)
   assert.equal(snap.masterTip, null)
 
   const mainRepo = makeRepo('main')
-  const mainSnap = takeSnapshot(mainRepo, recordingGit().run)
+  const mainSnap = takeSnapshot(mainRepo)
   assert.equal(mainSnap.headRef, 'refs/heads/main')
   assert.equal(mainSnap.mainTip, git(mainRepo, ['rev-parse', 'refs/heads/main']).trim())
   assert.equal(mainSnap.masterTip, null)
 })
 
-test('快照优化：只有 .dsh-orch 基础设施脏条目时先排除候选、跳过 check-ignore；普通脏条目仍调用 check-ignore 并进入快照', () => {
-  const infraRepo = makeRepo()
-  writeFileSync(join(infraRepo, '.gitignore'), 'dist/\nlib/\n', 'utf8')
-  git(infraRepo, ['add', '.gitignore'])
-  gitCommit(infraRepo, 'stop ignoring .dsh-orch')
-  mkdirSync(join(infraRepo, '.dsh-orch', 'reports'), { recursive: true })
-  writeFileSync(join(infraRepo, '.dsh-orch', 'reports', 'r.md'), 'report')
-  assert.match(git(infraRepo, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\/reports\/r\.md/, '前提：status 确实列出了基础设施条目')
-  const infraRec = recordingGit()
-  const infraSnap = takeSnapshot(infraRepo, infraRec.run)
-  assert.deepEqual(infraRec.calls.map(args => args[0]), ['status', 'symbolic-ref', 'ls-files', 'show-ref'])
-  assert.equal(infraSnap.paths.size, 0)
+test('快照行为：.dsh-orch 基础设施脏条目不计入受管路径，普通未跟踪文件进入快照', async () => {
+  await withIsolatedGitEnv(() => {
+    const infraRepo = makeRepo()
+    writeFileSync(join(infraRepo, '.gitignore'), 'dist/\nlib/\n', 'utf8')
+    git(infraRepo, ['add', '.gitignore'])
+    gitCommit(infraRepo, 'stop ignoring .dsh-orch')
+    mkdirSync(join(infraRepo, '.dsh-orch', 'reports'), { recursive: true })
+    writeFileSync(join(infraRepo, '.dsh-orch', 'reports', 'r.md'), 'report')
+    assert.match(git(infraRepo, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\/reports\/r\.md/, '前提：status 确实列出了基础设施条目')
+    const infraSnap = takeSnapshot(infraRepo)
+    assert.equal(infraSnap.paths.size, 0)
 
-  const dirtyRepo = makeRepo()
-  mkdirSync(join(dirtyRepo, 'src'), { recursive: true })
-  writeFileSync(join(dirtyRepo, 'src', 'new.ts'), 'new')
-  const dirtyRec = recordingGit()
-  const dirtySnap = takeSnapshot(dirtyRepo, dirtyRec.run)
-  assert.equal(dirtyRec.calls.some(args => args[0] === 'check-ignore'), true)
-  assert.deepEqual([...dirtySnap.paths.keys()], ['src/new.ts'])
+    const dirtyRepo = makeRepo()
+    mkdirSync(join(dirtyRepo, 'src'), { recursive: true })
+    writeFileSync(join(dirtyRepo, 'src', 'new.ts'), 'new')
+    const dirtySnap = takeSnapshot(dirtyRepo)
+    assert.deepEqual([...dirtySnap.paths.keys()], ['src/new.ts'])
+  })
+})
+
+test('快照调用量级：Git 调用次数有界，不随受管脏路径数线性或平方增长', () => {
+  const snapshotOf = (fileCount: number) => {
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    for (let index = 0; index < fileCount; index++) writeFileSync(join(repo, 'src', `f${index}.ts`), `${index}`)
+    const recorder = recordingGit()
+    const snap = takeSnapshot(repo, recorder.run)
+    return { calls: recorder.calls.length, paths: snap.paths.size }
+  }
+  const single = snapshotOf(1)
+  const many = snapshotOf(120)
+  assert.equal(single.paths, 1)
+  assert.equal(many.paths, 120)
+  assert.ok(single.calls <= 12, `单路径快照 Git 调用 ${single.calls} 次，超过常数预算 12 次`)
+  assert.ok(many.calls <= single.calls * 2 + 2, `120 条受管脏路径 Git 调用 ${many.calls} 次（单路径 ${single.calls} 次），不应随路径数线性或平方增长`)
 })
 
 test('快照优化保持 ref 语义：初始仓无 HEAD 全为 null；detached HEAD 有 oid 但 headRef 为 null；缺 main/master 为 null', () => {

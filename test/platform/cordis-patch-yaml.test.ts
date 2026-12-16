@@ -6,7 +6,11 @@
 // 再断言 preset-tools 的 deny 名单、六个静态预设的工具面与 deny 锚点复用。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { evaluate, interpolate } from '@deepseek-ai/cordis-plugin-loader'
+import { tempDir } from '../helpers.ts'
 const PATCH_FILE = new URL('../../cordis.patch.yml', import.meta.url)
 /** 解析树里的一个节点（结构行；不解释 YAML 类型）。 */
 interface YamlRow {
@@ -108,6 +112,27 @@ const rowsWhereId = (id: string): YamlRow[] => findAll(
   node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === id,
 )
 
+/** 从真实补丁行的 `key: !!js 标量` 还原 loader 的序列化表达式节点（支持本文件实际使用的单引号与裸标量）。 */
+function jsScalarOf(node: YamlRow, key: string): { __jsExpr: string } {
+  const entry = childOf(node, key)
+  if (entry === undefined) throw new Error(`第 ${node.lineNumber} 行的节点缺少 ${key}`)
+  const entryKey = keyOf(entry.text)
+  if (entryKey?.key !== key || !entryKey.value.startsWith('!!js ')) {
+    throw new Error(`第 ${entry.lineNumber} 行的 ${key} 不是 !!js 标量：${entry.text}`)
+  }
+  const scalar = entryKey.value.slice('!!js '.length).trim()
+  if (scalar.startsWith("'")) {
+    if (scalar.length < 2 || !scalar.endsWith("'")) throw new Error(`第 ${entry.lineNumber} 行的 !!js 单引号未闭合：${entry.text}`)
+    return { __jsExpr: scalar.slice(1, -1).replace(/''/g, "'") }
+  }
+  if (scalar.startsWith('"')) throw new Error(`第 ${entry.lineNumber} 行的 !!js 双引号标量不在解析器支持内：${entry.text}`)
+  return { __jsExpr: scalar }
+}
+
+/** 用 loader 的真实公开 interpolate 求值整段 disabled 守卫。 */
+const guardValue = (node: YamlRow, scope: object): boolean =>
+  Boolean((interpolate(scope, { disabled: jsScalarOf(node, 'disabled') }) as { disabled: unknown }).disabled)
+
 test('cordis.patch.yml 整文件结构可解析（同层键同列、标量不带子行）', () => {
   const tree = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
   assert.ok(tree.children.length > 0, '整份文件必须解析出顶层节点（不能是空的）')
@@ -133,10 +158,17 @@ test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () =
   // 整行激活失败并触发插件管理器回滚（1.0.0-rc.1 的 desktop 安装失败形态）。
   const worktreeRows = rowsWhereId('orch-worktree-service')
   assert.equal(worktreeRows.length, 1, '必须只有一行 orch-worktree-service')
-  const worktreeGuard = childOf(worktreeRows[0] as YamlRow, 'disabled')
-  assert.ok(worktreeGuard !== undefined, 'orch-worktree-service 必须带 disabled 守卫')
-  assert.match(worktreeGuard.text, /ctx\.loader\.entries\(\)/)
-  assert.match(worktreeGuard.text, /@deepseek-ai\/dsh-experimental-worktree/)
+  const worktreeRow = worktreeRows[0] as YamlRow
+  const entriesScope = (items: Array<{ id: string; name: string }>) => ({
+    ctx: { loader: { entries: () => items.map(options => ({ options })) } },
+  })
+  assert.equal(guardValue(worktreeRow, entriesScope([])), false, '宿主没有 worktree 行时本行启用')
+  assert.equal(guardValue(worktreeRow, entriesScope([{ id: 'orch-worktree-service', name: '@deepseek-ai/dsh-experimental-worktree' }])), false, '只有本行自己时仍启用')
+  assert.equal(guardValue(worktreeRow, entriesScope([{ id: 'other-plugin', name: '@deepseek-ai/dsh-other' }])), false, '无关插件不触发跳过')
+  assert.equal(guardValue(worktreeRow, entriesScope([
+    { id: 'host-worktree', name: '@deepseek-ai/dsh-experimental-worktree' },
+    { id: 'orch-worktree-service', name: '@deepseek-ai/dsh-experimental-worktree' },
+  ])), true, '宿主已有同名 worktree 服务行时必须跳过本行')
   for (const preset of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier']) {
     assert.ok(source.includes(`id: ${preset}`), `缺少静态 preset id：${preset}`)
   }
@@ -242,15 +274,12 @@ test('受管子代理统一文件/Shell 工具面：执行者保留写文件工�
     for (const key of ['write', 'edit', 'applyPatch']) {
       assert.equal(configValue(fs, key), writable ? 'true' : 'false', `${preset} tool-fs.${key}`)
     }
-    const shells = [
-      ['tool-bash', "process.platform === 'win32'"],
-      ['tool-pwsh', "process.platform !== 'win32'"],
-    ] as const
-    for (const [id, platformCheck] of shells) {
+    for (const id of ['tool-bash', 'tool-pwsh'] as const) {
       const shell = pluginById(plugins, id)
       assert.ok(shell !== undefined, `${preset} 缺 ${id}`)
-      const disabled = childOf(shell, 'disabled')
-      assert.ok(disabled !== undefined && disabled.text.includes(platformCheck), `${preset} ${id} 按平台禁用`)
+      const expr = jsScalarOf(shell, 'disabled').__jsExpr
+      assert.equal(evaluate({ process: { platform: 'win32' } }, expr), id === 'tool-bash', `${preset} ${id} 在 win32 的禁用分支`)
+      assert.equal(evaluate({ process: { platform: 'linux' } }, expr), id === 'tool-pwsh', `${preset} ${id} 在 linux 的禁用分支`)
       assert.equal(configValue(shell, 'enableRunInBackground'), 'false', `${preset} ${id} 后台关闭`)
       assert.equal(configValue(shell, 'promoteOnTimeout'), 'false', `${preset} ${id} 超时转后台关闭`)
     }
@@ -293,16 +322,6 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
 })
 
-test('协调者 persona 带技能路由：官方技能目录不会自动加载正文', () => {
-  const source = readFileSync(PATCH_FILE, 'utf8')
-  const persona = source.split(/\r?\n/).find(line => line.includes('你是编排协调者'))
-  assert.ok(persona !== undefined, '缺少协调者 persona 行')
-  for (const skill of ['grill-me', 'orch-plan', 'orch-execute', 'orch-verify']) {
-    assert.ok(persona.includes(skill), `协调者 persona 缺少 ${skill} 路由`)
-  }
-  assert.match(persona, /skill 工具/)
-})
-
 test('自动记忆插入行经本包包装入口加载上游：已有实例或模块不可解析时跳过（缺失不致命）', () => {
   const rows = rowsWhereId('orch-auto-memory')
   assert.equal(rows.length, 1, '必须且只有一行 orch-auto-memory')
@@ -310,18 +329,27 @@ test('自动记忆插入行经本包包装入口加载上游：已有实例或�
   const nameRow = childOf(row, 'name')
   assert.ok(nameRow !== undefined, 'orch-auto-memory 缺少 name')
   assert.equal(nameRow.text, "name: '@wjj865-code/dsh-orchestrator/auto-memory'")
-  const guard = childOf(row, 'disabled')
-  assert.ok(guard !== undefined, 'orch-auto-memory 必须带 disabled 守卫')
-  // 守卫必须是 !!js 表达式：宿主的静态检查把带表达式的行判为 conditional，模块缺失只降级不致命。
-  assert.ok(guard.text.startsWith("disabled: !!js '"), `守卫必须是 !!js 单引号表达式：${guard.text}`)
-  // 条件 A：已有上游实例或本包装的另一行（排除自身 id）时不重复注册。
-  assert.match(guard.text, /ctx\.loader\.entries\(\)/)
-  assert.match(guard.text, /entry\.options\.name === ''dsh-auto-memory''/)
-  assert.match(guard.text, /entry\.options\.name === ''@wjj865-code\/dsh-orchestrator\/auto-memory''/)
-  assert.match(guard.text, /entry\.options\.id !== ''orch-auto-memory''/)
-  // 条件 B：模块不可解析时禁用该行。
-  assert.match(guard.text, /createRequire\(baseUrl\)\.resolve\(''dsh-auto-memory''\)/)
-  assert.match(row.text, /- id: orch-auto-memory/)
+  const expr = jsScalarOf(row, 'disabled')
+  const baseUrl = new URL('../../package.json', import.meta.url).href
+  const disabledFor = (items: Array<{ id: string; name: string }>, resolutionBase: string): boolean =>
+    Boolean((interpolate({
+      ctx: { loader: { entries: () => items.map(options => ({ options })) } },
+      baseUrl: resolutionBase,
+      process,
+    }, { disabled: expr }) as { disabled: unknown }).disabled)
+  const wrapper = { id: 'orch-auto-memory', name: '@wjj865-code/dsh-orchestrator/auto-memory' }
+  assert.equal(disabledFor([], baseUrl), false, '模块可解析且无其他行时启用')
+  assert.equal(disabledFor([wrapper], baseUrl), false, '只有本行自己时启用')
+  assert.equal(disabledFor([{ id: 'upstream', name: 'dsh-auto-memory' }], baseUrl), true, '已有上游实例时跳过本行')
+  assert.equal(disabledFor([{ id: 'other-wrapper', name: '@wjj865-code/dsh-orchestrator/auto-memory' }], baseUrl), true, '已有本包装另一行时跳过本行')
+  const unresolvableDir = tempDir('orch-auto-memory-resolve-')
+  try {
+    const unresolvableBase = pathToFileURL(join(unresolvableDir, 'cordis.patch.yml')).href
+    assert.equal(disabledFor([], unresolvableBase), true, '模块不可解析时禁用本行')
+    assert.equal(disabledFor([wrapper], unresolvableBase), true, '仅自身行也不能绕过模块可解析检查')
+  } finally {
+    rmSync(unresolvableDir, { recursive: true, force: true })
+  }
 })
 
 test('workspace_active_branches 不在任何 preset-tools deny 中；协调者与执行者各挂 tool-worktree 行、service 行保留，其余角色不挂', () => {

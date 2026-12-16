@@ -1,8 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { apply, inject, name, Config, kernelConfigSchema } from '../../src/index.ts'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Context, Service } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import { apply, inject, name, kernelConfigSchema } from '../../src/index.ts'
 import type { HostTool } from '../../src/context.ts'
 import type { GuardExecution } from '../../src/guards.ts'
 import { defaultState, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
@@ -44,6 +52,91 @@ const call = async (tool: HostTool, repo: string, args: Record<string, unknown>,
 
 const violations: OrchState['violations'] = [{ time: 1, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'outside-scope' }]
 
+class MinimalSystemPrompt extends Service {
+  constructor(ctx: Context) { super(ctx, 'systemPrompt') }
+  tools(_provider: unknown): () => void { return () => {} }
+  section(_definition: unknown): () => void { return () => {} }
+  context(_definition: unknown): () => void { return () => {} }
+}
+
+const INDEX_ENTRY = pathToFileURL(fileURLToPath(new URL('../../src/index.ts', import.meta.url))).href
+const PACKAGE_URL = new URL('../../package.json', import.meta.url).href
+
+const makeMainRepo = (): { root: string; repo: string } => {
+  const root = tempDir('orch-kernel-loader-')
+  const repo = join(root, 'repo')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  const git = (args: readonly string[]): string => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true })
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`)
+    return result.stdout
+  }
+  git(['init', '-q', '-b', 'main'])
+  writeFileSync(join(repo, '.gitignore'), '.dsh-orch/\n', 'utf8')
+  writeFileSync(join(repo, 'README.md'), '# repo\n', 'utf8')
+  git(['add', '.gitignore', 'README.md'])
+  git(['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init'])
+  return { root, repo }
+}
+
+const resultTextOf = (result: ToolExecutionResult): string =>
+  result.content.map(block => block.type === 'text' ? block.text : '').join('\n')
+
+/** 真实 Cordis + ToolsService + Loader：Loader 的 create/update 是唯一配置入口，守卫通过真实工具派发观察。 */
+const loadKernel = async (repo: string, config: Record<string, unknown>) => {
+  const app = new Context()
+  new MinimalSystemPrompt(app)
+  const tools = new ToolsService(app)
+  const loaderFiber = app.plugin(Loader, { baseUrl: PACKAGE_URL })
+  await loaderFiber
+  tools.setRoot(new NativeToolRegistry())
+  const id = await app.loader.create({ name: INDEX_ENTRY, config })
+  await app.loader.await()
+  const entry = app.loader.resolve(id)
+  const fiber = entry.fiber
+  assert.ok(fiber !== undefined, 'orchestrator entry 必须激活出 Fiber')
+  tools.register({
+    name: 'write',
+    description: '向临时仓库写入文件的测试工具',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string' }, content: { type: 'string' } },
+      required: ['path', 'content'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value === undefined ? '' : String(value) }] },
+    async execute(rawArgs) {
+      const args = rawArgs as { path: string; content: string }
+      writeFileSync(join(repo, args.path), args.content, 'utf8')
+      return 'wrote'
+    },
+  })
+  const warnings = (): string[] => app.logger.buffer
+    .filter(message => message.type === 'warn')
+    .flatMap(message => message.args)
+    .filter((arg): arg is string => typeof arg === 'string')
+  const executeWrite = async (path: string, content: string): Promise<ToolExecutionResult> => {
+    const batch = await tools.execute({
+      calls: [{
+        type: 'tool-call', id: 'write-call', name: 'write', arguments: JSON.stringify({ path, content }),
+      }] as unknown as Parameters<ToolsService['execute']>[0]['calls'],
+      signal: new AbortController().signal,
+      agent: {
+        id: 'executor-1', session: { id: 'executor-1', header: { agentPreset: 'orch-executor', cwd: repo } },
+      } as unknown as Agent,
+    })
+    const [callResult] = batch.results
+    assert.ok(callResult !== undefined)
+    return callResult.result
+  }
+  const close = async (): Promise<void> => {
+    await fiber.dispose()
+    await loaderFiber.dispose()
+    await app.fiber.dispose()
+  }
+  return { app, tools, id, entry, fiber, warnings, executeWrite, close }
+}
+
 test('入口契约：注册 orch_mode、workspace_active_branches、状态卡、写域后检两个 Hook 与看门狗，不再有旧 guard/观察器', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
@@ -70,30 +163,62 @@ test('kernelConfigSchema：默认保护主分支并启用看门狗，非法配�
   assert.match(f.warnings[0], /内核配置非法/)
 })
 
-test('Config：4 个内核键默认值正确、标记 volatile 且可按引用解析', () => {
-  assert.equal(Config.meta.loose, true)
-  const resolved = Config({}) as Record<string, { get(): unknown }>
-  assert.equal(resolved.protectDefaultBranch.get(), true)
-  assert.equal(resolved.idleWatchdog.get(), true)
-  assert.equal(resolved.idleWatchdogMinutes.get(), 15)
-  assert.equal(resolved.idleWatchdogIntervalMinutes.get(), 5)
-  const fractional = Config({ idleWatchdogMinutes: 0.25 }) as Record<string, { get(): unknown }>
-  assert.equal(fractional.idleWatchdogMinutes.get(), 0.25)
-  assert.match(JSON.stringify(Config), /"volatile":true/)
+test('真实 Loader：默认配置保护 main 分支，正小数与未知配置键被接受', async () => {
+  const { root, repo } = makeMainRepo()
+  try {
+    writeStateAt(stateFileForRoot(repo), {
+      ...defaultState(1), active: true, phase: 'execute',
+      writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }],
+    })
+    const host = await loadKernel(repo, { idleWatchdogMinutes: 0.25, idleWatchdogIntervalMinutes: 0.25, unknownSetting: 'kept' })
+    try {
+      assert.equal(host.fiber.state, host.app.fiber.state, '默认配置下内核 Fiber 保持 ACTIVE')
+      assert.deepEqual(host.warnings().filter(message => message.includes('内核配置非法')), [], '正小数与未知键不得触发非法配置回落')
+      const result = await host.executeWrite('src/a.ts', 'x')
+      assert.equal(result.isError ? result.error.info?.code : undefined, 'ORCH_WRITE_VIOLATION', '默认 protectDefaultBranch=true 拦截 main 写入')
+      assert.match(resultTextOf(result), /protected-branch/)
+    } finally {
+      await host.close()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
-test('volatile 配置热生效：解包引用并触发重解析；废弃状态位不随配置同步', async () => {
-  const f = setup()
-  const resolved = Config({ protectDefaultBranch: false, idleWatchdog: true }) as Record<string, unknown>
-  apply(asContext(f.ctx), resolved)
-  await call(f.tools[0], f.repo, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
-  assert.equal(f.handlers.has('loader/volatile-update'), true)
-  const ref = resolved.protectDefaultBranch as Record<symbol, (value: unknown) => void>
-  ref[Symbol.for('cosmokit.volatile.write')](true)
-  f.handlers.get('loader/volatile-update')?.([['protectDefaultBranch']])
-  await call(f.tools[0], f.repo, { action: 'cancel' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
+test('loader.update 热切换 protectDefaultBranch：同一 Fiber 保持 ACTIVE，main 写入由接受变 ORCH_WRITE_VIOLATION', async () => {
+  const { root, repo } = makeMainRepo()
+  try {
+    writeStateAt(stateFileForRoot(repo), {
+      ...defaultState(1), active: true, phase: 'execute',
+      writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }],
+    })
+    const host = await loadKernel(repo, { protectDefaultBranch: false, idleWatchdog: false })
+    try {
+      const before = await host.executeWrite('src/a.ts', 'before')
+      assert.equal(before.isError, false, '关闭保护后写域内 main 写入被接受')
+      assert.equal(readFileSync(join(repo, 'src', 'a.ts'), 'utf8'), 'before')
+      const activeFiber = host.entry.fiber
+      assert.ok(activeFiber !== undefined)
+      const activeState = activeFiber.state
+
+      await host.app.loader.update(host.id, { config: { protectDefaultBranch: true, idleWatchdog: false } })
+
+      assert.equal(host.app.loader.resolve(host.id).fiber, activeFiber, '热更新不得重挂 Fiber')
+      assert.equal(activeFiber.state, activeState, '热更新后同一 Fiber 仍为原 ACTIVE 状态')
+      assert.equal(host.app.loader.locate(activeFiber), host.id)
+      const after = await host.executeWrite('src/b.ts', 'after')
+      assert.equal(after.isError ? after.error.info?.code : undefined, 'ORCH_WRITE_VIOLATION', '热开启保护后同一工具立即拦截')
+      assert.match(resultTextOf(after), /protected-branch/)
+      assert.equal(readFileSync(join(repo, 'src', 'b.ts'), 'utf8'), 'after', '后检失败不回滚已落盘改动')
+      const state = readStateAt(stateFileForRoot(repo))
+      assert.equal(state.violations.at(-1)?.reason, 'protected-branch')
+      assert.deepEqual(state.violations.at(-1)?.paths, ['src/b.ts'])
+    } finally {
+      await host.close()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('废弃字段 requireWorktreeOnParallel：不在 status 返回，start 保留旧值、cancel 回落默认占位，均不按 config 同步', async () => {

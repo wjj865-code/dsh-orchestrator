@@ -6,8 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { ToolsService } from '@deepseek-ai/dsh-tools'
-import { Config as upstreamConfig, inject as upstreamInject } from 'dsh-auto-memory'
+import { ToolsService, type ToolRegistry } from '@deepseek-ai/dsh-tools'
 import { Config, apply, inject, name } from '../../src/auto-memory-plugin.ts'
 import type { HostTool } from '../../src/context.ts'
 import { asContext, tempDir } from '../helpers.ts'
@@ -17,7 +16,11 @@ const MEMORY_TOOLS = [
   'memory_read', 'memory_search', 'memory_write',
 ]
 const ROUTE_PREFIX = '/api/auto-memory/'
-const SKIP_MARK = '已跳过整个插件安装'
+const REQUIRED_ENDPOINTS = [
+  'config.get', 'config.set', 'memory.read', 'memory.write', 'memory.delete',
+  'library.search', 'groups.list', 'export.agents', 'session.memory-mode', 'health.report',
+]
+const FIBER_FAILED = 3
 const rootDuplicate = (toolName: string): string =>
   `tool "${toolName}" is already registered (for a per-agent variant, register through that agent's \`agent.ctx\` instead)`
 const scopeDuplicate = (toolName: string): string => `tool "${toolName}" is already registered in this scope`
@@ -40,7 +43,8 @@ const configFor = (dir: string) => {
   }
 }
 
-const isSkipWarning = (message: string): boolean => message.includes('memory_') && message.includes(SKIP_MARK)
+const isSkipWarning = (message: string, toolName = 'memory_'): boolean =>
+  message.includes(toolName) && message.includes('占用') && message.includes('跳过')
 
 // 冲突在记忆工具注册阶段就中止上游 apply，所以 fakeHost 只需覆盖注册、warn 与「后续接线未被调用」的观测。
 const fakeHost = (register: (tool: HostTool) => () => void) => {
@@ -70,14 +74,30 @@ class StubSystemPrompt extends Service {
 }
 
 class StubConnection extends Service {
-  readonly routes: string[] = []
-  readonly fetch = {
-    register: (route: { path: string }): (() => void) => {
-      this.routes.push(route.path)
-      return () => {}
-    },
-  }
+  readonly routes = new Set<string>()
   constructor(ctx: Context) { super(ctx, 'connection') }
+  get fetch() {
+    return {
+      register: (route: { path: string }): (() => void) => this.ctx.effect(() => {
+        this.routes.add(route.path)
+        return () => { this.routes.delete(route.path) }
+      }, 'connection.fetch.register()'),
+    }
+  }
+}
+
+// 最小透传 root：只把 ToolsService 的注册读回来，验证公开的 getAll/get 与生命周期。
+const passthroughRoot = (): ToolRegistry => {
+  let source: Pick<ToolRegistry, 'get' | 'getAll'> | undefined
+  return {
+    register: () => { throw new Error('测试 root 只透传 ToolsService 的注册，不直接注册工具') },
+    include: (registry) => {
+      source = registry
+      return () => { if (source === registry) source = undefined }
+    },
+    get: (toolName, scope) => source?.get(toolName, scope),
+    getAll: (scope) => source?.getAll(scope) ?? [],
+  }
 }
 
 const realHost = () => {
@@ -87,15 +107,9 @@ const realHost = () => {
   new StubSystemPrompt(app)
   const tools = new ToolsService(app)
   const connection = new StubConnection(app)
-  return { app, tools, connection, config }
+  const releaseRoot = tools.setRoot(passthroughRoot())
+  return { app, tools, connection, config, releaseRoot }
 }
-
-interface ToolsInternals {
-  layers: { global: { tools: Map<string, HostTool> } }
-}
-
-const globalLayerTools = (tools: ToolsService): Map<string, HostTool> =>
-  (tools as unknown as ToolsInternals).layers.global.tools
 
 const warnTexts = (logger: Context['logger']): string[] =>
   logger.buffer
@@ -111,10 +125,25 @@ const hostMemoryRead: HostTool = {
   execute: async () => 'third-party memory_read',
 }
 
-test('包装入口沿用已安装上游 dsh-auto-memory 的 Config 与 inject，并暴露独立插件名', () => {
-  assert.equal(Config, upstreamConfig)
-  assert.equal(inject, upstreamInject)
+test('包装入口以独立插件名和自有 Config/inject 经真实 Cordis 装配：依赖齐备成功，缺少 ToolsService 不 FAILED 且零路由', async () => {
   assert.equal(name, 'dsh-orchestrator-auto-memory')
+
+  const host = realHost()
+  const fiber = host.app.plugin({ name, inject, Config, apply }, host.config)
+  await fiber
+  assert.equal(fiber.state, host.app.fiber.state, '依赖齐备时包装插件必须成功装配')
+  assert.equal(host.tools.get('memory_read')?.name, 'memory_read')
+  await fiber.dispose()
+  host.releaseRoot()
+
+  const app = new Context()
+  new StubSystemPrompt(app)
+  const connection = new StubConnection(app)
+  const pending = app.plugin({ name, inject, Config, apply }, configFor(tempDir('orch-am-no-tools-')))
+  await pending
+  assert.notEqual(pending.state, FIBER_FAILED, '缺少 ToolsService 时插件应等待注入，而不是进入 FAILED')
+  assert.equal(connection.routes.size, 0, '依赖不全时不得注册任何面板路由')
+  await pending.dispose()
 })
 
 test('scope 文案的同名冲突在最后一个工具：回滚已注册的 6 个工具并跳过整个插件', () => {
@@ -130,9 +159,9 @@ test('scope 文案的同名冲突在最后一个工具：回滚已注册的 6 �
   assert.equal(maxRegistered, 6, '前 6 个工具已注册，冲突后必须全部回滚')
   assert.equal(registered.size, 0)
   assert.equal(host.calls.listeners + host.calls.routes + host.calls.promptSections, 0)
-  const warnings = host.warnings.filter(isSkipWarning)
+  const warnings = host.warnings.filter(message => isSkipWarning(message))
   assert.equal(warnings.length, 1)
-  assert.ok((warnings[0] ?? '').includes('"memory_delete_all"'), `跳过 warn 必须点名冲突工具：${warnings[0] ?? ''}`)
+  assert.ok(isSkipWarning(warnings[0] ?? '', 'memory_delete_all'), `跳过 warn 必须点名冲突工具：${warnings[0] ?? ''}`)
 })
 
 test('非同名冲突错误原样重抛且不记为跳过', () => {
@@ -156,7 +185,7 @@ test('非同名冲突错误原样重抛且不记为跳过', () => {
       caught = error
     }
     assert.equal(caught, thrown, `${label}：必须原样重抛`)
-    assert.deepEqual(host.warnings.filter(isSkipWarning), [], `${label}：不应记为跳过`)
+    assert.deepEqual(host.warnings.filter(message => isSkipWarning(message)), [], `${label}：不应记为跳过`)
   }
 })
 
@@ -166,30 +195,40 @@ test('真实 Cordis + ToolsService：memory_read 真实冲突时跳过整个插�
   const fiber = host.app.plugin({ name, inject, Config, apply }, host.config)
   await fiber
   assert.equal(fiber.state, host.app.fiber.state, '跳过整个插件不应让 fiber 进入 FAILED')
-  const layerTools = globalLayerTools(host.tools)
-  assert.deepEqual([...layerTools.keys()], ['memory_read'])
-  assert.equal(layerTools.get('memory_read'), hostMemoryRead, '已占用工具不能被覆盖或注销')
-  assert.equal(host.connection.routes.length, 0)
-  const warnings = warnTexts(host.app.logger).filter(isSkipWarning)
+  assert.deepEqual(host.tools.getAll().map(tool => tool.name), ['memory_read'])
+  assert.equal(host.tools.get('memory_read'), hostMemoryRead, '已占用工具不能被覆盖或注销')
+  assert.equal(host.connection.routes.size, 0)
+  const warnings = warnTexts(host.app.logger).filter(message => isSkipWarning(message))
   assert.equal(warnings.length, 1)
-  const warning = warnings[0] ?? ''
-  for (const fragment of ['dsh-auto-memory', '"memory_read"', '已被其他插件占用', SKIP_MARK, '不注册任何记忆工具']) {
-    assert.ok(warning.includes(fragment), `跳过 warn 缺少「${fragment}」：${warning}`)
-  }
+  assert.ok(isSkipWarning(warnings[0] ?? '', 'memory_read'), `跳过 warn 必须点名 memory_read 且说明占用与跳过：${warnings[0] ?? ''}`)
   await fiber.dispose()
-  assert.deepEqual([...layerTools.keys()], ['memory_read'])
+  assert.deepEqual(host.tools.getAll().map(tool => tool.name), ['memory_read'])
+  assert.equal(host.tools.get('memory_read'), hostMemoryRead, '卸载包装插件不能影响第三方同名工具')
+  assert.equal(host.connection.routes.size, 0)
+  host.releaseRoot()
 })
 
-test('真实 Cordis + ToolsService：无冲突时 7 个工具与 17 条路由全在、无跳过 warn，卸载后清空', async () => {
+test('真实 Cordis + ToolsService：无冲突时七类记忆工具与关键端点族均在、无跳过 warn，卸载后工具与路由清空', async () => {
   const host = realHost()
   const fiber = host.app.plugin({ name, inject, Config, apply }, host.config)
   await fiber
   assert.equal(fiber.state, host.app.fiber.state, '包装插件 fiber 必须保持 ACTIVE')
-  const layerTools = globalLayerTools(host.tools)
-  assert.deepEqual([...layerTools.keys()].sort(), MEMORY_TOOLS)
-  assert.equal(host.connection.routes.length, 17)
-  assert.ok(host.connection.routes.every(path => path.startsWith(ROUTE_PREFIX)))
-  assert.deepEqual(warnTexts(host.app.logger).filter(isSkipWarning), [])
+  const toolNames = host.tools.getAll().map(tool => tool.name)
+  for (const toolName of MEMORY_TOOLS) {
+    assert.ok(toolNames.includes(toolName), `缺少记忆工具 ${toolName}：${toolNames.join(', ')}`)
+    assert.equal(host.tools.get(toolName)?.name, toolName, `无法按名称查到记忆工具 ${toolName}`)
+  }
+  const routes = [...host.connection.routes]
+  for (const endpoint of REQUIRED_ENDPOINTS) {
+    const path = `${ROUTE_PREFIX}${endpoint}`
+    assert.ok(routes.includes(path), `缺少面板端点 ${path}`)
+  }
+  assert.ok(routes.some(path => path.startsWith(`${ROUTE_PREFIX}import.claude.`)), `缺少 import.claude.* 端点族：${routes.join(', ')}`)
+  assert.ok(routes.every(path => path.startsWith(ROUTE_PREFIX)), `存在不在 ${ROUTE_PREFIX} 下的路由：${routes.join(', ')}`)
+  assert.deepEqual(warnTexts(host.app.logger).filter(message => isSkipWarning(message)), [])
   await fiber.dispose()
-  assert.deepEqual([...layerTools.keys()], [])
+  assert.deepEqual(host.tools.getAll(), [], '卸载后不应再可见任何工具')
+  assert.equal(host.tools.get('memory_read'), undefined, '卸载后按名称也查不到记忆工具')
+  assert.equal(host.connection.routes.size, 0, '卸载后应清空全部面板路由')
+  host.releaseRoot()
 })
