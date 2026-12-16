@@ -1,22 +1,22 @@
-// 设置页「智能编排」：只编辑看门狗三项；读写全部走宿主 configForms，不直接碰 profile patch。
+// 设置页「智能编排」：看门狗、独立哨兵、进度心跳共 17 键；读写全部走宿主 configForms，不直接碰 profile patch。
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '../types.ts'
-import { dirtyOps, draftOf, isConflict, messageOf, parseDraft, readFields } from './model.ts'
-import type { WatchdogDraft } from './model.ts'
-
-const EMPTY_DRAFT: WatchdogDraft = {
-  idleWatchdog: false,
-  idleWatchdogMinutes: '',
-  idleWatchdogIntervalMinutes: '',
-}
+import { DEFAULT_FIELDS } from './defaults.ts'
+import {
+  EDITABLE_KEYS, draftOf, isConflict, messageOf, parseDraft, readFields, saveOps,
+} from './model.ts'
+import type {
+  BooleanKey, DecimalKey, DraftErrors, IntegerKey, SettingsDraft, SettingsKey,
+} from './model.ts'
 
 const CSS = `
-.orch-settings{padding:24px 28px 32px;max-width:720px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}
+.orch-settings{display:flex;flex-direction:column;gap:16px;padding:24px 28px 32px;max-width:720px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}
 .orch-settings-card{border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);padding:20px 24px 16px}
 .orch-settings-head{display:flex;flex-direction:column;gap:4px;margin-bottom:18px}
 .orch-settings-title{margin:0;font-size:16px;font-weight:600;line-height:24px}
 .orch-settings-description{margin:0;color:var(--dsw-alias-label-secondary,#55585f);font-size:13px;line-height:20px}
-.orch-settings-fields{display:flex;flex-direction:column;gap:16px;padding:4px 0 18px}
+.orch-settings-fields{display:flex;flex-direction:column;gap:16px;padding:4px 0 0;margin:0}
+.orch-settings-field{display:flex;flex-direction:column;gap:6px}
 .orch-settings-row{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:0}
 .orch-settings-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .orch-settings-label{font-size:14px;line-height:22px;font-weight:500}
@@ -25,6 +25,7 @@ const CSS = `
 .orch-settings-input{width:88px;height:32px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:8px;background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;font-size:13px;font-variant-numeric:tabular-nums;transition:border-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
 .orch-settings-input:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.18))}
 .orch-settings-input:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:1px}
+.orch-settings-input[aria-invalid='true']{border-color:var(--dsw-alias-state-error-primary,#ec1313)}
 .orch-settings-input:disabled{opacity:.55;cursor:not-allowed}
 .orch-settings-unit{color:var(--dsw-alias-label-tertiary,#8a8f99);font-size:12px}
 .orch-settings-switch{position:relative;flex:0 0 auto;width:36px;height:20px;padding:0;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:999px;background:var(--dsw-alias-bg-layer-2,#f2f3f5);cursor:pointer;transition:background-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease),border-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
@@ -33,22 +34,140 @@ const CSS = `
 .orch-settings-switch[data-on='true']{border-color:transparent;background:var(--dsw-alias-state-business-primary,#4d6bfe)}
 .orch-settings-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
 .orch-settings-switch[data-on='true'] .orch-settings-knob{transform:translateX(16px)}
-.orch-settings-state,.orch-settings-error{margin:0 0 12px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary,#8a8f99)}
-.orch-settings-error{color:var(--dsw-alias-state-error-primary,#ec1313)}
-.orch-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:16px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
+.orch-settings-state{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary,#8a8f99)}
+.orch-settings-stateCard{display:flex;flex-direction:column;gap:4px}
+.orch-settings-fieldError{margin:0;font-size:12px;line-height:18px;text-align:right;color:var(--dsw-alias-state-error-primary,#ec1313)}
+.orch-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px 12px 24px}
 .orch-settings-notice{color:var(--dsw-alias-label-tertiary,#8a8f99);font-size:12px;line-height:18px}
 .orch-settings-notice.is-error{color:var(--dsw-alias-state-error-primary,#ec1313)}
-.orch-settings-save{height:32px;padding:0 16px;border:0;border-radius:8px;background:var(--dsw-alias-state-business-primary,#4d6bfe);color:#fff;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:filter var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease),opacity var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
+.orch-settings-actions{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto}
+.orch-settings-reset,.orch-settings-save{height:32px;padding:0 16px;border-radius:8px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease),filter var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease),opacity var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
+.orch-settings-reset{border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-alias-bg-layer-1,#fff);color:inherit}
+.orch-settings-reset:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,#f2f3f5)}
+.orch-settings-reset:active:not(:disabled){background:var(--dsw-alias-bg-layer-3,#e6e8eb)}
+.orch-settings-save{border:0;background:var(--dsw-alias-state-business-primary,#4d6bfe);color:#fff}
 .orch-settings-save:hover:not(:disabled){filter:brightness(.95)}
 .orch-settings-save:active:not(:disabled){filter:brightness(.9)}
-.orch-settings-save:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:2px}
-.orch-settings-save:disabled{opacity:.45;cursor:not-allowed}
+.orch-settings-reset:focus-visible,.orch-settings-save:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:2px}
+.orch-settings-reset:disabled,.orch-settings-save:disabled{opacity:.45;cursor:not-allowed}
 @media (prefers-reduced-motion:reduce){.orch-settings *{transition:none}}
 `
 
-const SWITCH_LABEL_ID = 'orch-watchdog-enabled'
-const IDLE_INPUT_ID = 'orch-watchdog-idle'
-const INTERVAL_INPUT_ID = 'orch-watchdog-interval'
+interface SwitchFieldMeta {
+  readonly kind: 'switch'
+  readonly key: BooleanKey
+  readonly label: string
+  readonly hint: string
+}
+
+interface NumberFieldMeta {
+  readonly kind: 'decimal' | 'integer'
+  readonly key: DecimalKey | IntegerKey
+  readonly label: string
+  readonly hint: string
+  readonly unit: string
+}
+
+type FieldMeta = SwitchFieldMeta | NumberFieldMeta
+
+interface GroupMeta {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly fields: readonly FieldMeta[]
+}
+
+const GROUPS: readonly GroupMeta[] = [
+  {
+    id: 'watchdog',
+    title: '看门狗',
+    description: '子代理长时间没有活动时，向协调者发一次提醒。只提醒，不取消任务。',
+    fields: [
+      {
+        kind: 'switch', key: 'idleWatchdog', label: '启用空闲看门狗',
+        hint: '关闭后不再发送空闲提醒。',
+      },
+      {
+        kind: 'decimal', key: 'idleWatchdogMinutes', label: '空闲阈值', unit: '分钟',
+        hint: '子代理超过该时长仍未汇报时提醒；允许小数，例如 0.25 = 15 秒。',
+      },
+      {
+        kind: 'decimal', key: 'idleWatchdogIntervalMinutes', label: '巡检间隔', unit: '分钟',
+        hint: '两次扫描之间的等待时间，允许小数。',
+      },
+    ],
+  },
+  {
+    id: 'sentinel',
+    title: '独立哨兵',
+    description: '独立审阅子代理的任务目标、进展与必要上下文，发现值得关注的问题时提醒协调者。只审阅与提醒，不取消任务。',
+    fields: [
+      {
+        kind: 'switch', key: 'sentinel', label: '启用独立哨兵',
+        hint: '默认关闭；开启后才会按下方策略调用独立审阅模型。',
+      },
+      {
+        kind: 'decimal', key: 'sentinelIntervalMinutes', label: '共享巡检间隔', unit: '分钟',
+        hint: '进度心跳与哨兵共用的检查周期；即使关闭哨兵，心跳仍按它触发。',
+      },
+      {
+        kind: 'decimal', key: 'sentinelMinAgeMinutes', label: '首次审阅等待', unit: '分钟',
+        hint: '新派发的协调者满该时长后才可首次审阅。',
+      },
+      {
+        kind: 'decimal', key: 'sentinelRecheckMinutes', label: '有新进展后的再审间隔', unit: '分钟',
+        hint: '上次审视后出现新进展，再次审视的最小间隔。',
+      },
+      {
+        kind: 'decimal', key: 'sentinelStallMinutes', label: '停滞审视阈值', unit: '分钟',
+        hint: '无进展静默满该时长后允许一次停滞审视，同一静默周期只一次。',
+      },
+      {
+        kind: 'decimal', key: 'sentinelDuplicateMinutes', label: '同类提醒冷却', unit: '分钟',
+        hint: '同一目标版本中，同类发现再次提醒的冷却窗口；类别与证据相同的发现不重复提醒。',
+      },
+      {
+        kind: 'integer', key: 'sentinelMaxAuditsPerHour', label: '每小时审视上限', unit: '次/小时',
+        hint: '所有目标共用的滚动一小时真实模型审视次数上限。',
+      },
+      {
+        kind: 'integer', key: 'sentinelMaxNoticesPerHour', label: '每小时提醒上限', unit: '次/小时',
+        hint: '每个目标滚动一小时内最多投递的哨兵提醒数。',
+      },
+      {
+        kind: 'integer', key: 'sentinelContextChars', label: '上下文预算', unit: '字符',
+        hint: '发给哨兵的原始日志数据包总字符数（含协议头），超出按配额截断。',
+      },
+    ],
+  },
+  {
+    id: 'heartbeat',
+    title: '进度心跳',
+    description: '默认开启的纯本地催办：只读原始会话日志，不调用模型，提醒协调者向源主会话阶段汇报或说明卡点。不阻塞、不取消、不改变任务状态。',
+    fields: [
+      {
+        kind: 'switch', key: 'progressHeartbeat', label: '启用进度心跳',
+        hint: '默认开启；纯本地读取日志并催办，不调用模型。与独立哨兵任一开启都会运行共享巡检。',
+      },
+      {
+        kind: 'decimal', key: 'progressHeartbeatMinutes', label: '阶段汇报阈值', unit: '分钟',
+        hint: '距派发或最近一次成功对外汇报满该时长，且有尚未催过的确认进展时，催协调者阶段汇报。',
+      },
+      {
+        kind: 'decimal', key: 'progressStallMinutes', label: '停滞催办阈值', unit: '分钟',
+        hint: '无确认进展满该时长时催一次说明卡点；不判定卡死或死锁。',
+      },
+      {
+        kind: 'decimal', key: 'progressCooldownMinutes', label: '催办冷却基数', unit: '分钟',
+        hint: '同一无汇报间隔内的冷却基数，后续等待逐次加倍；成功对外汇报才清零。',
+      },
+      {
+        kind: 'switch', key: 'progressSourceNotice', label: '向源主会话发送知情提示',
+        hint: '默认关闭；仅在催办成功入箱后，向仍绑定且在线的源主会话追加只读知情提示，不代表协调者已汇报。',
+      },
+    ],
+  },
+]
 
 export interface WatchdogSettingsProps {
   readonly form: ConfigForm<unknown>
@@ -56,8 +175,11 @@ export interface WatchdogSettingsProps {
 
 interface EditState {
   readonly revision: number | undefined
-  readonly draft: WatchdogDraft
+  readonly draft: SettingsDraft
+  readonly resetKeys: readonly SettingsKey[]
 }
+
+const inputId = (key: SettingsKey): string => `orch-setting-${key}`
 
 export function WatchdogSettings({ form }: WatchdogSettingsProps) {
   const subscribe = useCallback((onChange: () => void) => form.subscribe(onChange), [form])
@@ -69,36 +191,53 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
   const [noticeFailed, setNoticeFailed] = useState(false)
 
   const draft = edit?.draft ?? (fields === undefined ? undefined : draftOf(fields))
-  const values = draft ?? EMPTY_DRAFT
+  const values = draft ?? draftOf(DEFAULT_FIELDS)
+  const resetKeys = edit?.resetKeys ?? []
   const parsed = draft === undefined ? undefined : parseDraft(draft)
-  const error = parsed !== undefined && !parsed.ok ? parsed.error : undefined
+  const errors: DraftErrors = parsed !== undefined && !parsed.ok ? parsed.errors : {}
+  const invalidCount = Object.keys(errors).length
   const ops = fields !== undefined && draft !== undefined && parsed !== undefined && parsed.ok
-    ? dirtyOps(fields, draft)
+    ? saveOps(fields, draft, resetKeys)
     : []
-  const dirty = error !== undefined || ops.length > 0
+  const dirty = invalidCount > 0 || ops.length > 0
   const revision = edit?.revision ?? snapshot.revision
   const ready = snapshot.status === 'ready' && fields !== undefined && draft !== undefined
   const editable = ready && snapshot.writable && revision !== undefined && !saving
-  const canSave = editable && dirty && error === undefined
+  const canSave = editable && dirty && invalidCount === 0
 
-  const update = (patch: Partial<WatchdogDraft>): void => {
+  const update = <K extends SettingsKey>(key: K, value: SettingsDraft[K]): void => {
+    if (!editable) return
+    setNotice(undefined)
+    setEdit((previous) => {
+      const current = previous?.draft ?? values
+      return {
+        revision: previous?.revision ?? snapshot.revision,
+        draft: { ...current, [key]: value } as SettingsDraft,
+        resetKeys: (previous?.resetKeys ?? []).filter(item => item !== key),
+      }
+    })
+  }
+
+  const stageDefaults = (): void => {
     if (!editable) return
     setNotice(undefined)
     setEdit(previous => ({
       revision: previous?.revision ?? snapshot.revision,
-      draft: { ...values, ...patch },
+      draft: draftOf(DEFAULT_FIELDS),
+      resetKeys: EDITABLE_KEYS,
     }))
   }
 
   const save = async (): Promise<void> => {
-    if (!canSave || parsed === undefined || !parsed.ok || revision === undefined) return
+    if (!canSave || revision === undefined) return
     setSaving(true)
     setNotice(undefined)
     try {
       const accepted = await form.mutate(ops, revision)
       if (accepted) {
+        const restored = ops.filter(op => op.op === 'unset').length
         setEdit(undefined)
-        setNotice('已保存，立即生效。')
+        setNotice(restored > 0 ? `已保存，立即生效；${restored} 项已恢复默认。` : '已保存，立即生效。')
         setNoticeFailed(false)
       } else {
         setEdit(undefined)
@@ -116,92 +255,120 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
     }
   }
 
+  const renderField = (field: FieldMeta) => {
+    const id = inputId(field.key)
+    if (field.kind === 'switch') {
+      const labelId = `${id}-label`
+      const checked = values[field.key]
+      return (
+        <div className="orch-settings-field" key={field.key}>
+          <div className="orch-settings-row">
+            <div className="orch-settings-copy">
+              <span className="orch-settings-label" id={labelId}>{field.label}</span>
+              <span className="orch-settings-hint" id={`${id}-hint`}>{field.hint}</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="orch-settings-switch"
+              data-on={checked}
+              aria-checked={checked}
+              aria-labelledby={labelId}
+              aria-describedby={`${id}-hint`}
+              disabled={!editable}
+              onClick={() => { update(field.key, !checked) }}
+            >
+              <span className="orch-settings-knob" />
+            </button>
+          </div>
+        </div>
+      )
+    }
+    const error = errors[field.key]
+    return (
+      <div className="orch-settings-field" key={field.key}>
+        <label className="orch-settings-row" htmlFor={id}>
+          <span className="orch-settings-copy">
+            <span className="orch-settings-label">{field.label}</span>
+            <span className="orch-settings-hint">{field.hint}</span>
+          </span>
+          <span className="orch-settings-inputWrap">
+            <input
+              id={id}
+              className="orch-settings-input"
+              type="number"
+              inputMode={field.kind === 'decimal' ? 'decimal' : 'numeric'}
+              step={field.kind === 'decimal' ? 'any' : '1'}
+              value={values[field.key]}
+              disabled={!editable}
+              aria-invalid={error === undefined ? undefined : true}
+              aria-describedby={error === undefined ? undefined : `${id}-error`}
+              onChange={(event) => { update(field.key, event.target.value) }}
+            />
+            <span className="orch-settings-unit" aria-hidden="true">{field.unit}</span>
+          </span>
+        </label>
+        {error === undefined ? null : (
+          <p className="orch-settings-fieldError" id={`${id}-error`} role="alert">{error}</p>
+        )}
+      </div>
+    )
+  }
+
+  const hint = invalidCount > 0
+    ? `有 ${invalidCount} 项输入无效，修正后才能保存。`
+    : resetKeys.length > 0
+      ? `恢复默认已暂存 ${resetKeys.length} 项，保存后才写入并按宿主默认处理。`
+      : dirty ? '有未保存的更改' : ''
+  const statusText = notice ?? hint
+  const statusFailed = noticeFailed || (notice === undefined && invalidCount > 0)
+
   return (
     <div className="orch-settings">
       <style>{CSS}</style>
-      <section className="orch-settings-card" aria-labelledby="orch-settings-title">
-        <header className="orch-settings-head">
-          <h2 className="orch-settings-title" id="orch-settings-title">看门狗</h2>
-          <p className="orch-settings-description">子代理长时间没有活动时，向协调者发一次提醒。只提醒，不取消任务。</p>
-        </header>
-        {snapshot.status === 'loading' ? <p className="orch-settings-state">正在读取宿主配置…</p> : null}
-        {snapshot.status === 'unavailable'
-          ? <p className="orch-settings-state">当前宿主没有暴露编排设置。启用插件并重载后再试。</p>
-          : null}
-        {snapshot.status === 'ready' && !ready ? <p className="orch-settings-state">暂无可编辑的看门狗配置。</p> : null}
-        {ready ? (
-          <div className="orch-settings-fields">
-            <div className="orch-settings-row">
-              <div className="orch-settings-copy">
-                <span className="orch-settings-label" id={SWITCH_LABEL_ID}>启用空闲看门狗</span>
-                <span className="orch-settings-hint">关闭后不再发送空闲提醒。</span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                className="orch-settings-switch"
-                data-on={values.idleWatchdog}
-                aria-checked={values.idleWatchdog}
-                aria-labelledby={SWITCH_LABEL_ID}
-                disabled={!editable}
-                onClick={() => { update({ idleWatchdog: !values.idleWatchdog }) }}
-              >
-                <span className="orch-settings-knob" />
-              </button>
+      {!ready ? (
+        <section className="orch-settings-card orch-settings-stateCard">
+          {snapshot.status === 'loading' ? <p className="orch-settings-state">正在读取宿主配置…</p> : null}
+          {snapshot.status === 'unavailable'
+            ? <p className="orch-settings-state">当前宿主没有暴露编排设置。启用插件并重载后再试。</p>
+            : null}
+          {snapshot.status === 'ready' ? <p className="orch-settings-state">暂无可编辑的编排配置。</p> : null}
+        </section>
+      ) : null}
+      {ready ? GROUPS.map(group => {
+        const titleId = `orch-settings-${group.id}-title`
+        return (
+          <section className="orch-settings-card" aria-labelledby={titleId} key={group.id}>
+            <header className="orch-settings-head">
+              <h2 className="orch-settings-title" id={titleId}>{group.title}</h2>
+              <p className="orch-settings-description">{group.description}</p>
+            </header>
+            <div className="orch-settings-fields">
+              {group.fields.map(renderField)}
             </div>
-            <label className="orch-settings-row" htmlFor={IDLE_INPUT_ID}>
-              <span className="orch-settings-copy">
-                <span className="orch-settings-label">空闲阈值</span>
-                <span className="orch-settings-hint">分钟；允许小数，例如 0.25 = 15 秒。</span>
-              </span>
-              <span className="orch-settings-inputWrap">
-                <input
-                  id={IDLE_INPUT_ID}
-                  className="orch-settings-input"
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  value={values.idleWatchdogMinutes}
-                  disabled={!editable}
-                  aria-invalid={error === undefined ? undefined : true}
-                  onChange={event => { update({ idleWatchdogMinutes: event.target.value }) }}
-                />
-                <span className="orch-settings-unit" aria-hidden="true">分钟</span>
-              </span>
-            </label>
-            <label className="orch-settings-row" htmlFor={INTERVAL_INPUT_ID}>
-              <span className="orch-settings-copy">
-                <span className="orch-settings-label">巡检间隔</span>
-                <span className="orch-settings-hint">两次扫描之间的等待时间，允许小数。</span>
-              </span>
-              <span className="orch-settings-inputWrap">
-                <input
-                  id={INTERVAL_INPUT_ID}
-                  className="orch-settings-input"
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  value={values.idleWatchdogIntervalMinutes}
-                  disabled={!editable}
-                  aria-invalid={error === undefined ? undefined : true}
-                  onChange={event => { update({ idleWatchdogIntervalMinutes: event.target.value }) }}
-                />
-                <span className="orch-settings-unit" aria-hidden="true">分钟</span>
-              </span>
-            </label>
-          </div>
-        ) : null}
-        {error !== undefined ? <p className="orch-settings-error" role="alert">{error}</p> : null}
-        {snapshot.status === 'ready' && !snapshot.writable
-          ? <p className="orch-settings-state">宿主当前为只读模式，设置不可修改。</p>
-          : null}
-        <footer className="orch-settings-foot">
-          <span
-            className={noticeFailed ? 'orch-settings-notice is-error' : 'orch-settings-notice'}
-            role="status"
+          </section>
+        )
+      }) : null}
+      {snapshot.status === 'ready' && !snapshot.writable
+        ? <p className="orch-settings-state">宿主当前为只读模式，设置不可修改。</p>
+        : null}
+      <footer className="orch-settings-card orch-settings-foot">
+        <span
+          className={statusFailed ? 'orch-settings-notice is-error' : 'orch-settings-notice'}
+          role="status"
+        >
+          {statusText}
+        </span>
+        <span className="orch-settings-actions">
+          <button
+            type="button"
+            className="orch-settings-reset"
+            disabled={!editable}
+            title="把全部字段暂存为默认值；保存时才用 unset 恢复宿主默认。"
+            onClick={stageDefaults}
           >
-            {notice ?? (dirty ? '有未保存的更改' : '')}
-          </span>
+            恢复默认
+          </button>
           <button
             type="button"
             className="orch-settings-save"
@@ -210,8 +377,8 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
           >
             {saving ? '保存中…' : '保存'}
           </button>
-        </footer>
-      </section>
+        </span>
+      </footer>
     </div>
   )
 }

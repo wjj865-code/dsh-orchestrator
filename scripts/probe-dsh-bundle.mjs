@@ -171,7 +171,7 @@ try {
   const probePatchPath = join(probeDir, 'probe.patch.yml')
   writeFileSync(probeJsPath, `
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 
 export const name = 'dsh-bundle-probe-runner'
@@ -205,11 +205,54 @@ export function apply(ctx) {
   const targetRepo = ${JSON.stringify(targetRepo)}
   const globalIgnoreFile = ${JSON.stringify(runtimeIgnoreFile)}
   const PTC_ROOT_MODE = ${PTC_ROOT}
+  const moduleApi = process.getBuiltinModule('node:module')
+  const probeBaseUrl = ctx.baseUrl
+  const resolveFromProbe = (specifier) => {
+    try {
+      return { ok: true, path: moduleApi.createRequire(probeBaseUrl).resolve(specifier) }
+    } catch (err) {
+      return { ok: false, code: err?.code ?? null, message: String(err?.message ?? err).slice(0, 500) }
+    }
+  }
+  const loaderEntrySnapshot = (entry) => {
+    const options = entry.options ?? {}
+    let disabled
+    try {
+      disabled = entry.disabled
+    } catch (err) {
+      disabled = 'error: ' + String(err?.message ?? err)
+    }
+    let rawDisabled
+    try {
+      rawDisabled = JSON.parse(JSON.stringify(options.disabled ?? null))
+    } catch {
+      rawDisabled = String(options.disabled)
+    }
+    return {
+      id: entry.id,
+      localId: options.id ?? null,
+      name: options.name ?? null,
+      rawDisabled,
+      disabled,
+      fiberState: entry.fiber?.state ?? null,
+      fiberUid: entry.fiber?.uid ?? null,
+      baseUrl: entry.ctx?.baseUrl ?? null,
+    }
+  }
 
   const run = async () => {
     const report = { ok: false, mode: PTC_ROOT_MODE ? 'ptc-root-overlay' : 'native-default', errors: [], presets: [], checks: {} }
     if (fixtureError !== null) report.errors.push(fixtureError)
     try {
+      const allLoaderEntries = Array.from(ctx.loader.entries())
+      report.checks.ptcRootDiagnostics = {
+        pluginBaseUrl: probeBaseUrl,
+        resolveNative: resolveFromProbe('@deepseek-ai/dsh-tool-registry-native'),
+        resolvePtc: resolveFromProbe('@deepseek-ai/dsh-tool-registry-ptc'),
+        entryCount: allLoaderEntries.length,
+        rootRows: allLoaderEntries.filter(entry => entry.parent?.ctx?.fiber?.entry === undefined).map(loaderEntrySnapshot),
+        registryEntries: allLoaderEntries.filter(entry => String(entry.options?.name ?? '').includes('tool-registry') || String(entry.options?.id ?? '').includes('tool-registry')).map(loaderEntrySnapshot),
+      }
       // A. 检查 7 个静态 Preset 是否由 cordis:group 原子挂载
       step('A: listing presets')
       const rawPresets = await ctx.agentPresets.list()
@@ -338,6 +381,95 @@ export function apply(ctx) {
         if (!executorOnlyRunCode) report.errors.push('ptc overlay executor direct face should be run_code only: ' + JSON.stringify(executorOverlay.toolNames))
         const controlRunCode = ptcControlOverlay.toolNames.includes('run_code')
         if (!controlRunCode) report.errors.push('ptc overlay built-in ptc preset missing run_code: ' + JSON.stringify(ptcControlOverlay.toolNames))
+        const blockedMarker = 'restricted-run-code-executed'
+        const blockedProgram = 'inspect("' + blockedMarker + '")'
+        const ptcReplBeforeNegative = readdirSync(targetRepo).filter(name => name.startsWith('.ptc-repl-'))
+        const restrictedNegative = {}
+        for (const presetId of restrictedIds) {
+          const inspected = restrictedInspected[presetId]
+          let negative
+          let thrown
+          try {
+            negative = await execOne(inspected.agent, 'run_code', 'probe-restricted-' + presetId + '-run-code', {
+              code: blockedProgram,
+              description: '受限预设直接调用 run_code 必须被拒绝',
+            })
+          } catch (err) {
+            thrown = String(err?.stack ?? err).slice(0, 500)
+          }
+          const negativeText = JSON.stringify(negative ?? null)
+          const rejected = thrown === undefined && negative?.isError === true
+            && negative?.error?.info?.code === 'ORCH_PROGRAM_TOOL_DENIED'
+            && !negativeText.includes(blockedMarker)
+          restrictedNegative[presetId] = {
+            rejected,
+            isError: negative?.isError ?? null,
+            code: negative?.error?.info?.code ?? null,
+            thrown,
+            text: negativeText.slice(0, 500),
+          }
+          if (!rejected) report.errors.push('ptc overlay restricted preset direct run_code was not denied by program-tool guard ' + presetId + ': ' + negativeText.slice(0, 1000) + (thrown === undefined ? '' : ' thrown=' + thrown))
+        }
+        const cuaMarker = 'restricted-cua-run-code-executed'
+        const cuaNegative = {}
+        for (const presetId of restrictedIds) {
+          const inspected = restrictedInspected[presetId]
+          let result
+          let thrown
+          try {
+            result = await execOne(inspected.agent, 'cua_run_code', 'probe-restricted-' + presetId + '-cua-run-code', {
+              code: 'inspect("' + cuaMarker + '")',
+              description: '受限预设直接调用 cua_run_code 必须被拒绝',
+            })
+          } catch (err) {
+            thrown = String(err?.stack ?? err).slice(0, 500)
+          }
+          const resultText = JSON.stringify(result ?? null)
+          const rejected = thrown === undefined && result?.isError === true
+            && result?.error?.info?.code === 'ORCH_PROGRAM_TOOL_DENIED'
+            && !resultText.includes(cuaMarker)
+          cuaNegative[presetId] = {
+            rejected,
+            isError: result?.isError ?? null,
+            code: result?.error?.info?.code ?? null,
+            thrown,
+            text: resultText.slice(0, 500),
+          }
+          if (!rejected) report.errors.push('ptc overlay restricted preset direct cua_run_code was not denied by program-tool guard ' + presetId + ': ' + resultText.slice(0, 1000) + (thrown === undefined ? '' : ' thrown=' + thrown))
+        }
+        const ptcReplAfterNegative = readdirSync(targetRepo).filter(name => name.startsWith('.ptc-repl-'))
+        const negativeSideEffectsAbsent = ptcReplAfterNegative.length === ptcReplBeforeNegative.length
+          && ptcReplAfterNegative.every(name => ptcReplBeforeNegative.includes(name))
+        if (!negativeSideEffectsAbsent) report.errors.push('ptc overlay denied program calls left .ptc-repl-* side effects: ' + JSON.stringify({ before: ptcReplBeforeNegative, after: ptcReplAfterNegative }))
+        let cuaExecutor
+        let cuaExecutorThrown
+        try {
+          cuaExecutor = await execOne(executorOverlay.agent, 'cua_run_code', 'probe-executor-cua-run-code', {
+            code: 'inspect("cua-probe-ok")',
+            description: 'executor 正控制：无害程序调用 cua_run_code',
+          })
+        } catch (err) {
+          cuaExecutorThrown = String(err?.stack ?? err).slice(0, 1000)
+        }
+        const cuaExecutorText = JSON.stringify(cuaExecutor ?? null)
+        const cuaExecutorRan = cuaExecutor?.isError === false && cuaExecutorText.includes('cua-probe-ok')
+        const cuaDeniedCode = cuaExecutor?.error?.info?.code ?? null
+        const cuaExecutorEnvironmentBlocked = cuaExecutorThrown !== undefined
+          || (cuaExecutor?.isError === true && /unknown|not found|not registered|not available|不存在|未注册|未找到/i.test(cuaExecutorText))
+        report.checks.cuaProbe = {
+          restrictedNegative: cuaNegative,
+          deniedSideEffectsAbsent: negativeSideEffectsAbsent,
+          executor: {
+            ran: cuaExecutorRan,
+            environmentBlocked: !cuaExecutorRan && cuaExecutorEnvironmentBlocked,
+            isError: cuaExecutor?.isError ?? null,
+            code: cuaDeniedCode,
+            thrown: cuaExecutorThrown ?? null,
+            text: cuaExecutorText.slice(0, 1600),
+          },
+        }
+        if (!cuaExecutorRan && !cuaExecutorEnvironmentBlocked) report.errors.push('ptc overlay executor cua_run_code positive control failed unexpectedly: ' + cuaExecutorText.slice(0, 1800) + (cuaExecutorThrown === undefined ? '' : ' thrown=' + cuaExecutorThrown))
+        if (cuaDeniedCode === 'ORCH_PROGRAM_TOOL_DENIED') report.errors.push('ptc overlay executor cua_run_code was wrongly denied by orchestrator guard: ' + cuaExecutorText.slice(0, 1000))
         const overlayProgram = 'const before = await tools.read({ file_path: "README.md" }); const wrote = await tools.write({ file_path: ".dsh-orch/ptc-overlay-probe.txt", content: "ptc-overlay-ok" }); const after = await tools.read({ file_path: ".dsh-orch/ptc-overlay-probe.txt" }); inspect(before, wrote, after)'
         let overlayRun
         try {
@@ -351,6 +483,7 @@ export function apply(ctx) {
         const overlayRunOk = overlayRun?.isError === false && overlayText.includes('ptc-overlay-ok') && overlayText.includes('# target-repo')
         report.checks.ptcOverlay = {
           restricted: restrictedSummary,
+          restrictedNegative: { results: restrictedNegative, ptcReplBefore: ptcReplBeforeNegative, ptcReplAfter: ptcReplAfterNegative, noSideEffects: negativeSideEffectsAbsent },
           executor: { toolNames: executorOverlay.toolNames, hasRunCode: executorRunCode, onlyRunCode: executorOnlyRunCode },
           control: { toolNames: ptcControlOverlay.toolNames, hasRunCode: controlRunCode },
           program: { isError: overlayRun?.isError ?? null, artifactOk: overlayArtifactOk, text: overlayText.slice(0, 1600) },

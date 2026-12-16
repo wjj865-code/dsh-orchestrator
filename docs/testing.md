@@ -22,7 +22,7 @@
 ## 2. 测试布局
 
 ```text
-test/kernel/        state / write-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
+test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
 test/assistant/     assistant 工具、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面
@@ -56,7 +56,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 `scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证：
 
-- 七个静态预设加载：第七个 `orch-sentinel` 工具表为空且无 `run_code`、无自有工具、不在协调者/助理白名单；除哨兵外六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。`--ptc-root --skip-build` overlay 同样验证六受限预设（含零工具哨兵）无 `run_code`、executor 保留 `run_code` 读写绑定、内置 `ptc` 正控制可见。
+- 七个静态预设加载：第七个 `orch-sentinel` 工具表为空且无 `run_code`、无自有工具、不在协调者/助理白名单；除哨兵外六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。`--ptc-root --skip-build` overlay 同样验证六受限预设（含零工具哨兵）无原生 `run_code`、executor 原生 `run_code` 读写绑定调用成功、内置 `ptc` 正控制可见；隔离 probe 中 executor 的 `cua_run_code` 正控制实际返回 `UNKNOWN_TOOL`（环境无桌面 CUA runtime，environmentBlocked），不能据此声称 overlay 验证了该工具的执行能力。程序工具守卫的行为证据在 `test/kernel/program-tool-guard.test.ts`（六个受限预设直接调用 `run_code` 或 `cua_run_code` 返回 `ORCH_PROGRAM_TOOL_DENIED`、不执行 `next()`、无副作用；executor 的 `run_code` 与 `cua_run_code` 不被拒绝仅由该单测证明；非编排预设放行），probe overlay 另验证六受限预设的拒绝路径，不证明 executor `cua_run_code` 可执行。注意 dsh-cua 私有的 `cua_run_code` 经 agent-own scope include 注册，模型仍可见其 schema（真实桌面 request/header 五受限预设均含），预设 deny/restrict 遮不住；不能用工具表探测缺席推定它不可见，执行边界由该执行层守卫保证。
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
 - 协调者 A/B 各自进入唯一 worktree、各自 start/scope；用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：B 写入与 `node --test` 只改 W B；A 写入与验证只改 W A；A 越界写 → `ORCH_WRITE_VIOLATION` 不回滚、A 证据全 stale、A `complete` 拒绝而 B 状态逐字节不变；A 复验后 `complete` 通过并保留违规历史、`exit_worktree` 退回主仓；B 仍保留自己的 scope/证据/零违规，随后以自己的新鲜证据 `complete` 通过；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree` 证明其工具保留且可用（含 `directExecutorWorktree` 报告项）。
 

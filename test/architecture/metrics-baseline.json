@@ -8,11 +8,11 @@
   },
   "code": {
     "files": 20,
-    "totalLines": 4456,
-    "codeLines": 3941,
+    "totalLines": 4465,
+    "codeLines": 3950,
     "commentLines": 141,
     "blankLines": 374,
-    "astStatements": 3351
+    "astStatements": 3357
   },
   "type": {
     "asExpressions": 52,
@@ -258,8 +258,8 @@
     }
   ],
   "assertions": {
-    "raw": 1894,
-    "adjusted": 1885,
+    "raw": 1972,
+    "adjusted": 1963,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -267,11 +267,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 32,
-    "lines": 7397
+    "files": 33,
+    "lines": 7699
   },
   "docs": {
     "files": 11,
-    "lines": 1199
+    "lines": 1200
   }
 }
