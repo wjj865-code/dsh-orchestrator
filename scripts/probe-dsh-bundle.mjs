@@ -768,7 +768,6 @@ export function apply(ctx) {
       // 第七预设 orch-sentinel：独立零工具审视者，工具表必须为空（无任何工具、无 run_code），且不进协调者/助理白名单。
       const sentinel = await inspectPreset('orch-sentinel')
       const sentinelTools = sentinel.toolNames
-      const standard = await inspectPreset('standard')
       const coordinatorAllowsSentinel = subagentPresetEnum.includes('orch-sentinel')
       const assistantCreate = assistant.toolList.find(t => t.name === 'assistant_create_coordinator')
       const assistantAllowlistJson = JSON.stringify(assistantCreate?.parameters ?? {})
@@ -823,13 +822,12 @@ export function apply(ctx) {
         assistant: assistant.toolNames.includes(REPORT_WRITER_TOOL),
         coordinator: coord.toolNames.includes(REPORT_WRITER_TOOL),
         sentinel: sentinel.toolNames.includes(REPORT_WRITER_TOOL),
-        standard: standard.toolNames.includes(REPORT_WRITER_TOOL),
         ptc: ptcControl.toolNames.includes(REPORT_WRITER_TOOL),
       }
       for (const role of ['explorer', 'planner', 'verifier']) {
         if (!reportVisibility[role]) report.errors.push('orch_write_report missing on ' + role)
       }
-      for (const role of ['executor', 'assistant', 'coordinator', 'sentinel', 'standard', 'ptc']) {
+      for (const role of ['executor', 'assistant', 'coordinator', 'sentinel', 'ptc']) {
         if (reportVisibility[role]) report.errors.push('orch_write_report leaked to ' + role)
       }
       const reportWrites = {}
@@ -911,6 +909,8 @@ export function apply(ctx) {
       } catch (err) {
         report.errors.push('cannot inspect standard control preset: ' + (err?.message ?? String(err)))
       }
+      if (control !== undefined && control.toolNames.includes('orch_write_report')) report.errors.push('orch_write_report leaked to standard')
+      if (report.checks.reportWriter !== undefined) report.checks.reportWriter.visibility.standard = control === undefined ? null : control.toolNames.includes('orch_write_report')
       const visibleFixtures = (inspected) => inspected === undefined ? null : FIXTURE_GLOBAL_TOOLS.filter(name => inspected.toolNames.includes(name))
       const fixtureVisibility = {
         control: visibleFixtures(control),

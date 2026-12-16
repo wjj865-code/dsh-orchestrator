@@ -43,7 +43,12 @@ function expectCode(error: unknown, code: ReportWriterErrorCode): true {
 
 test('插件 report-write：name/inject 正确，仅向当前 preset scope 注册一个 orch_write_report', () => {
   const registered: HostTool[] = []
-  applyReportWrite(asContext({ tools: { register(tool: HostTool) { registered.push(tool); return () => {} } } }))
+  let disposed = false
+  let effectDisposer: (() => void) | undefined
+  applyReportWrite(asContext({
+    tools: { register(tool: HostTool) { registered.push(tool); return () => { disposed = true } } },
+    effect(callback: () => () => void) { effectDisposer = callback(); return () => { effectDisposer?.() } },
+  }))
   assert.equal(reportWriteName, 'dsh-orchestrator-report-write')
   assert.deepEqual(reportWriteInject, ['tools'])
   assert.equal(registered.length, 1)
@@ -53,6 +58,9 @@ test('插件 report-write：name/inject 正确，仅向当前 preset scope 注�
   assert.deepEqual(schema.required, ['slug', 'content'])
   assert.equal(schema.additionalProperties, false)
   assert.deepEqual(Object.keys(schema.properties ?? {}).sort(), ['content', 'slug'])
+  assert.equal(typeof effectDisposer, 'function')
+  effectDisposer?.()
+  assert.equal(disposed, true, '卸载时必须调用 tools.register 返回的幂等 disposer')
 })
 
 test('三合法角色：自动写 <role>-<slug>.md，UTF-8 原文/bytes/sha256/相对 POSIX path 准确', async t => {

@@ -6,5 +6,5 @@ export const name = 'dsh-orchestrator-report-write'
 export const inject = ['tools']
 
 export function apply(ctx: Context): void {
-  ctx.tools.register(createReportWriterTool(ctx))
+  ctx.effect(() => ctx.tools.register(createReportWriterTool(ctx)))
 }
