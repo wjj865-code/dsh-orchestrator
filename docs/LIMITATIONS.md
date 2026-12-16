@@ -32,10 +32,10 @@
 - 任何非豁免的真实净变化都会让旧证据失效，包括删除、提交、越界改动或无意义写入（改注释、格式化）；同内容重写与 `.dsh-orch/`、ignore 文件不算。门禁只保证“写入或违规之后重新验证过”，不保证验证覆盖了改动。
 - 证据最多保留 50 条；`lastWriteAt` 之后的证据才算新鲜。`subagent/end` 只用于看门狗销档，不更新状态（`lastSubagentEndAt` 仅为旧文件兼容保留）。
 
-## 消息模板与结构化沟通
+## 消息模板与团队任务卡
 
-- 消息模板目录、按角色/显式指定的模板选择、正文尽量≤200字与超长转 `.dsh-orch/reports/<slug>.md` 都只是编排插件内部提示词、persona、技能、工具描述与文档里的软约束，不是新协议或服务：服务端不解析、不校验、不截断、不拒绝，也不会因为超长、选错模板或漏字段而拦消息。模型仍可能不按模板/不遵守约定、漏报字段或漏调 `session_send_message`，原有漏报风险不消失。旧四字段（结论/改动/验证/风险）只是 `general-report` 通用回报与默认回退/任务显式指定通用时的模板，不再要求所有消息统一四字段；生产运行时不解析任务正文或读 `state.phase` 选模板（纯选择器仅用于目录/状态卡/测试与提示层约定，见[消息模板与结构化沟通](ARCHITECTURE.md#消息模板与结构化沟通)）。
-- 编排流程中，只读角色（assistant/coordinator/explorer/planner/verifier）没有写盘授权，不能自己落报告；详细版只能由有写权限的 `orch-executor` 写到当前 W 的 `.dsh-orch/reports/<slug>.md`，消息只引用相对路径，交付由协调者按需 `present`。planner 的完整计划草稿（plan-protocol）与 verifier 的完整独立验收报告是交付物例外，可超出 200 字但仍先给计划摘要/验收回报等对应模板短摘要；explorer/planner/verifier 不必为字数删证据，也不要求它们造文件。
+- 消息模板与团队任务卡目录/选择/渲染（8 模板、5 型 explore/plan/execute/verify/general 任务卡）、可选任务 id、正文尽量≤200字与超长转 `.dsh-orch/reports/<slug>.md` 都只是编排插件内部提示词、persona、技能、工具描述与文档里的软约束，不是新协议、新服务或官方 Team schema 变更：服务端不解析、不校验、不截断、不拒绝，也不会因超长、选错模板/任务卡或漏字段拦消息；模型仍可能不按卡片/模板或漏报、漏调 `session_send_message`。任务板 `description` 只是按任务卡渲染的持久草案，`subject`/`description`/`write_scopes`/`blocked_by`/status 等原生字段仍由宿主 Team 板维护，卡片不强制、不校验；旧四字段仅通用回报/回退，生产运行时不解析任务正文或读 `state.phase` 选模板（见[消息模板与团队任务卡](ARCHITECTURE.md#消息模板与团队任务卡)）。
+- 编排流程中，只读角色（assistant/coordinator/explorer/planner/verifier）没有写盘授权，不能自己落报告；详细版只能由有写权限的 `orch-executor` 写到当前 W 的 `.dsh-orch/reports/<slug>.md`，消息只引用相对路径，交付由协调者按需 `present`。planner 的完整计划草稿（plan-protocol）与 verifier 的完整独立验收报告是交付物例外，可超出 200 字但仍先给计划摘要/验收回报等对应模板短摘要（任务板任务首字段可填实际 task id，无关联省略）；explorer/planner/verifier 不必为字数删证据，也不要求它们造文件。
 
 ## 编排边界
 

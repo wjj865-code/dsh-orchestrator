@@ -99,6 +99,8 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
     const cardFields = fieldsOf(renderStatusCard(active(), preset, `${preset}-1`))
     const line = cardFields.get('当前回报模板') ?? ''
     assert.ok(line.includes(template.name), `${preset} 状态卡应显示默认模板名 ${template.name}：${line}`)
+    assert.ok(line.startsWith(`${template.name}（任务 / `), `${preset} 状态卡模板首个字段应为可省略任务：${line}`)
+    assert.ok(template.optionalFields.some(field => field === '任务'))
     let last = -1
     for (const field of template.fields) {
       const at = line.indexOf(field, last + 1)

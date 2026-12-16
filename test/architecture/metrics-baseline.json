@@ -8,17 +8,17 @@
   },
   "code": {
     "files": 20,
-    "totalLines": 4456,
-    "codeLines": 3941,
-    "commentLines": 141,
-    "blankLines": 374,
-    "astStatements": 3351
+    "totalLines": 4538,
+    "codeLines": 4010,
+    "commentLines": 143,
+    "blankLines": 385,
+    "astStatements": 3393
   },
   "type": {
     "asExpressions": 52,
-    "asConst": 10,
-    "questionTokens": 307,
-    "conditionalExpressions": 201,
+    "asConst": 11,
+    "questionTokens": 312,
+    "conditionalExpressions": 203,
     "catchClauses": 85,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -258,8 +258,8 @@
     }
   ],
   "assertions": {
-    "raw": 1894,
-    "adjusted": 1885,
+    "raw": 1956,
+    "adjusted": 1947,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -268,10 +268,10 @@
   },
   "tests": {
     "files": 32,
-    "lines": 7397
+    "lines": 7520
   },
   "docs": {
     "files": 11,
-    "lines": 1199
+    "lines": 1194
   }
 }

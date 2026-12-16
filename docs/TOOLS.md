@@ -31,7 +31,7 @@
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `assistant_list_workspaces` | — | 返回已登记工作区的 `{ id, title, path }`，最多 100 条 |
-| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`；另有纯只读 `orch-explorer` 与保留的直派 `orch-executor`）；`isolation?`（仅新建 `orch-coordinator` 或 `orch-executor`：`{ name, from? }`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；新建协调者时把准确的 `enter_worktree({ name, from? })` 前置块放最前（先进入、再 `orch_mode start`、再任何工作）、正文随后；新建执行者时正文开头、隔离要求居中；最后按目标 preset 动态追加向助理会话的回报模板要求：新建 `orch-coordinator`→〈交付汇报〉交付/验证/风险/后续、`orch-explorer`→〈探索回报〉发现/证据/建议、`orch-executor`→〈执行回报〉改动/验证/风险；`reuse_session_id`/未知 preset 回退〈通用回报〉结论/改动/验证/风险。任务正文传什么仍逐字投递，正文尽量≤200字，超长详细版由执行者落盘并只引用相对路径（见[消息模板与结构化沟通](ARCHITECTURE.md#消息模板与结构化沟通)） |
+| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`；另有纯只读 `orch-explorer` 与保留的直派 `orch-executor`）；`isolation?`（仅新建 `orch-coordinator` 或 `orch-executor`：`{ name, from? }`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；新建协调者时把准确的 `enter_worktree({ name, from? })` 前置块放最前（先进入、再 `orch_mode start`、再任何工作）、正文随后；新建执行者时正文开头、隔离要求居中；最后按目标 preset 动态追加向助理会话的回报模板要求：新建 `orch-coordinator`→〈交付汇报〉任务（可选 task id）/交付/验证/风险/后续、`orch-explorer`→〈探索回报〉任务/发现/证据/建议、`orch-executor`→〈执行回报〉任务/改动/验证/风险；`reuse_session_id`/未知 preset 回退〈通用回报〉结论/改动/验证/风险。任务正文传什么仍逐字投递，正文尽量≤200字，超长详细版由执行者落盘并只引用相对路径（见[消息模板与团队任务卡](ARCHITECTURE.md#消息模板与团队任务卡)） |
 
 新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`，不再有 `worktree` 字段。宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。入参用 zod 可辨识联合校验：复用、新建写会话、新建只读会话三种形态互斥，`agent_preset` 只能是白名单值，互斥参数、未知字段（含旧 `worktree_branch` / `base_branch`）直接由 zod 报错并列出允许值。
 
@@ -39,7 +39,7 @@
 
 `workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话；`workspace_active_branches` 不在任何 deny 名单，除零工具哨兵外六个预设都可见。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设的 `preset-tools` deny 名单原样保留：写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`wait_agent`、`orch_mode` 与 `team_task_*`；协调者的 `&readOnlyDeny` 名单也原样保留（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`），协调者与执行者都挂官方 `tool-worktree`。四个受管子代理共用窄名单 `&managedRootDeny`，只遮根作用域里的 `exec_command` / `write_stdin` / `terminal_*` / `user_terminal_*` / `cua_run_code` / `wait_agent` / `working_directory` / `plugin_manager`，不遮 `read` / `bash` / `pwsh`，也不遮执行者自己挂载的 worktree 工具；`run_code` 是平台保留传输，不能 deny。只读三角色在挂载层关闭 `write`/`edit`/`apply_patch`（见下表），executor 保留写工具与 `tool-fs` 全开及 worktree 工具；`orch-sentinel` 不挂 `preset-tools`，改用专用 `sentinel-surface` 的 `restrict({ allow: [] })` 空工具面。工具数量与名单由 `test/platform/cordis-patch-yaml.test.ts` 锁定，真机由 `pnpm run probe` 复核。
 
-协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报。模板目录与选择在纯模块 `src/communication.ts`：`task-brief` 任务单（目标/范围/验收/边界，下发与任务板）、`exploration-report` 探索回报（发现/证据/建议，explorer 默认）、`plan-summary` 计划摘要（判断/依据/方案/待定，planner 默认）、`execution-report` 执行回报（改动/验证/风险，executor 默认）、`verification-report` 验收回报（结论/证据/复现，verifier 默认，结论首含 `VERDICT`）、`progress-heartbeat` 进度心跳（阶段/进度/阻塞，协调者按需）、`delivery-report` 交付汇报（交付/验证/风险/后续，协调者→助理、助理→用户最终总结）、`general-report` 通用回报（结论/改动/验证/风险，默认回退/任务显式指定）。选择优先级：有效显式指定（id 或中文名）> 阶段覆盖 > 预设默认 > 通用回报；无效显式指定忽略回退，不抛错。空的可选项整项省略、不复述过程；正文尽量≤200字，命令/路径/退出码/短证据按原样保留、证据需要可略超；这只是提示约定，不校验、不截断、不新增协议或服务，投递链路不变。超长详细版由有写权限的 executor 写成当前 W 根下 `.dsh-orch/reports/<slug>.md`，消息只留短字段结论与相对路径；详见[消息模板与结构化沟通](ARCHITECTURE.md#消息模板与结构化沟通)。
+协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报。模板与团队任务卡目录/选择/渲染在纯模块 `src/communication.ts`：8 模板均以可选「任务」（实际 task id 如 `task-17`，多任务如 `task-3`、`task-5`，无关联省略）为首字段——`task-brief` 任务单（任务/目标/范围/验收/边界，派发/非任务板）、`exploration-report` 探索回报（任务/发现/证据/建议）、`plan-summary` 计划摘要（任务/判断/依据/方案/待定）、`execution-report` 执行回报（任务/改动/验证/风险）、`verification-report` 验收回报（任务/结论/证据/复现，结论含 `VERDICT`）、`progress-heartbeat` 进度心跳（任务/阶段/进度/阻塞）、`delivery-report` 交付汇报（任务/交付/验证/风险/后续）、`general-report` 通用回报（任务/结论/改动/验证/风险，回退/显式通用）；`TEAM_TASK_CARDS` 五型 explore/plan/execute/verify/general 对应 exploration-report/plan-summary/execution-report/verification-report/general-report，`selectTaskCard` 按显式 id/中文名 > 阶段 > 预设 > general，`renderTaskCard` 生成 `description` 草案首行 `【<中文任务卡名>｜回报：<模板名>（<report id>）】` 后按字段输出，空可选边界省略；模板/任务卡/≤200字均为提示软约束，不解析不校验不截断，超长详细版由有写权限的 executor 落当前 W 根 `.dsh-orch/reports/<slug>.md` 并只引相对路径；详见[消息模板与团队任务卡](ARCHITECTURE.md#消息模板与团队任务卡)。
 
 ## 各角色工具面
 
@@ -75,11 +75,11 @@
 
 | 工具 | 用途 |
 |---|---|
-| `team_task_create` | 建任务：`subject` / `description` / `blockedBy` / `writeScopes` 等；`description` 是持久任务说明，用〈任务单〉模板组织——目标=交付结果/目标；范围=写域、涉及文件/交付物与约束；验收=验收标准与必须实际运行的命令；边界=依赖/前置阻塞/隔离/禁止事项/已知风险。可保留必要验收与写域细节、可较长，不丢约束；派发消息仍遵守正文尽量≤200字软约束 |
-| `team_task_update` | 改状态、认领、完成；带 `expectedRevision` 时做 CAS |
-| `team_task_list` / `team_task_get` | 读任务板与单任务 |
+| `team_task_create` | 建任务：`subject` / `description` / `blockedBy` / `writeScopes` 等原生字段（schema 不改）；`subject` 写动作开头短标题；`description` 按角色五型任务卡（explore 问题/范围/证据要求/边界→探索回报；plan 决策/约束/交付/边界→计划摘要；execute 目标/交付/验收/边界→执行回报；verify 复核对象/通过标准/复现要求/边界→验收回报；general 目标/范围/验收/边界→通用回报）用 `renderTaskCard` 纯渲染，首行 `【中文卡名｜回报：模板名（report id）】`，边界可省、未知 key 忽略；`writeScopes` 官方相对路径写域仅 advisory（探索/计划/验收 `[]`，执行非空，通用有写才填），实际授权仍靠 `orch_mode scope`；`blockedBy` 只放前置 task id；派发消息仍≤200字软约束 |
+| `team_task_update` | 用原生动作维护状态/owner/依赖：claim、release、complete、edit、set_dependencies、reassign、delete 等；带 `expected_revision` 做 CAS。status/owner/ready/revision/writeScopeWarnings 由 Team 板维护，不写进 subject/description |
+| `team_task_list` / `team_task_get` | 读任务板或单任务的原生字段（含任务卡 description、write_scopes、blocked_by、status/owner/revision）；插件不镜像任务板 |
 
-任务板是任务图的唯一真源；插件只从 `.dsh-orch/state.json` 读阶段、写域、证据与违规。
+任务板是任务图的唯一真源；官方 `team_task_*` schema 不改、无自定义字段，任务卡只是 description 的提示层纯渲染草案，状态/写域 advisory 等仍由 Team 板与 `orch_mode scope` 各自维护；插件只从 `.dsh-orch/state.json` 读阶段、写域、证据与违规。
 
 ## 技能
 

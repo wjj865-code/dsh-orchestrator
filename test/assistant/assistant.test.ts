@@ -138,6 +138,8 @@ const assertReportTemplate = (text: string, preset: string | undefined): { args:
   const report = oneToolCall(text, 'session_send_message')
   const message = String(report.args.message)
   assert.ok(message.includes(template.name), `缺少回报模板名 ${template.name}`)
+  assert.ok(message.startsWith(`【${template.name}】任务：…；`), `动态回报首字段必须是可选任务：${message}`)
+  assert.match(message, /可选项（任务/, '可选任务项须在可省略提示中')
   let last = -1
   for (const field of template.fields) {
     const at = message.indexOf(`${field}：`, last + 1)

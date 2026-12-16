@@ -1,6 +1,6 @@
 ---
 name: orch-plan
-description: 复杂任务的按需编排规划流程：先判级，只有「先计划」命中才加载；派一个 orch-planner 按 plan-protocol 做机制分析，先给〈计划摘要〉判断/依据/方案/待定短回报（完整计划草稿是交付物例外），回报后建带 blockedBy 与 writeScopes 的任务 DAG，最后把结论压成决策完备、形式紧凑的短计划并取得批准。
+description: 复杂任务的按需编排规划流程：先判级，只有「先计划」命中才加载；派一个 orch-planner 按 plan-protocol 做机制分析，先给〈计划摘要〉任务（可选 task id）/判断/依据/方案/待定短回报（完整计划草稿是交付物例外），回报后建带 blockedBy 与 writeScopes 的官方任务 DAG（按探索/计划/执行/验收/通用五型任务卡填写原生 subject/description/write_scopes），最后把结论压成决策完备、形式紧凑的短计划并取得批准。
 whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、推远端/发布、写仓库外，或命中两条「先确认」时。只有一份交付、单点、可回退的小改动不要加载本技能，直接派 orch-executor。
 ---
 
@@ -33,7 +33,7 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
    - 调用 `subagent({ description: '做机制分析', name: 'planner-api', agent_preset: 'orch-planner', prompt: '...' })`，把〈任务单〉目标、已知范围、验收与边界约束和要回答的问题一次问完；`description` 是工具必填的 3–5 词标题，示例名按实际主题替换，探索者同理（如 `explorer-api`）；同级重名加短序号，不支持 `name` 就省略，续派认宿主返回名。planner 会按 `plan-protocol` 先给〈计划摘要〉判断/依据/方案/待定短摘要；完整计划草稿作为交付物例外，不受 200 字软约束，保持原协议的分级证据、不变量/入口矩阵与决策完备内容。
    - 追问、换角度或修订计划：等它结束后用 `send_message` 续派同一个 planner（文件它已读过），不新建。
    - 纯「先确认」的只读调研可派 `orch-explorer`；只有问题互不依赖、且每个问题都要读一批互不重叠的资料时，才并行多个探索者。
-   - 要求回报用〈计划摘要〉判断/依据/方案/待定并带 `file:line` 与证据分级；planner 只读不写盘，长细节留在回报或由执行者落盘，不复述整文件、不贴长日志。
+   - 要求回报用〈计划摘要〉任务（任务板任务填实际 task id，无则省）/判断/依据/方案/待定并带 `file:line` 与证据分级；任务卡指定默认回报或任务显式指定其他模板以指定为准；planner 只读不写盘，长细节留在回报或由执行者落盘，不复述整文件、不贴长日志。
 
 2. **澄清关键分叉（如有歧义）**
    - 先确认类的歧义在派 planner **之前**用 `grill-me` 澄清；planner 回报后新出现、且影响架构/范围/验收/不可逆操作的分叉，再加载 `grill-me` 续问，一次一个决定性问题（2–4 个选项，标出推荐项）。
@@ -42,9 +42,10 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
 3. **建立官方 Team 任务图（`team_task_create`）**
    - 把任务拆成粒度清晰的子任务（每个子任务目标单一、可独立验证），通过官方 `team_task_create` 录入任务板：
      - `subject`：简短祈使句标题
-     - `description`：用〈任务单〉模板组织持久任务说明——目标=要交付的结果/目标；范围=写域、涉及文件/交付物与约束；验收=验收标准与必须实际运行的命令；边界=依赖/前置阻塞/隔离/禁止事项/已知风险。可保留必要验收、写域与约束细节，可较长，不丢约束；任务生成后给子代理的派发消息仍用任务单并遵守正文尽量≤200字软约束，必要证据可略超
+     - `description`：按任务类型用对应任务卡纯渲染（`renderTaskCard`）——`explore` 探索任务→探索回报（问题/范围/证据要求/边界，边界可省）；`plan` 计划任务→计划摘要（决策/约束/交付/边界，边界可省）；`execute` 执行任务→执行回报（目标/交付/验收/边界，边界可省）；`verify` 验收任务→验收回报（复核对象/通过标准/复现要求/边界，边界可省）；`general` 通用任务→通用回报（目标/范围/验收/边界，边界可省）。首行 `【<中文卡名>｜回报：<模板名>（<report id>）】`，随后按字段顺序 `字段：值`，空可选整项省略、未知 key 忽略，不校验不截断；持久说明可精炼保留必要验收/边界细节。任务卡首行声明默认回报模板，显式指定其他模板仍优先；派发消息用〈任务单〉并遵守正文尽量≤200字软约束，必要证据可略超
+     - `writeScopes`：官方机器可读相对路径写域——explore/plan/verify 必须 `[]`，execute 非空（如 `["src/auth/","test/auth/"]`），general 有写才填；只是 advisory 非锁，实际授权仍靠 `orch_mode scope`。`blockedBy` 只放原生前置 task id，不写进 description；status/owner/ready/revision 由 Team 板维护，用 claim/release/complete/edit/set_dependencies/reassign/delete 与 `expected_revision` CAS 更新，subject 只写动作开头短标题。职责细节见 orch-execute 任务卡约定
      - `blockedBy`：有输入/输出先后依赖、或写域重叠的任务填前置任务 ID，串成链；互不依赖且写域不重叠的任务**不要**人为串行
-     - `writeScopes`：显式列出该子任务允许写入的目录或文件前缀（如 `["src/auth/", "test/auth/"]`），避免与同波次任务重叠
+     - `writeScopes` 与 `blockedBy` 均使用官方原生字段：写域是 advisory 非锁、前置只放 task id；不要把它们或 status/owner/revision 抄进任务卡 description
    - 任务板是规划声明；运行期执行后后检以当前 worktree W 根的 `.dsh-orch/state.json` 为准。协调者先按 `orch-execute` 用 `workspace_active_branches` 选 base 并 `enter_worktree` 一次进入唯一 W（同一任务图默认只进一次，子代理继承 W 常规无需再 enter/exit；executor 仍保留 worktree 工具可直派切换），再在 W 内调用 `orch_mode({action:"start"})`，把全部任务的写域一次传给 `orch_mode({action:"scope"})`（整表覆盖，路径相对 W 根，按 `agentPreset` 合并或按实际子代理 `agentId` 分组）。
    - 分阶段：每阶段可独立回滚、不共享未提交的中间状态；纯重构阶段测试零改动；修 bug 阶段先把失败复现成用例再修。
    - 同一交付内、同一角色和上下文顺手就能做完的相邻改动，合并成一个任务；不要为了并行把它们拆成多个任务各派一个子代理。
