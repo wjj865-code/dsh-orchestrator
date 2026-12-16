@@ -14,7 +14,7 @@ import {
   defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
-import { unwrapVolatileConfig } from './volatile-config.ts'
+import { parseVolatileConfig } from './volatile-config.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 import { createActiveBranchesTool } from './worktree.ts'
 
@@ -36,13 +36,6 @@ export const Config = Schema.object({
   idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000).volatile(),
   idleWatchdogIntervalMinutes: Schema.number().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000).volatile(),
 }).loose()
-
-const parseConfig = (raw: unknown, warn: (message: string) => void): KernelConfig => {
-  const parsed = kernelConfigSchema.safeParse(unwrapVolatileConfig(raw) ?? {})
-  if (parsed.success) return parsed.data
-  warn(`orchestrator: 内核配置非法，已回落默认值：${parsed.error.issues.map(issue => issue.message).join('；')}`)
-  return kernelConfigSchema.parse({})
-}
 
 const toolArgsSchema = z.object({
   action: z.enum(['status', 'start', 'phase', 'scope', 'complete', 'cancel']),
@@ -193,7 +186,7 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
 
 export function apply(ctx: Context, rawConfig: unknown = {}): void {
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
-  const getConfig = (): KernelConfig => parseConfig(rawConfig, warn)
+  const getConfig = (): KernelConfig => parseVolatileConfig(kernelConfigSchema, rawConfig, 'orchestrator: 内核配置非法，已回落默认值', warn)
   getConfig()
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，写域后检未注册（受管子代理的工具调用不会被拦截）')

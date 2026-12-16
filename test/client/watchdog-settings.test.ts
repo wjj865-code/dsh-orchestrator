@@ -244,14 +244,14 @@ test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有
   }
 })
 
-test('dirtyOps：每张表单只提交自己行内与快照不同的字段，数值等值写法不算脏', () => {
-  assert.deepEqual(WATCHDOG_MODEL.dirtyOps(WATCHDOG_BASE, WATCHDOG_MODEL.draftOf(WATCHDOG_BASE)), [])
-  assert.deepEqual(SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, SENTINEL_MODEL.draftOf(SENTINEL_BASE)), [])
-  assert.deepEqual(WATCHDOG_MODEL.dirtyOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdog: false, idleWatchdogMinutes: '0.5' })), [
+test('saveOps（无重置意图）：每张表单只提交自己行内与快照不同的字段，数值等值写法不算脏', () => {
+  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, WATCHDOG_MODEL.draftOf(WATCHDOG_BASE)), [])
+  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, SENTINEL_MODEL.draftOf(SENTINEL_BASE)), [])
+  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdog: false, idleWatchdogMinutes: '0.5' })), [
     { op: 'set', path: ['idleWatchdog'], value: false },
     { op: 'set', path: ['idleWatchdogMinutes'], value: 0.5 },
   ])
-  const sentinelOps = SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, withSentinelDraft({
+  const sentinelOps = SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({
     sentinel: true,
     sentinelIntervalMinutes: '0.5',
     sentinelMaxNoticesPerHour: '4',
@@ -264,26 +264,26 @@ test('dirtyOps：每张表单只提交自己行内与快照不同的字段，数
     { op: 'set', path: ['progressSourceNotice'], value: true },
   ])
   assert.equal(sentinelOps.some(op => op.path[0]?.startsWith('idleWatchdog')), false, '哨兵表单不得提交看门狗键')
-  assert.equal(WATCHDOG_MODEL.dirtyOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdogMinutes: '2.0' })).length, 0)
-  assert.deepEqual(SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, withSentinelDraft({
+  assert.equal(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdogMinutes: '2.0' })).length, 0)
+  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({
     sentinelContextChars: '16000.0',
     progressCooldownMinutes: '15.000',
   })), [])
-  assert.deepEqual(SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, withSentinelDraft({ sentinelStallMinutes: '0' })), [])
+  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({ sentinelStallMinutes: '0' })), [])
 })
 
 test('保存操作拒绝非法草稿，不产生任何 set/unset', () => {
   for (const bad of ['', '0', '-1', 'Infinity', 'abc']) {
     const sentinelDraft = withSentinelDraft({ sentinelMinAgeMinutes: bad, progressHeartbeatMinutes: '5' })
     const watchdogDraft = withWatchdogDraft({ idleWatchdogMinutes: bad })
-    assert.deepEqual(SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, sentinelDraft), [])
+    assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, sentinelDraft), [])
     assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, sentinelDraft, SENTINEL_MODEL.editableKeys), [])
-    assert.deepEqual(WATCHDOG_MODEL.dirtyOps(WATCHDOG_BASE, watchdogDraft), [])
+    assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft), [])
     assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft, WATCHDOG_MODEL.editableKeys), [])
   }
   for (const bad of ['0', '1.5', '-2', 'abc']) {
     const draft = withSentinelDraft({ sentinelMaxAuditsPerHour: bad, sentinel: true })
-    assert.deepEqual(SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, draft), [])
+    assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft), [])
     assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft, SENTINEL_MODEL.editableKeys), [])
   }
 })
@@ -328,10 +328,13 @@ test('saveOps：恢复默认后重新改过的键回普通脏键规则，其余�
 
 test('saveOps：无重置意图时等价于只提交脏键', () => {
   const draft = withSentinelDraft({ sentinel: true, progressStallMinutes: '25.5' })
-  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft, []), SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, draft))
-  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft), SENTINEL_MODEL.dirtyOps(SENTINEL_BASE, draft))
+  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft, []), SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft))
+  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft), [
+    { op: 'set', path: ['sentinel'], value: true },
+    { op: 'set', path: ['progressStallMinutes'], value: 25.5 },
+  ])
   const watchdogDraft = withWatchdogDraft({ idleWatchdog: false, idleWatchdogIntervalMinutes: '0.125' })
-  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft, []), WATCHDOG_MODEL.dirtyOps(WATCHDOG_BASE, watchdogDraft))
+  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft, []), WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft))
 })
 
 test('isConflict：识别 SETTINGS_CONFLICT 与 Remote 改写的 settings/conflict', () => {

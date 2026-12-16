@@ -84,7 +84,7 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
 | `src/index.ts` | 根 `apply()`：只解析 `protectDefaultBranch` 与看门狗 3 键，注册执行后写域后检、状态卡、看门狗、`orch_mode`、`workspace_active_branches`，不再持有哨兵/心跳运行时 | 其余内核模块、zod、worktree、auto-memory |
 | `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者/探索者/执行者会话并投递首条任务；`isolation` 可用于新建协调者或执行者（协调者前置块、执行者既有中置块）；成功派发后只经中性派发账本记账，不引用哨兵模块 | `tools` / `sessionController` / `workspaceRegistry`、zod、dispatch-ledger |
-| `src/sentinel-plugin.ts` / `src/dispatch-ledger.ts` / `src/volatile-config.ts` | 独立轻量插件入口（`dsh-orchestrator-sentinel`，`inject: []`）：自有 14 键 Config/zod/默认回落、volatile 热更新启停、旧 `orchestrator.config` 兼容回落与经宿主 `configEditor` 的两步迁移；派发侧中性账本（助理写、哨兵只读，沿用 `sentinel-bindings.jsonl`）；两个入口共用的 volatile 快照解包 | zod/schemastery、`ctx.get` 可选宿主服务、`node:fs` |
+| `src/sentinel-plugin.ts` / `src/dispatch-ledger.ts` / `src/volatile-config.ts` | 独立轻量插件入口（`dsh-orchestrator-sentinel`，`inject: []`）：从既有默认值生成 14 键 Config/zod、volatile 热更新启停、旧 `orchestrator.config` 兼容回落与经宿主 `configEditor` 的两步迁移；派发侧中性账本（助理写、哨兵只读，沿用 `sentinel-bindings.jsonl`）；两个入口共用的 volatile 快照解包与 zod 默认回落校验 | zod/schemastery、`ctx.get` 可选宿主服务、`node:fs` |
 | `src/worktree.ts` | 根作用域只读工具 `workspace_active_branches`：近 N 日本地分支发现、窗口/排序/截断与 linked worktree 标记 | `node:child_process` / `node:fs`、zod、context、guards |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema（写域、证据、违规）、`findRepoRoot` / `findStateRoot`（按当前检出根）/ `isLinkedWorktreeRoot`、原子读写、损坏恢复 | `node:fs`、zod |

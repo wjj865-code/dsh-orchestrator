@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 25,
-    "totalLines": 4898,
-    "codeLines": 4325,
-    "commentLines": 155,
-    "blankLines": 418,
-    "astStatements": 3695
+    "totalLines": 4813,
+    "codeLines": 4245,
+    "commentLines": 156,
+    "blankLines": 412,
+    "astStatements": 3657
   },
   "type": {
-    "asExpressions": 60,
+    "asExpressions": 54,
     "asConst": 11,
-    "questionTokens": 330,
+    "questionTokens": 325,
     "conditionalExpressions": 216,
-    "catchClauses": 100,
+    "catchClauses": 99,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 3,
@@ -27,20 +27,20 @@
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 184,
-        "lines": 679
+        "line": 181,
+        "lines": 677
       },
       {
         "file": "src/sentinel.ts",
         "name": "runHeartbeatScan",
-        "line": 347,
-        "lines": 150
+        "line": 344,
+        "lines": 149
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 498,
-        "lines": 317
+        "line": 494,
+        "lines": 316
       }
     ]
   },
@@ -227,21 +227,15 @@
       "kind": "value"
     },
     {
-      "file": "src/sentinel-state.ts",
-      "name": "sentinelRelativeReportPath",
-      "line": 139,
-      "kind": "value"
-    },
-    {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS",
-      "line": 29,
+      "line": 26,
       "kind": "value"
     },
     {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_MONITOR_MS",
-      "line": 30,
+      "line": 27,
       "kind": "value"
     }
   ],
@@ -256,7 +250,7 @@
   },
   "tests": {
     "files": 35,
-    "lines": 8514
+    "lines": 8517
   },
   "docs": {
     "files": 11,

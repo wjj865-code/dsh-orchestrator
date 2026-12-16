@@ -1,126 +1,60 @@
 // 独立轻量哨兵插件入口：自有配置与生命周期，只在事件服务可用时创建共享的哨兵/进度心跳运行时。
 // 旧版把 14 个键写在 orchestrator 行覆盖里；新行优先读自己的配置，缺失键回落旧行并可经宿主 configEditor 迁移。
 import Schema from '@deepseek-ai/schemastery'
-import { z } from 'zod'
+import { z, type ZodType } from 'zod'
 import type { Context, LoaderEntry } from './context.ts'
 import { PROGRESS_HEARTBEAT_DEFAULTS } from './progress-watch.ts'
-import { createSentinel } from './sentinel.ts'
-import type { SentinelRuntime } from './sentinel.ts'
+import { createSentinel, type SentinelRuntime } from './sentinel.ts'
 import { SENTINEL_DEFAULTS } from './sentinel-policy.ts'
-import { unwrapVolatileConfig } from './volatile-config.ts'
+import { parseVolatileConfig, unwrapVolatileConfig } from './volatile-config.ts'
 
 export const name = 'dsh-orchestrator-sentinel'
 export const inject: string[] = []
 
-export const sentinelConfigSchema = z.object({
-  sentinel: z.boolean().default(SENTINEL_DEFAULTS.sentinel),
-  sentinelIntervalMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelIntervalMinutes),
-  sentinelMinAgeMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelMinAgeMinutes),
-  sentinelRecheckMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelRecheckMinutes),
-  sentinelStallMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelStallMinutes),
-  sentinelDuplicateMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelDuplicateMinutes),
-  sentinelMaxAuditsPerHour: z.number().int().positive().default(SENTINEL_DEFAULTS.sentinelMaxAuditsPerHour),
-  sentinelMaxNoticesPerHour: z.number().int().positive().default(SENTINEL_DEFAULTS.sentinelMaxNoticesPerHour),
-  sentinelContextChars: z.number().int().positive().default(SENTINEL_DEFAULTS.sentinelContextChars),
-  progressHeartbeat: z.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeat),
-  progressHeartbeatMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeatMinutes),
-  progressStallMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressStallMinutes),
-  progressCooldownMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressCooldownMinutes),
-  progressSourceNotice: z.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressSourceNotice),
-})
-export type SentinelConfig = z.infer<typeof sentinelConfigSchema>
+const DEFAULTS = { ...SENTINEL_DEFAULTS, ...PROGRESS_HEARTBEAT_DEFAULTS }
+const INTEGER_KEYS: ReadonlySet<string> = new Set(['sentinelMaxAuditsPerHour', 'sentinelMaxNoticesPerHour', 'sentinelContextChars'])
+export type SentinelConfig = { -readonly [K in keyof typeof DEFAULTS]: typeof DEFAULTS[K] extends boolean ? boolean : number }
 
+export const sentinelConfigSchema = z.object(Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => {
+  if (typeof value === 'boolean') return [key, z.boolean().default(value)]
+  const number = INTEGER_KEYS.has(key) ? z.number().int() : z.number()
+  return [key, number.positive().default(value)]
+}))) as unknown as ZodType<SentinelConfig>
 /** 宿主设置面板的 schema；volatile 字段允许 loader 在不重挂插件的情况下热更新。 */
-export const Config = Schema.object({
-  sentinel: Schema.boolean().default(SENTINEL_DEFAULTS.sentinel).volatile(),
-  sentinelIntervalMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelIntervalMinutes).volatile(),
-  sentinelMinAgeMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelMinAgeMinutes).volatile(),
-  sentinelRecheckMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelRecheckMinutes).volatile(),
-  sentinelStallMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelStallMinutes).volatile(),
-  sentinelDuplicateMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelDuplicateMinutes).volatile(),
-  sentinelMaxAuditsPerHour: Schema.number().default(SENTINEL_DEFAULTS.sentinelMaxAuditsPerHour).volatile(),
-  sentinelMaxNoticesPerHour: Schema.number().default(SENTINEL_DEFAULTS.sentinelMaxNoticesPerHour).volatile(),
-  sentinelContextChars: Schema.number().default(SENTINEL_DEFAULTS.sentinelContextChars).volatile(),
-  progressHeartbeat: Schema.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeat).volatile(),
-  progressHeartbeatMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeatMinutes).volatile(),
-  progressStallMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressStallMinutes).volatile(),
-  progressCooldownMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressCooldownMinutes).volatile(),
-  progressSourceNotice: Schema.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressSourceNotice).volatile(),
-}).loose()
+export const Config = Schema.object(Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => {
+  return [key, typeof value === 'boolean' ? Schema.boolean().default(value).volatile() : Schema.number().default(value).volatile()]
+}))).loose()
 
-const CONFIG_KEYS = Object.keys(sentinelConfigSchema.shape) as ReadonlyArray<keyof SentinelConfig>
-const ORCHESTRATOR_ID = 'orchestrator'
-
+const CONFIG_KEYS = Object.keys(DEFAULTS) as ReadonlyArray<keyof SentinelConfig>
 type RawConfig = Record<string, unknown>
-
-const isRecord = (value: unknown): value is RawConfig =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
+const isRecord = (value: unknown): value is RawConfig => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 const pickConfigKeys = (raw: unknown): RawConfig => {
-  if (!isRecord(raw)) return {}
   const picked: RawConfig = {}
-  for (const key of CONFIG_KEYS) if (raw[key] !== undefined) picked[key] = raw[key]
+  if (isRecord(raw)) for (const key of CONFIG_KEYS) if (raw[key] !== undefined) picked[key] = raw[key]
   return picked
 }
 
-const errorMessageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
-
-const loaderEntries = (ctx: Context): LoaderEntry[] => {
-  try {
-    const loader = (ctx as unknown as { loader?: { entries?: () => Iterable<LoaderEntry> } }).loader
-    return loader?.entries === undefined ? [] : [...loader.entries()]
-  } catch { return [] }
+const legacyEntry = (ctx: Context): LoaderEntry | undefined => {
+  try { return [...ctx.loader.entries()].find(entry => entry.options.id === 'orchestrator' && !entry.options.group) } catch { return undefined }
 }
 
-const legacyEntryOf = (ctx: Context): LoaderEntry | undefined =>
-  loaderEntries(ctx).find(entry => entry.options.id === ORCHESTRATOR_ID && !entry.options.group)
-
-interface ConfigEditorLike {
-  editRow?: (entry: LoaderEntry, change: (current: RawConfig, inherited: RawConfig) => RawConfig) => Promise<void>
-}
-
-const configEditorOf = (ctx: Context): ConfigEditorLike | undefined => {
-  try {
-    const editor = (ctx as unknown as { get?: (key: string) => unknown }).get?.('configEditor')
-    return typeof editor === 'object' && editor !== null && typeof Reflect.get(editor, 'editRow') === 'function'
-      ? editor as ConfigEditorLike
-      : undefined
-  } catch { return undefined }
-}
+type ConfigEditorLike = { editRow?: (entry: LoaderEntry, change: (current: RawConfig, inherited: RawConfig) => RawConfig) => Promise<void> }
 
 export function apply(ctx: Context, rawConfig: unknown = {}): void {
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
-  const ownEntry = (): LoaderEntry | undefined => {
-    try { return ctx.fiber?.entry } catch { return undefined }
-  }
+  const ownEntry = ctx.fiber?.entry
   // 经宿主 Loader 挂载时 options.config 才是用户显式写入的原始层；直接调用 apply 时入参即显式配置。
-  const ownRaw = (): unknown => {
-    const entry = ownEntry()
-    return entry === undefined ? unwrapVolatileConfig(rawConfig) : entry.options.config ?? {}
-  }
-  const legacyRaw = (): RawConfig => {
-    const entry = legacyEntryOf(ctx)
-    return entry === undefined ? {} : pickConfigKeys(entry.options.config)
-  }
-  const parseConfig = (): SentinelConfig => {
-    const merged = { ...legacyRaw(), ...pickConfigKeys(ownRaw()) }
-    const parsed = sentinelConfigSchema.safeParse(merged)
-    if (parsed.success) return parsed.data
-    warn(`sentinel: 哨兵与心跳配置非法，已回落默认值：${parsed.error.issues.map(issue => issue.message).join('；')}`)
-    return sentinelConfigSchema.parse({})
-  }
-  const getConfig = (): SentinelConfig => parseConfig()
-
+  const ownRaw = (): unknown => ownEntry === undefined ? unwrapVolatileConfig(rawConfig) : ownEntry.options.config ?? {}
+  const legacyRaw = (): RawConfig => pickConfigKeys(legacyEntry(ctx)?.options.config)
+  const getConfig = (): SentinelConfig => parseVolatileConfig(sentinelConfigSchema, { ...legacyRaw(), ...pickConfigKeys(ownRaw()) }, 'sentinel: 哨兵与心跳配置非法，已回落默认值', warn)
+  let config = getConfig()
   let runtime: SentinelRuntime | undefined
-  const stopRuntime = (): void => {
-    if (runtime === undefined) return
-    runtime.stop()
-    runtime = undefined
-  }
-  const syncRuntime = (): void => {
-    const current = getConfig()
-    if (!current.sentinel && !current.progressHeartbeat) {
-      stopRuntime()
+  const sync = (): void => {
+    config = getConfig()
+    if (!config.sentinel && !config.progressHeartbeat) {
+      runtime?.stop()
+      runtime = undefined
       return
     }
     if (ctx.on === undefined) {
@@ -130,64 +64,49 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
     if (runtime !== undefined) return
     try {
       runtime = createSentinel(ctx, {
-        enabled: () => getConfig().sentinel,
-        heartbeatEnabled: () => getConfig().progressHeartbeat,
-        intervalMs: () => getConfig().sentinelIntervalMinutes * 60_000,
-        minAgeMs: () => getConfig().sentinelMinAgeMinutes * 60_000,
-        recheckMs: () => getConfig().sentinelRecheckMinutes * 60_000,
-        stallMs: () => getConfig().sentinelStallMinutes * 60_000,
-        duplicateMs: () => getConfig().sentinelDuplicateMinutes * 60_000,
-        maxAuditsPerHour: () => getConfig().sentinelMaxAuditsPerHour,
-        maxNoticesPerHour: () => getConfig().sentinelMaxNoticesPerHour,
-        contextChars: () => getConfig().sentinelContextChars,
-        progressHeartbeatMs: () => getConfig().progressHeartbeatMinutes * 60_000,
-        progressStallMs: () => getConfig().progressStallMinutes * 60_000,
-        progressCooldownMs: () => getConfig().progressCooldownMinutes * 60_000,
-        progressSourceNotice: () => getConfig().progressSourceNotice,
+        enabled: () => config.sentinel,
+        heartbeatEnabled: () => config.progressHeartbeat,
+        intervalMs: () => config.sentinelIntervalMinutes * 60_000,
+        minAgeMs: () => config.sentinelMinAgeMinutes * 60_000,
+        recheckMs: () => config.sentinelRecheckMinutes * 60_000,
+        stallMs: () => config.sentinelStallMinutes * 60_000,
+        duplicateMs: () => config.sentinelDuplicateMinutes * 60_000,
+        maxAuditsPerHour: () => config.sentinelMaxAuditsPerHour,
+        maxNoticesPerHour: () => config.sentinelMaxNoticesPerHour,
+        contextChars: () => config.sentinelContextChars,
+        progressHeartbeatMs: () => config.progressHeartbeatMinutes * 60_000,
+        progressStallMs: () => config.progressStallMinutes * 60_000,
+        progressCooldownMs: () => config.progressCooldownMinutes * 60_000,
+        progressSourceNotice: () => config.progressSourceNotice,
       })
     } catch (error) {
-      runtime = undefined
-      warn(`sentinel: 哨兵运行时初始化失败，已降级关闭：${errorMessageOf(error)}`)
+      warn(`sentinel: 哨兵运行时初始化失败，已降级关闭：${error instanceof Error ? error.message : String(error)}`)
     }
   }
-  if (ctx.on !== undefined) {
-    ctx.on('loader/volatile-update', () => { getConfig(); syncRuntime() })
-  }
-  syncRuntime()
-  migrateLegacyConfig(ctx, ownEntry(), legacyRaw(), warn)
-}
+  if (ctx.on !== undefined) ctx.on('loader/volatile-update', sync)
+  sync()
 
-/** 把旧 orchestrator 行里的 14 键迁到新行：先写新行再清旧行，宿主支持 configEditor 时持久化；失败只 warn，运行期回落仍生效。 */
-function migrateLegacyConfig(
-  ctx: Context,
-  ownEntry: LoaderEntry | undefined,
-  legacy: RawConfig,
-  warn: (message: string) => void,
-): void {
-  const ownKeys = Object.keys(pickConfigKeys(ownEntry?.options.config))
-  const missingLegacy = Object.fromEntries(Object.entries(legacy).filter(([key]) => !ownKeys.includes(key)))
+  // 旧 orchestrator 行兼容：先写新行（新行显式键优先、保留未知键）再清旧行同名键；失败只 warn，运行期回落继续生效。
+  const legacy = legacyRaw()
   if (ownEntry === undefined || Object.keys(legacy).length === 0) return
-  const editor = configEditorOf(ctx)
-  if (editor?.editRow === undefined) {
+  let editor: ConfigEditorLike | undefined
+  try { editor = ctx.get('configEditor') as ConfigEditorLike | undefined } catch { /* 宿主不提供迁移能力 */ }
+  const editRow = editor?.editRow?.bind(editor)
+  if (editRow === undefined) {
     warn('sentinel: 宿主未提供 configEditor，旧 orchestrator 行的哨兵/心跳配置仍兼容读取但未迁移到新行')
     return
   }
-  const run = async (): Promise<void> => {
-    const loader = (ctx as unknown as { loader?: { await?: () => Promise<void> } }).loader
-    if (typeof loader?.await === 'function') await loader.await()
-    if (Object.keys(missingLegacy).length > 0) {
-      await editor.editRow!(ownEntry, current => ({ ...missingLegacy, ...current }))
-    }
-    const rootEntry = legacyEntryOf(ctx)
-    if (rootEntry !== undefined) {
-      await editor.editRow!(rootEntry, current => {
-        const next = { ...current }
-        for (const key of CONFIG_KEYS) Reflect.deleteProperty(next, key)
-        return next
-      })
-    }
-  }
-  void Promise.resolve().then(run).catch(error => {
-    warn(`sentinel: 旧 orchestrator 行的哨兵/心跳配置迁移失败，继续按兼容读取运行：${errorMessageOf(error)}`)
-  })
+  const ownKeys = Object.keys(pickConfigKeys(ownEntry.options.config))
+  const missing = Object.fromEntries(Object.entries(legacy).filter(([key]) => !ownKeys.includes(key)))
+  void Promise.resolve().then(async () => {
+    await ctx.loader?.await?.()
+    if (Object.keys(missing).length > 0) await editRow(ownEntry, current => ({ ...missing, ...current }))
+    const rootEntry = legacyEntry(ctx)
+    if (rootEntry === undefined) return
+    await editRow(rootEntry, current => {
+      const next = { ...current }
+      for (const key of CONFIG_KEYS) Reflect.deleteProperty(next, key)
+      return next
+    })
+  }).catch(error => { warn(`sentinel: 旧 orchestrator 行的哨兵/心跳配置迁移失败，继续按兼容读取运行：${error instanceof Error ? error.message : String(error)}`) })
 }

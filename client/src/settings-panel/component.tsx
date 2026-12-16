@@ -389,12 +389,7 @@ function SettingsForm<F extends Record<string, FieldValue>>({
   )
 }
 
-export interface OrchestratorSettingsProps {
-  readonly watchdogForm: ConfigForm<unknown>
-  readonly sentinelForm: ConfigForm<unknown>
-}
-
-export function OrchestratorSettings({ watchdogForm, sentinelForm }: OrchestratorSettingsProps) {
+export function OrchestratorSettings({ watchdogForm, sentinelForm }: { readonly watchdogForm: ConfigForm<unknown>; readonly sentinelForm: ConfigForm<unknown> }) {
   return (
     <div className="orch-settings">
       <style>{CSS}</style>

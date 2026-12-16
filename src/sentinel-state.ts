@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { orchestratorStateDir } from './dispatch-ledger.ts'
 
-export type { SentinelBinding } from './dispatch-ledger.ts'
+export { latestBindingsByTarget, readSentinelBindings, readSessionEvents, sentinelBindingsPath, type SentinelBinding } from './dispatch-ledger.ts'
 
 export const SENTINEL_STATE_FILE = 'sentinel-state.json'
 
@@ -135,5 +135,3 @@ export function writeSentinelReport(root: string, content: string, at: number, r
   }
   throw new Error('哨兵报告文件名连续冲突，未覆盖已有报告')
 }
-
-export const sentinelRelativeReportPath = (filename: string): string => `.dsh-orch/reports/${filename}`

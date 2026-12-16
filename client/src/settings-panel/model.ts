@@ -48,10 +48,8 @@ export interface FormModel<F extends Record<string, FieldValue>> {
   readonly draftOf: (fields: F) => DraftOf<F>
   /** 收集全部字段错误而非遇错即停，界面逐项标注且非法草稿不产生写入。 */
   readonly parseDraft: (draft: DraftOf<F>) => DraftParse<F>
-  /** resetKeys 仍保留重置意图的键发 unset；用户重新改过的键只在与快照不同时发 set。 */
+  /** resetKeys 仍保留重置意图的键发 unset；用户重新改过的键只在与快照不同时发 set；省略即只提交脏键。 */
   readonly saveOps: (base: F, draft: DraftOf<F>, resetKeys?: readonly (keyof F & string)[]) => SettingsPathOp[]
-  /** 无重置意图时仅提交变化字段；非法草稿不产生 ops。 */
-  readonly dirtyOps: (base: F, draft: DraftOf<F>) => SettingsPathOp[]
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -145,7 +143,6 @@ const defineForm = <F extends Record<string, FieldValue>>(spec: FormSpec<F>): Fo
     draftOf,
     parseDraft,
     saveOps,
-    dirtyOps: (base, draft) => saveOps(base, draft),
   }
 }
 

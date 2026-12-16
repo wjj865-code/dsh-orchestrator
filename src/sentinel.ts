@@ -18,11 +18,8 @@ import {
   type BuiltSentinelPacket, type SentinelFinding,
 } from './sentinel-protocol.ts'
 import {
-  latestBindingsByTarget, readSentinelBindings, readSessionEvents, sentinelBindingsPath, type SentinelBinding,
-} from './dispatch-ledger.ts'
-import {
-  defaultHeartbeatState, readSentinelStore, sentinelStorePath, writeSentinelReport, writeSentinelStore,
-  type SentinelHeartbeatState, type SentinelStore, type SentinelTargetState,
+  defaultHeartbeatState, latestBindingsByTarget, readSentinelBindings, readSentinelStore, readSessionEvents, sentinelBindingsPath, sentinelStorePath, writeSentinelReport, writeSentinelStore,
+  type SentinelBinding, type SentinelHeartbeatState, type SentinelStore, type SentinelTargetState,
 } from './sentinel-state.ts'
 import { findStateRoot, peekStateAt, stateFileForRoot } from './state.ts'
 
@@ -352,7 +349,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       warnOnce(`heartbeat-missing:${missing.join(',')}`, `orchestrator progress: 进度心跳缺少服务 ${missing.join('、')}（宿主未提供），已降级跳过（不调用模型）`)
       return
     }
-    const sessionReader = serviceOf(ctx, 'sessionQuery') as SessionQueryLike
     const agentRegistry = serviceOf(ctx, 'agents') as AgentsLike
     let store = readSentinelStore(storePath)
     let dirty = pruneStore(store, scanStarted, current.duplicateMs())
@@ -510,7 +506,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       return
     }
     const subagentService = subagents as SubagentsLike
-    const sessionReader = sessionQuery as SessionQueryLike
     const agentRegistry = agents as AgentsLike
 
     let store = readSentinelStore(storePath)
