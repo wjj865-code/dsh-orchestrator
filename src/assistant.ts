@@ -19,6 +19,8 @@ const ASSISTANT_AGENT_PRESETS = ['orch-coordinator', 'orch-explorer', 'orch-exec
 const FULL_ACCESS_PRESET = 'danger-full-access'
 const MAX_WORKSPACES = 100
 
+const EXPLORER_NATIVE_REPLY_GUIDANCE = '【探索者回传通道】session_send_message 是你当前可直接调用的原生工具。完成查证后直接调用它回传上方要求的回报，不要用 cua_run_code、run_code 或 globalThis.tools 探测、查找或代发，也不要仅以最终回答结束而漏掉回传。'
+
 const WORKTREE_RULES = '并行写任务 name 必须唯一，同一 worktree 不得并发写，复用已有 worktree 先等前一任务结束；失败时换唯一 name 或停下报告，不清理半成品。'
 
 interface IsolationChoice {
@@ -69,8 +71,9 @@ const isolationInstruction = (agentPreset: string, isolation: IsolationChoice | 
 
 const taskMessage = (task: string, isolationBlock: string | undefined, assistantSessionId: string, position: 'before' | 'after', preset: string | undefined): string => {
   const report = renderReportInstruction(assistantSessionId, { preset })
-  if (isolationBlock === undefined) return `${task}\n\n${report}`
-  return position === 'before' ? `${isolationBlock}\n\n${task}\n\n${report}` : `${task}\n\n${isolationBlock}\n\n${report}`
+  const guidance = preset === 'orch-explorer' ? `\n\n${EXPLORER_NATIVE_REPLY_GUIDANCE}` : ''
+  if (isolationBlock === undefined) return `${task}\n\n${report}${guidance}`
+  return position === 'before' ? `${isolationBlock}\n\n${task}\n\n${report}${guidance}` : `${task}\n\n${isolationBlock}\n\n${report}${guidance}`
 }
 
 export interface AssistantWorkspace {
@@ -144,10 +147,8 @@ const listWorkspaces = (ctx: Context): AssistantWorkspace[] | string => {
   }
 }
 
-const signalOf = (exec: GuardExecution | undefined): AbortSignal => {
-  const signal = exec?.signal
-  return signal !== undefined && typeof signal.throwIfAborted === 'function' ? signal : new AbortController().signal
-}
+const signalOf = (exec: GuardExecution | undefined): AbortSignal =>
+  (exec?.signal !== undefined && typeof exec.signal.throwIfAborted === 'function' && exec.signal) || new AbortController().signal
 
 const hasSetPreset = (value: unknown): value is NonNullable<Context['permissionPresets']> =>
   typeof value === 'object' && value !== null && typeof Reflect.get(value, 'setPreset') === 'function'

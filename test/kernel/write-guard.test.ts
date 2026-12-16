@@ -261,29 +261,31 @@ test('ignored 产物豁免：未跟踪 dist 与已跟踪但匹配 .gitignore 的
 })
 
 test('.dsh-orch 产物始终豁免：仓库未 ignore 时报告写入不失败，非白名单调用不被共享 state.json 更新误伤', async () => {
-  const repo = makeRepo()
-  writeFileSync(join(repo, '.gitignore'), 'dist/\nlib/\n', 'utf8')
-  git(repo, ['add', '.gitignore'])
-  gitCommit(repo, 'stop ignoring .dsh-orch')
-  seedState(repo, { writeScopes: [] })
-  assert.match(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\//, '前提：该目录确实未被 ignore')
-  const g = makeGuard()
-  const report = join(repo, '.dsh-orch', 'reports', 'explorer.md')
-  const written = await g.run(callOf('write', { path: report }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
-    mkdirSync(join(repo, '.dsh-orch', 'reports'), { recursive: true })
-    writeFileSync(report, 'report')
-    return ok('wrote report')
+  await withIsolatedGitEnv(async () => {
+    const repo = makeRepo()
+    writeFileSync(join(repo, '.gitignore'), 'dist/\nlib/\n', 'utf8')
+    git(repo, ['add', '.gitignore'])
+    gitCommit(repo, 'stop ignoring .dsh-orch')
+    seedState(repo, { writeScopes: [] })
+    assert.match(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\//, '前提：该目录确实未被 ignore')
+    const g = makeGuard()
+    const report = join(repo, '.dsh-orch', 'reports', 'explorer.md')
+    const written = await g.run(callOf('write', { path: report }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
+      mkdirSync(join(repo, '.dsh-orch', 'reports'), { recursive: true })
+      writeFileSync(report, 'report')
+      return ok('wrote report')
+    })
+    assert.equal(written.result.isError, false)
+    assert.equal(readFileSync(report, 'utf8'), 'report')
+    const read = await g.run(callOf('custom_tool', { path: 'README.md' }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
+      seedState(repo, { writeScopes: [], evidence: [{ command: 'pnpm test', at: 99, exitCode: 0, stale: false }] })
+      return ok('read')
+    })
+    assert.equal(read.result.isError, false)
+    const state = stateOf(repo)
+    assert.equal(state.evidence[0]?.stale, false, '共享 state.json 变化不算受管写入')
+    assert.deepEqual(state.violations, [])
   })
-  assert.equal(written.result.isError, false)
-  assert.equal(readFileSync(report, 'utf8'), 'report')
-  const read = await g.run(callOf('custom_tool', { path: 'README.md' }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
-    seedState(repo, { writeScopes: [], evidence: [{ command: 'pnpm test', at: 99, exitCode: 0, stale: false }] })
-    return ok('read')
-  })
-  assert.equal(read.result.isError, false)
-  const state = stateOf(repo)
-  assert.equal(state.evidence[0]?.stale, false, '共享 state.json 变化不算受管写入')
-  assert.deepEqual(state.violations, [])
 })
 
 test('内容指纹：已脏文件同调用内再次改写被抓；同内容重写不算变化', async () => {
@@ -424,7 +426,6 @@ test('主分支保护不要求编排开启；protectDefaultBranch=false 时放�
   assert.equal(inactive.result.isError, true)
   assert.equal(inactive.code, 'ORCH_WRITE_VIOLATION')
   assert.match(inactive.text, /protected-branch/)
-
   const offRepo = makeRepo('main')
   mkdirSync(join(offRepo, 'src'), { recursive: true })
   seedState(offRepo, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
@@ -435,7 +436,6 @@ test('主分支保护不要求编排开启；protectDefaultBranch=false 时放�
   assert.equal(allowed.result.isError, false)
   assert.deepEqual(stateOf(offRepo).violations, [])
 })
-
 test('feature 分支：写域内提交成功但旧证据失效', async () => {
   const repo = makeRepo('feat/x')
   mkdirSync(join(repo, 'src'), { recursive: true })
