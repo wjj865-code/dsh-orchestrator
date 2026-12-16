@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.1（2026-12-16）—— worktree-first 隔离、全局忽略与只读后检优化
+
+**一句话**：修复多会话并行编排共用主仓 `state.json` 的串扰：状态/证据/违规改按当前检出根隔离，协调者先进入唯一 worktree 再开启编排；新增全局 git ignore 幂等 ensure、只读工具后检白名单、只读角色写工具静态收口与写域后检保守性能优化；执行者保留官方 worktree 工具以支持助理直派自行进入/切换。
+
+**改了什么**：
+
+- **状态按检出根隔离与协调者先行（state / prompt / index / guards）**：`findStateRoot` 返回当前检出根，不再把 linked worktree 的 `.git` 指针解析回主仓；`prompt` 状态卡按 `workingDirectory` 有效目录读取所在 W；`orch_mode` 的 `start`/`phase`/`scope`/`complete` 只允许在 linked worktree 根执行，主仓/普通目录拒绝且不写状态（引导先 `workspace_active_branches` 选 base 再 `enter_worktree`），`status` 任意目录只读可用，`cancel` 任意目录可清理升级前主仓遗留 active；不降级回共享主仓状态。
+- **工具归属与显式前置（cordis / assistant / guards / 技能）**：`orch-coordinator` 与 `orch-executor` 各挂一条官方 `tool-worktree`（其余角色不挂），共享 `&managedRootDeny` 保持 14 项、不含导航工具或写文件工具名。默认编排由协调者先进入唯一 W；新协调者任务消息最前给准确的 `enter_worktree({ name, from? })` 前置块（先进入→再 `orch_mode start`→再任何工作），正文随后、汇报最后，无 isolation 给通用兜底，reuse/续派不注入。助理恢复直派 `orch-executor` 与既有 `isolation` 能力（可用于新建 coordinator 或 executor；explorer/其它 preset/reuse 不支持）；常规协调者派发的 executor 继承 W 无需再 enter/exit，但保留工具可按直派任务自行进入/切换。导航守卫只限制协调者二次 enter/create 与活动编排期间 exit，不误伤直派 executor。
+- **全局 git ignore ensure（新增内部 `src/gitignore.ts`，无公开包导出）**：仅在任何角色 enter/create 的 `next()` 前与 `orch_mode` 写动作门禁后写状态前幂等确保全局 ignore 含 `.agents/` 与 `.dsh-orch/`，不放在 `apply()`，不改 git 配置键、不改仓库 `.gitignore`；优先 `git config --global --includes --type=path --get-all core.excludesfile` 最后非空值，相对路径按目标检出根（`baseDir`）解析，`~/` 与绝对路径保持原语义，未设置回落 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、保留 BOM/CRLF/无尾换行/注释/负向规则与原字节，前导空白属于模式本身不误判，行尾空白/CR 按 Git 语义归一，同进程单飞；失败显式拒绝进入/start 且不破坏原文件。
+- **只读工具后检白名单（guards）**：`read`/`glob`/`grep` 在受管预设下直接 `next()`，不取状态、不加锁、不快照、不 `checkChanges`（空写域、非 git 也成功）；其余 `bash`/`pwsh`/`write`/`edit`/`apply_patch`/`multiedit`/`run_code`/worktree/未知工具默认继续 `handleRoot` 后检，原有越界记录、主分支保护、证据失效与不回滚语义保留。
+- **只读角色写工具静态收口（cordis）**：explorer/planner/verifier 的 `tool-fs` 挂载层只开 `read: true`，关闭 `write`/`edit`/`applyPatch`，保留 `glob`/`grep` 与平台 Shell（探索/验证必需，Shell 写入仍由运行时后检兜底，不是安全沙箱）；executor 保留全套写文件工具与 worktree 工具。未改共享 deny/`preset-tools.ts`/guard schema；空写域/未 active 属动态状态，executor 写权限仍由 active+scope 后检授权，交付文件由 executor 写。
+- **写域后检性能保守优化（guards）**：快照先剔除 `.dsh-orch` 基础设施候选，候选为空跳过 `check-ignore`；HEAD/main/master 三次 `rev-parse` 合并为一次 `git show-ref --head refs/heads/main refs/heads/master`（保留初始仓/detached/缺失 ref 语义）。`ls-files --stage` 始终保留（暂存对象 OID/mode/stage/gitlink 变化只能由它发现）；不改 async child_process、不做 after 缓存、不按命令/路径猜安全。干净快照由最多 7 次同步 git 进程降至 4 次，仅 `.dsh-orch` 噪声也免 check-ignore，`read`/`glob`/`grep` 为 0 次。
+- **测试 / 探针 / 文档**：新增 `gitignore`、`worktree-navigation` 行为测试与快照计数/ref 语义测试；probe 使用隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG 与 `DSH_HOME`，覆盖主仓 start 拒绝且零副作用、临时全局 ignore 生效、协调者先行进入后完整生命周期、两协调者 W 的 scope/evidence/violations/state 隔离、直派 executor 真机 `enter_worktree`/`exit_worktree`；修复 Linux CI 夹具在 git init 前把默认 ignore 路径建成目录导致的 `git add` 失败（先初始化夹具再模拟不可写 ensure）；同步 README、ARCHITECTURE/TOOLS/LIMITATIONS/CONFIG/DSH-BUILTINS/DEVELOPMENT-STANDARDS/testing/compat/CONTRIBUTING/ROADMAP 与 metrics 基线。
+
+**兼容影响**：`orch_mode` 写动作只能在 linked worktree 根执行；主仓/普通目录只可 `status`/`cancel`（旧主仓 active 需 `cancel` 清理，不自动迁移）；`read`/`glob`/`grep` 不再触发后检快照；只读三角色工具面不再出现写文件工具；协调者与执行者都保留/新增 `tool-worktree`，工具名与旧版一致。`worktree_branch` / `base_branch` / `worktree` 返回字段保持移除。
+
+**验证**：`pnpm run prepublishOnly` 通过（typecheck、全量 pretest 门禁、node:test 243/243、check:version、check:docs 全绿）；`pnpm run probe` PASS（`ok:true`、`errors:[]`）；`pnpm run check:version` 通过。metrics：src 13 文件 / 代码 1688 行、断言 raw 1192 / adjusted 1183、测试 4984 行、文档 1119 行；契约基线无需变更。
+
 ## 1.9.0（2026-12-16）—— M1 活跃分支工具 + worktree 隔离下沉；子代理写域改为执行后 Git 后检
 
 **一句话**：新增根只读工具 `workspace_active_branches`，助理不再在服务端检测写冲突或预建 worktree，改为把选定的隔离要求写进任务消息、由执行者自己进入 worktree；四个受管子代理统一文件/Shell 工具面并默认只读，写域与主分支保护改为执行后 Git 净变化后检；auto-memory 同名工具冲突时整插件跳过。
@@ -13,15 +31,10 @@
 - **兼容位与状态**：`requireWorktreeOnParallel` 保留为废弃持久化兼容位（schema/读旧 state 保留，`start`/`cancel` 不再更新、`status` 不返回、不驱动保护）；`start` 与 `complete` 清空写域，`cancel` 重置；`violations` 历史在 start/complete/cancel 都保留；`orch_mode status` 对协调者返回违规数量、对受管子代理返回自己的有效写域与近期违规。
 - **自动记忆整插件跳过（#36 / #39）**：`orch-auto-memory` 改经本包薄包装入口加载上游；任一记忆工具与本行激活时已注册的全局工具同名冲突，回滚本次已注册工具并跳过整个插件（零工具/零路由/零监听，行保持 ACTIVE，`warn` 点名冲突工具）；README 记录与官方 forge bundle 共存现象。
 - **文档与测试**：#41 修正文档漂移并对齐实际行为；#40 的测试审计与精简、`workspace_active_branches` 12 个真实 git 仓用例、执行后写域后检、assistant/guards/index/prompt/cordis-patch-yaml/auto-memory 回归；probe 真机覆盖新工具可见与调用、默认只读、授权 worktree 写入、独立验收与违规后 stale 复验；契约/度量/断言账本基线同步。
-- **worktree-first 修订（state / prompt / index / guards / assistant / cordis / 技能）**：`findStateRoot` 返回当前检出根不再折回主仓，状态/证据/违规按 W 隔离；`orch_mode` 写动作 start/phase/scope/complete 只允许在 linked worktree 根执行（主仓/普通目录拒绝且不写状态），`status` 任意目录只读，`cancel` 任意目录清理旧状态；默认编排由协调者先选 base、`enter_worktree` 进入唯一 W，再 start/scope/派发；执行者保留官方 `tool-worktree` 工具以支持助理直派自行进入/切换（协调者也挂一行，受管 deny 不含任何导航工具名），常规协调者派发的子代理继承 W 无需再 enter/exit、不硬禁；导航守卫只对协调者拒绝二次 enter/create 与活动编排期间 exit（complete/cancel 后放行），不误伤直派 executor；任何角色 enter/create 前都先 ensure 全局 ignore。`assistant` 保留直派 `orch-executor`：`isolation` 可用于新建协调者或执行者；新协调者任务消息最前给准确 `enter_worktree` 块（先进入、再 `orch_mode start`、再任何工作）、正文随后、汇报最后，无 isolation 给通用兜底；执行者沿用既有格式（正文开头、隔离要求居中、汇报最后），可要求其自行进入独立 worktree；reuse/续派不注入 enter，explorer/reuse/其它 preset 传 isolation 报参数错误，重试文案不承诺自动带隔离；状态卡按 `workingDirectory` 投影读当前 W。
-- **全局 ignore ensure（`src/gitignore.ts`，内部 helper 无包导出）**：在导航 enter/create 与 orch_mode 写动作门禁后写状态前幂等补齐 `.agents/` 与 `.dsh-orch/`；优先 `git config --global --includes --type=path --get-all core.excludesfile` 最后非空值（相对路径按目标检出根解析，任何角色 enter/create 与 W 内写动作均传目标根），未设置回落 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、正向等价视为已有（前导空白属于模式本身不归一，仅按 Git 语义处理行尾空白/CR）、保留 BOM/CRLF/无尾换行/注释/负向规则、不改 git 配置键、同进程单飞；失败拒绝进入/start 且不破坏原文件；`status`/`cancel`/只读工具不 ensure。
-- **只读工具白名单与写域后检优化（guards）**：`read`/`glob`/`grep` 直接 `next()`，不取状态/锁/快照/checkChanges（空写域、非 git 也成功）；其余工具（含 Shell/写/未知/`run_code`）默认后检。快照先剔除 `.dsh-orch` 候选，候选为空时跳过 `check-ignore`；HEAD/main/master 三次 `rev-parse` 合并为一次 `show-ref --head`（初始仓/detached/缺失 ref 语义保持）；`ls-files --stage` 始终保留、不保留 after 缓存、不改 async；不按命令参数猜安全。
-- **只读角色静态工具面收口（cordis）**：explorer/planner/verifier 的 `tool-fs` 挂载层关闭 `write`/`edit`/`applyPatch`（只保留 `read` + `glob`/`grep` + 平台 Shell 用于探索/验证）；executor 保留全套写文件工具与 worktree 工具；`&managedRootDeny` 不放写文件工具名、也不放 `enter_worktree`/`create_worktree`/`exit_worktree`；Shell/未知/`run_code` 与越界写仍由后检兜底；协调者与执行者各有且仅有一条 `tool-worktree` 行，其余角色不挂。
-- **测试/探针/文档**：新增 `gitignore`、`worktree-navigation` 行为测试与只读白名单/未知工具后检/快照计数用例；更新 state/prompt/index/write-guard/assistant/cordis-patch-yaml 契约；probe 隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG，覆盖主仓 start 拒绝且零副作用、临时全局 ignore 生效、协调者先进入后完整生命周期、两协调者各自 W 的 scope/evidence/violations/state 隔离，并验证协调者与执行者都有 worktree 工具且直派 executor 可实际 enter/exit；同步 README/ARCHITECTURE/TOOLS/LIMITATIONS/CONFIG/DSH-BUILTINS/DEVELOPMENT-STANDARDS/testing/compat/CONTRIBUTING/ROADMAP。
 
 **兼容影响**：`worktree_branch` / `base_branch` 入参与 `worktree` 返回字段移除；受管子代理默认只读且写域/主分支为执行后判定（不再前置拒绝、不回滚）；`orch_mode status` 不再返回 `requireWorktreeOnParallel`；旧 `tools.guard` / `observer.ts` 不再存在。
 
-**验证**：worktree-first 修订（含恢复直派 executor 与执行者 worktree 工具）后 `pnpm run typecheck` 通过；`pnpm test` 全绿（pretest 的类型/构建/度量/边界/契约/文档与内链门禁全过，全量 node:test 243/243）；`pnpm run probe` PASS（只读三角色静态无写文件工具但保留 Shell/glob/grep、协调者与执行者都具备 worktree 工具、主仓 `orch_mode start` 拒绝且零副作用、临时 HOME/XDG 全局 ignore 生效、协调者先行一次进入 worktree、协调者二次 enter 被导航守卫拒绝、两协调者 W 的 scope/evidence/violations/state 互不影响、直派 executor 真机 `enter_worktree`/`exit_worktree` 成功、越界不回滚与证据 stale、复验 complete 与退出、单次装卸全部通过）；`pnpm run check:version` 通过。metrics 基线按实际变化更新：src 13 文件 / 代码 1688 行、断言 raw 1192 / adjusted 1183、测试 4982 行、文档 1119 行；契约基线无需变更（只改 `tool-fs` 布尔配置）。
+**验证**：`pnpm test` 210/210 全绿（类型、构建、度量、边界、契约、文档与内链门禁全过）；`pnpm run check:version`、`pnpm run check:docs` 均通过；`pnpm run probe` PASS（六预设、新工具可见与真机调用、默认只读与执行后违规判定、授权 worktree 写入、独立验收与违规后 stale 复验、单次装卸全部通过）。
 
 ## 1.8.2（2026-12-15）—— 看门狗改为汇报超时提醒，写域按会话目录解析
 
