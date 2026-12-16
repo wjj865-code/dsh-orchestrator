@@ -30,10 +30,12 @@ test('状态卡：阶段、写域、证据新鲜度与角色护栏齐备且足�
   assert.match(card, /1 条新鲜 \/ 1 条失效/)
   assert.match(card, /禁止写文件\/Shell/)
   assert.match(card, /send_message 续派/)
+  assert.match(card, /enter_worktree/)
+  assert.match(card, /orch_mode start\/scope/)
   assert.ok(card.length < 600, `状态卡应保持短小，实际 ${card.length}`)
   assert.equal(/有效写域|工具可用≠有授权/.test(card), false, '协调者原文案不动')
   const executor = renderStatusCard(active(), 'orch-executor', 'e-1')
-  assert.match(executor, /create_worktree/)
+  assert.match(executor, /常规无需再 enter\/exit/)
   assert.match(executor, /有效写域：src/)
   assert.match(executor, /工具可用≠有授权/)
   const verifier = renderStatusCard(active(), 'orch-verifier', 'v-1')
@@ -87,4 +89,29 @@ test('registerPrompt：systemPrompt 缺失时只 warn，不抛错', () => {
   assert.doesNotThrow(() => registerPrompt(asContext({ logger: { warn: (message: string) => { warnings.push(message) } } })))
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /systemPrompt/)
+})
+
+test('registerPrompt：状态卡按宿主 workingDirectory 投影读当前 worktree 状态，而不是 session.header.cwd 的主仓状态', () => {
+  const main = join(tempDir('orch-prompt-proj-'), 'main')
+  mkdirSync(join(main, '.git'), { recursive: true })
+  const wt = join(main, '.agents', 'worktrees', 'wt-a')
+  mkdirSync(wt, { recursive: true })
+  writeFileSync(join(wt, '.git'), 'gitdir: ../../../.git/worktrees/wt-a\n', 'utf8')
+  writeStateAt(stateFileForRoot(main), active())
+  writeStateAt(stateFileForRoot(wt), { ...active(), phase: 'verify', writeScopes: [{ agentPreset: 'orch-executor', paths: ['wt-src'] }] })
+  const entries: Array<{ text: (ctx: { agent?: GuardAgent }) => string }> = []
+  const agent = { id: 'e-1', session: { id: 'e-1', header: { agentPreset: 'orch-executor', cwd: main } } }
+  let projected: string | undefined
+  registerPrompt(asContext({
+    get: (name: string) => name === 'workingDirectory' ? { get: (session: object) => session === agent.session ? projected : undefined } : undefined,
+    systemPrompt: { context: (entry: { text: (ctx: { agent?: GuardAgent }) => string }) => { entries.push(entry); return () => {} } },
+  }))
+  projected = wt
+  const card = entries[0].text({ agent })
+  assert.match(card, /阶段：verify/)
+  assert.match(card, /有效写域：wt-src/)
+  projected = undefined
+  const fallback = entries[0].text({ agent })
+  assert.match(fallback, /阶段：execute/)
+  assert.match(fallback, /有效写域：src/)
 })

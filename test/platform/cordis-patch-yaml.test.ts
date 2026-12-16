@@ -232,13 +232,15 @@ const MANAGED_ROOT_DENY = [
   'wait_agent', 'working_directory', 'plugin_manager',
 ]
 
-test('四个受管子代理统一文件/Shell 工具面：读写改齐全、按平台 Shell 后台关闭、不挂 tool-jobs，worktree 仅执行者', () => {
+test('受管子代理统一文件/Shell 工具面：执行者保留写文件工具与 worktree 工具，只读三角色挂载层关闭 write/edit/applyPatch；Shell 后台关闭、不挂 tool-jobs', () => {
   for (const preset of ['orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
     const plugins = presetPlugins(preset)
     const fs = pluginById(plugins, 'tool-fs')
     assert.ok(fs !== undefined, `${preset} 缺 tool-fs`)
-    for (const key of ['read', 'write', 'edit', 'applyPatch']) {
-      assert.equal(configValue(fs, key), 'true', `${preset} tool-fs.${key}`)
+    assert.equal(configValue(fs, 'read'), 'true', `${preset} tool-fs.read`)
+    const writable = preset === 'orch-executor-preset'
+    for (const key of ['write', 'edit', 'applyPatch']) {
+      assert.equal(configValue(fs, key), writable ? 'true' : 'false', `${preset} tool-fs.${key}`)
     }
     const shells = [
       ['tool-bash', "process.platform === 'win32'"],
@@ -256,12 +258,14 @@ test('四个受管子代理统一文件/Shell 工具面：读写改齐全、按�
     const rootTools = pluginById(plugins, 'preset-tools')
     assert.ok(rootTools !== undefined, `${preset} 缺 preset-tools 窄遮罩`)
     assert.deepEqual(listOf(childOf(rootTools, 'config') as YamlRow, 'deny'), MANAGED_ROOT_DENY, `${preset} 只挡根作用域外部工具`)
-    assert.equal(pluginById(plugins, 'tool-worktree') !== undefined, preset === 'orch-executor-preset', `${preset} worktree 仅执行者`)
+    assert.equal(pluginById(plugins, 'tool-worktree') !== undefined, preset === 'orch-executor-preset', `${preset} worktree 仅执行者（协调者另外独挂）`)
   }
+  for (const tool of ['enter_worktree', 'create_worktree', 'exit_worktree']) assert.equal(MANAGED_ROOT_DENY.includes(tool), false, `受管 deny 不得遮挡执行者 worktree 工具 ${tool}`)
 })
 
-test('协调者与助理的工具行和 deny 名单原样保留', () => {
+test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理工具行与 deny 原样保留', () => {
   const coordinator = presetPlugins('orch-coordinator-preset')
+  assert.equal(pluginById(coordinator, 'tool-worktree')?.children.some(node => node.text === "name: '@deepseek-ai/dsh-experimental-tool-worktree'"), true, '协调者挂且只挂一条 tool-worktree')
   const coordinatorTools = pluginById(coordinator, 'preset-tools')
   assert.ok(coordinatorTools !== undefined, '协调者缺 preset-tools')
   assert.deepEqual(listOf(childOf(coordinatorTools, 'config') as YamlRow, 'deny'), [
@@ -282,10 +286,11 @@ test('协调者与助理的工具行和 deny 名单原样保留', () => {
   ])
   for (const preset of ['orch-coordinator-preset', 'orch-assistant-preset']) {
     const plugins = presetPlugins(preset)
-    for (const id of ['tool-fs', 'tool-bash', 'tool-pwsh', 'tool-jobs', 'tool-worktree']) {
+    for (const id of ['tool-fs', 'tool-bash', 'tool-pwsh', 'tool-jobs']) {
       assert.equal(pluginById(plugins, id), undefined, `${preset} 不应挂 ${id}`)
     }
   }
+  assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
 })
 
 test('协调者 persona 带技能路由：官方技能目录不会自动加载正文', () => {
@@ -319,7 +324,7 @@ test('自动记忆插入行经本包包装入口加载上游：已有实例或�
   assert.match(row.text, /- id: orch-auto-memory/)
 })
 
-test('workspace_active_branches 不在任何 preset-tools deny 中；执行者保留 tool-worktree 行、service 行保留，其他角色默认不挂 tool-worktree', () => {
+test('workspace_active_branches 不在任何 preset-tools deny 中；协调者与执行者各挂 tool-worktree 行、service 行保留，其余角色不挂', () => {
   for (const row of rowsWhereId('preset-tools')) {
     const deny = listOf(childOf(row, 'config') as YamlRow, 'deny')
     assert.ok(!deny.includes('workspace_active_branches'), `第 ${row.lineNumber} 行 preset-tools deny 不得遮挡 workspace_active_branches`)
@@ -335,8 +340,9 @@ test('workspace_active_branches 不在任何 preset-tools deny 中；执行者�
     pluginsOf(preset),
     node => node.text.includes("name: '@deepseek-ai/dsh-experimental-tool-worktree'"),
   )
+  assert.equal(worktreeToolRows('orch-coordinator-preset').length, 1, '协调者必须保留一条 tool-worktree 行')
   assert.equal(worktreeToolRows('orch-executor-preset').length, 1, '执行者必须保留一条 tool-worktree 行')
-  for (const preset of ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset']) {
+  for (const preset of ['orch-assistant-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset']) {
     assert.equal(worktreeToolRows(preset).length, 0, `${preset} 默认不挂 tool-worktree`)
   }
   const serviceRows = rowsWhereId('orch-worktree-service')

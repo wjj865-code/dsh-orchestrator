@@ -22,7 +22,7 @@
 ## 2. 测试布局
 
 ```text
-test/kernel/        state / write-guard / prompt / index / workspace-active-branches
+test/kernel/        state / write-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
 test/assistant/     assistant 工具、cabin
 test/client/        状态 chip 与设置页
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
@@ -35,7 +35,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 - `node:test` + `assert/strict`，一条用例一个场景；行为断言优先，不锁源码文本或内部函数名。
 - 不写内容断言去锁 SKILL.md / persona / 系统提示词；注册与目录存在用结构断言。
 - 新增或修改行为先补一条会红的用例，再改实现。
-- 用例不读写真实 `~`；状态类用例用 `test/helpers.ts` 的 `tempDir`。
+- 用例不读写真实 `~`；状态类用 `tempDir`，全局 ignore/进入 worktree 用例用 `withIsolatedGitEnv`（临时 HOME/GIT_CONFIG_GLOBAL/XDG）。
 - 不加 `test.skip` / `test.only` / TODO 占位；无法验证的路径要么实现，要么在报告里标为未验证。
 
 ## 3. 门禁语义
@@ -53,15 +53,15 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
-`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，目标仓初始化时提交显式包含 `.dsh-orch/` 与 `.agents/worktrees/` 的 `.gitignore`，然后验证：
+`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证：
 
-- 六个静态预设加载，且六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 不变；四个受管子代理都有 `read` / `write` / `edit` / `apply_patch` + 平台 Shell、无 `job_*`、worktree 仅执行者；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。
-- `orch_mode start` 后无写域写入主分支 → 已执行但 `ORCH_WRITE_VIOLATION`、文件保留、`state.violations` 与 `violations.jsonl` 有记录；受管子代理调 `orch_mode` 写动作被拒；授权覆盖主分支仍 `protected-branch`。
-- 两个执行者进入各自 worktree 后用绝对 scope 写入成功；验收者 `node --test` 成功发新鲜证据；验收者越界写 → 失败不回滚、证据全 stale、`complete` 拒绝；复验后 `complete` 通过并保留违规历史，随后 `cancel` 复位。
+- 六个静态预设加载，且六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。
+- 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
+- 协调者 A/B 各自进入唯一 worktree、各自 start/scope；用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：B 写入与 `node --test` 只改 W B；A 写入与验证只改 W A；A 越界写 → `ORCH_WRITE_VIOLATION` 不回滚、A 证据全 stale、A `complete` 拒绝而 B 状态逐字节不变；A 复验后 `complete` 通过并保留违规历史、`exit_worktree` 退回主仓；B 仍保留自己的 scope/证据/零违规，随后以自己的新鲜证据 `complete` 通过；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree` 证明其工具保留且可用（含 `directExecutorWorktree` 报告项）。
 
-探针用隔离的临时 `DSH_HOME`，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。
+探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。
 
-输出 `checks.activeBranches` / `checks.kernel` / `checks.unscoped` / `checks.protectedMain` / `checks.e2e` / `checks.verification` / `checks.stale` / `checks.e2eComplete` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
+输出 `checks.activeBranches` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
 
 ## 5. 发布包冒烟
 

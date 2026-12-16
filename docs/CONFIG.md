@@ -34,13 +34,13 @@
 
 | 路径 | 内容 |
 |---|---|
-| `<仓库根>/.dsh-orch/state.json` | `active` / `phase` / `writeScopes` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；旧文件里的 `requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不再更新/返回/参与判定 |
-| `<仓库根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
-| `<仓库根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
+| `<当前检出根>/.dsh-orch/state.json` | `active` / `phase` / `writeScopes` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；旧文件里的 `requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不再更新/返回/参与判定 |
+| `<当前检出根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
+| `<当前检出根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
 
-- 状态根固定在主仓根；worktree 的 `.git` 指针会解析回来，子代理与协调者共享一份。
+- 状态根是当前检出根：主仓与每个 linked worktree 各一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态。`orch_mode` 写动作（start/phase/scope/complete）只允许在 linked worktree 根执行；`status` 任意目录只读可用，`cancel` 任意目录可用作旧主仓 active 清理出口。
 - 原子写（`.tmp` + rename）；损坏文件改名为 `state.json.corrupt-<时间戳>` 后回落默认值。
-- 仓库 `.gitignore` 必须包含 `.dsh-orch/` 与 `.agents/worktrees/`（插件不会自动修改仓库文件）。`.dsh-orch` 下的路径由后检无条件豁免；`.agents/worktrees` 未忽略时，受管执行者在主分支上调 worktree 工具会因池文件被判 `protected-branch` 且不回滚。
+- 全局 git ignore 由插件在任何角色 enter/create 与 W 内 orch_mode 写动作前幂等补齐 `.agents/` 与 `.dsh-orch/`（优先 `core.excludesfile` 最后非空值、相对路径按目标检出根解析，否则 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、保留原格式、不改 git 配置键、不改仓库 `.gitignore`，同进程单飞；失败则拒绝进入/start 且不写状态，不静默退回本地 ignore）。`.dsh-orch` 下的路径由后检无条件豁免；`status`/`cancel`/`read`/`glob`/`grep` 不 ensure。
 - `violations` 上限 50 条，超过丢最旧；`start` / `complete` / `cancel` 都保留历史。`writeScopes[].paths` 为空数组表示只读；非空项相对目标检出根或为绝对路径。`start` 与 `complete` 都会清空写域，`active=false` 时受管子代理一律只读。
 - 旧版 SQLite/台账/日志数据不被读取或删除；同目录下本版只使用 `workspace/`（指挥舱，`src/cabin.ts`）与 `logs/`（`preset-tools` 审计）。
 

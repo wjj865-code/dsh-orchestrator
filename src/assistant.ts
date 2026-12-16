@@ -12,6 +12,7 @@ export const name = 'dsh-orchestrator-assistant'
 export const inject = ['tools', 'sessionController', 'workspaceRegistry']
 
 const ASSISTANT_COORDINATOR_PRESET = 'orch-coordinator'
+const ASSISTANT_EXECUTOR_PRESET = 'orch-executor'
 const ASSISTANT_AGENT_PRESETS = ['orch-coordinator', 'orch-explorer', 'orch-executor'] as const
 const FULL_ACCESS_PRESET = 'danger-full-access'
 const MAX_WORKSPACES = 100
@@ -31,9 +32,16 @@ const worktreeCall = (isolation: IsolationChoice): string =>
     ? `enter_worktree({ name: "${isolation.name}" })`
     : `enter_worktree({ name: "${isolation.name}", from: "${isolation.from}" })`
 
-const EXECUTOR_FALLBACK_ISOLATION = `【隔离要求】动手修改任何文件前，先在你自己的会话用官方 worktree 工具进入独立 worktree（0.3.0+ enter_worktree；0.2.x create_worktree，参数 { name, from } 相同）。先用 workspace_active_branches 查看该工作区近 7 日活跃分支，base 以任务正文或用户确认为准，不猜：按选定 base 新建时调 enter_worktree({ name: "<type>/<slug>", from: "<base>" })（name 同时是分支名与检出目录）；复用已有同名 worktree 时省略 from、只传 name。进入后核实实际分支与 worktree 路径，与任务要求不符就停下报告。${WORKTREE_RULES}`
+const coordinatorEnterBlock = (isolation: IsolationChoice | undefined): string => {
+  const tail = '进入成功后先调用 orch_mode({ action: "start" })，登记写域后再开始任何工作；不要再次 enter/create，常规子代理继承同一 worktree 无需再 enter/exit（直派 executor 仍可用自己的 worktree 工具切换）。'
+  if (isolation !== undefined) {
+    const reuse = isolation.from === undefined ? '省略 from 表示复用已有同名 worktree；' : ''
+    return `【先进入 worktree（必须最先执行）】回复或调用任何其它工具之前，先调用 ${worktreeCall(isolation)} 进入独立 worktree（0.2.x 名为 create_worktree，参数相同）；${reuse}核对实际分支与 worktree 路径符合要求，不符就停下向主会话报告。${tail}`
+  }
+  return `【先进入 worktree（必须最先执行）】开工第一步先用 workspace_active_branches 查看该工作区近 7 日活跃分支并选定 base（任务正文或用户指定优先；多候选或不确定先问用户，不猜），再调用 enter_worktree({ name: "<type>/<slug>", from: "<base>" }) 进入独立 worktree（0.2.x 为 create_worktree；复用已有同名 worktree 时省略 from、只传 name）；核对实际分支与 worktree 路径符合要求，不符就停下向主会话报告。${tail}`
+}
 
-const COORDINATOR_ISOLATION = '【隔离要求】协调者自己不调用 worktree 工具、不进入 worktree。给每个写任务（orch-executor）派发时，在任务消息里写清隔离指令：先用 workspace_active_branches 选 base（唯一候选可直接用，多个候选或不确定先问用户，用户指定优先，不猜）；新建用 enter_worktree({ name: "<type>/<slug>", from: "<选定 base>" })，复用已有同名 worktree 省略 from、只传 name。并行写任务的 name 必须唯一，同一 worktree 不得并发写，复用先等前一任务结束再续派；执行者回报时核对实际分支与 worktree 路径。'
+const EXECUTOR_FALLBACK_ISOLATION = `【隔离要求】动手修改任何文件前，先在你自己的会话用官方 worktree 工具进入独立 worktree（0.3.0+ enter_worktree；0.2.x create_worktree，参数 { name, from } 相同）。先用 workspace_active_branches 查看该工作区近 7 日活跃分支，base 以任务正文或用户确认为准，不猜：按选定 base 新建时调 enter_worktree({ name: "<type>/<slug>", from: "<base>" })（name 同时是分支名与检出目录）；复用已有同名 worktree 时省略 from、只传 name。进入后核实实际分支与 worktree 路径，与任务要求不符就停下报告。${WORKTREE_RULES}`
 
 const executorIsolation = (isolation: IsolationChoice): string =>
   isolation.from === undefined
@@ -41,25 +49,29 @@ const executorIsolation = (isolation: IsolationChoice): string =>
     : `【隔离要求】动手修改任何文件前，先在你自己的会话调用 ${worktreeCall(isolation)} 新建独立 worktree（0.2.x 为 create_worktree，参数相同）。进入后核实实际分支与 worktree 路径符合任务要求再改。${WORKTREE_RULES}`
 
 const retrySuffix = (agentPreset: string, isolation: IsolationChoice | undefined): string => {
-  if (isolation !== undefined) {
-    return `。可带 reuse_session_id 重试；reuse 不能传 isolation，重试时请把同样的隔离指令写进 task 正文：${worktreeCall(isolation)}（保持 worktree name/base 不变）。`
-  }
-  if (agentPreset === 'orch-executor') {
+  if (agentPreset === ASSISTANT_EXECUTOR_PRESET) {
+    if (isolation !== undefined) {
+      return `。可带 reuse_session_id 重试；reuse 不能传 isolation，重试时请把同样的隔离指令写进 task 正文：${worktreeCall(isolation)}（保持 worktree name/base 不变）。`
+    }
     return '。可带 reuse_session_id 重试；reuse 不会追加隔离块，重试时请在 task 正文写明 worktree 隔离要求（先查 workspace_active_branches 选 base、不猜，先调用 enter_worktree/create_worktree 进入独立 worktree 再改）。'
   }
-  return '。可带 reuse_session_id 重试。'
+  if (agentPreset !== ASSISTANT_COORDINATOR_PRESET) return '。可带 reuse_session_id 重试。'
+  if (isolation !== undefined) {
+    return `。可带 reuse_session_id 重试；reuse 不能传 isolation，也不会自动追加隔离指令，重试时请把「先调用 ${worktreeCall(isolation)} 进入该 worktree」写在 task 正文最前。`
+  }
+  return '。可带 reuse_session_id 重试；reuse 不会追加隔离块，也不会自动带隔离，重试时请在 task 正文最前写明：先用 workspace_active_branches 选 base（不猜），再调用 enter_worktree({ name, from }) 进入唯一 worktree。'
 }
 
 const isolationInstruction = (agentPreset: string, isolation: IsolationChoice | undefined): string | undefined => {
-  if (isolation !== undefined) return executorIsolation(isolation)
-  if (agentPreset === 'orch-executor') return EXECUTOR_FALLBACK_ISOLATION
-  if (agentPreset === ASSISTANT_COORDINATOR_PRESET) return COORDINATOR_ISOLATION
+  if (agentPreset === ASSISTANT_COORDINATOR_PRESET) return coordinatorEnterBlock(isolation)
+  if (agentPreset === ASSISTANT_EXECUTOR_PRESET) return isolation === undefined ? EXECUTOR_FALLBACK_ISOLATION : executorIsolation(isolation)
   return undefined
 }
 
-const taskMessage = (task: string, isolationBlock: string | undefined, assistantSessionId: string): string => {
+const taskMessage = (task: string, isolationBlock: string | undefined, assistantSessionId: string, position: 'before' | 'after'): string => {
   const report = REPORT_INSTRUCTION(assistantSessionId)
-  return isolationBlock === undefined ? `${task}\n\n${report}` : `${task}\n\n${isolationBlock}\n\n${report}`
+  if (isolationBlock === undefined) return `${task}\n\n${report}`
+  return position === 'before' ? `${isolationBlock}\n\n${task}\n\n${report}` : `${task}\n\n${isolationBlock}\n\n${report}`
 }
 
 export interface AssistantWorkspace {
@@ -89,11 +101,11 @@ const createParameters: Record<string, unknown> = {
     reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建' },
     agent_preset: {
       type: 'string',
-      description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读任务可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略本参数交给协调者，由协调者 start/scope 授权后派执行者。与 reuse_session_id 互斥',
+      description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读任务可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略本参数交给协调者，由协调者进入 worktree、start/scope 授权后派执行者；也可按 main 既有能力直派 orch-executor（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入）。与 reuse_session_id 互斥',
     },
     isolation: {
       type: 'object',
-      description: '仅新建 orch-executor 可用：你已选定的 worktree 名称与基准分支（transport-only，服务端不查 git、不校验分支）；先调 workspace_active_branches 选 base，多候选或不确定先问用户，不猜。带 from 表示新建，省略 from 表示复用已有同名 worktree。并行写任务 name 必须唯一，同一 worktree 不得并发写，复用已有 worktree 先等前一任务结束；官方工具报错时换唯一 name 或处理。不能用于协调者、探索者或复用会话',
+      description: '仅新建 orch-coordinator（显式或默认 preset）或 orch-executor 可用：你已选定的 worktree 名称与基准分支（transport-only，服务端不查 git、不校验分支）；先调 workspace_active_branches 选 base，多候选或不确定先问用户，不猜。带 from 表示新建，省略 from 表示复用已有同名 worktree。新建协调者时工具把准确的 enter_worktree({ name, from? }) 前置块放在任务消息最前（先进入，再 orch_mode start，再任何工作）；新建执行者时把隔离要求放在正文后、汇报前，要求执行者在自己的会话用 worktree 工具进入。每个独立顶层写任务使用唯一 name/worktree，同一 worktree 不得被两个独立协调者并发占用；官方工具报错时由模型换唯一 name 或停下报告，不自动清理半成品。探索者、planner、verifier、复用会话或其它 preset 传 isolation 报参数错误',
       properties: {
         name: { type: 'string', description: 'worktree 名称，同时是分支名与检出目录，格式 <type>/<slug>（如 fix/login-retry）' },
         from: { type: 'string', description: '新建 worktree 的基准本地分支；省略表示复用已有同名 worktree（只传 name）' },
@@ -181,7 +193,7 @@ const reuseSession = async (
   signal: AbortSignal,
 ): Promise<string> => {
   try {
-    const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId), signal)
+    const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId, 'after'), signal)
     if (error !== undefined) return error
     return JSON.stringify({ sessionId, reused: true })
   } catch (error) {
@@ -268,7 +280,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
 
   if (args.mode === 'reuse') {
     if (args.isolation !== undefined) {
-      return 'assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-executor 会话，复用已有会话不能传 isolation（续派请在 task 里写清隔离要求）。'
+      return 'assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-coordinator 或 orch-executor 会话，复用已有会话不能传 isolation（续派请在 task 里写清隔离要求）。'
     }
     return reuseSession(controller, assistantSessionId, args.reuse_session_id, args.task, signal)
   }
@@ -276,8 +288,9 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
   const selected = resolveWorkspace(ctx, args)
   if (typeof selected === 'string') return selected
   const agentPreset = args.agent_preset ?? ASSISTANT_COORDINATOR_PRESET
-  if (args.isolation !== undefined && agentPreset !== 'orch-executor') {
-    return `assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-executor 会话（当前 agent_preset 为 ${agentPreset}）；给协调者的任务请在 task 里写明隔离要求，探索者不需要隔离。`
+  const isolation = args.mode === 'new-write' ? args.isolation : undefined
+  if (args.isolation !== undefined && agentPreset !== ASSISTANT_COORDINATOR_PRESET && agentPreset !== ASSISTANT_EXECUTOR_PRESET) {
+    return `assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-coordinator 或 orch-executor 会话（当前 agent_preset 为 ${agentPreset}）；探索者不需要隔离。`
   }
 
   let sessionId: SessionId
@@ -299,8 +312,8 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
       // 标题只是展示信息，改名失败不影响派发。
     }
   }
-  const content = taskMessage(args.task, isolationInstruction(agentPreset, args.isolation), assistantSessionId)
-  const retry = retrySuffix(agentPreset, args.isolation)
+  const content = taskMessage(args.task, isolationInstruction(agentPreset, isolation), assistantSessionId, agentPreset === ASSISTANT_COORDINATOR_PRESET ? 'before' : 'after')
+  const retry = retrySuffix(agentPreset, isolation)
   try {
     const error = await prompted(controller, sessionId, content, signal)
     if (error !== undefined) return `会话 ${sessionId} 已创建，但${error}${retry}`
@@ -331,7 +344,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator：仅纯只读查证可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略 agent_preset 交给协调者，由协调者 start/scope 授权后派执行者，不直接派 orch-executor。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。隔离由模型选定、任务消息传达：给新建 orch-executor 传 isolation 对象（name 为 <type>/<slug>，from 为选定的 base 分支；有 from 时任务消息要求执行者调用 enter_worktree({ name, from }) 新建，省略 from 时只传 name 复用已有同名 worktree）；未传 isolation 时执行者收到兜底隔离要求（先查 workspace_active_branches，base 以任务正文或用户确认为准，不猜）。新建 coordinator 的任务消息会附带协调者隔离要求；isolation 不能用于 coordinator、explorer 或复用。隔离指令同时提醒：并行写任务 name 必须唯一，同一 worktree 不得并发写，复用先等前一任务结束，失败换唯一 name 或回报。服务端不查 git、不预建 worktree、不校验分支存在性。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。默认创建 orch-coordinator：仅纯只读查证可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（不确定时也按写任务）省略 agent_preset 交给协调者，由协调者进入 worktree、start/scope 授权后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可自行进入任务指定的 worktree）。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id（不能与 agent_preset 同用）。隔离用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 为 <type>/<slug>，from 为选定的 base 分支；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree）。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start，再任何工作；未传 isolation 给 workspace_active_branches 通用兜底），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己 enter_worktree({ name, from })；未传给 workspace_active_branches 兜底），汇报最后；复用会话不注入 enter。explorer、planner、verifier 或复用传 isolation 报参数错误。每个独立顶层写任务使用唯一 name/worktree，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的 executor 继承同一 worktree 无需再 enter，直派 executor 可自行切换 worktree，失败换唯一 name 或报告。服务端不查 git、不预建 worktree、不校验分支存在性。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

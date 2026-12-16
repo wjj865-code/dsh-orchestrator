@@ -45,7 +45,7 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
      - `description`：包含具体目标、涉及文件、约束、**可执行的验收命令**与回报格式
      - `blockedBy`：有输入/输出先后依赖、或写域重叠的任务填前置任务 ID，串成链；互不依赖且写域不重叠的任务**不要**人为串行
      - `writeScopes`：显式列出该子任务允许写入的目录或文件前缀（如 `["src/auth/", "test/auth/"]`），避免与同波次任务重叠
-   - 任务板是规划声明；运行期执行后后检以 `.dsh-orch/state.json` 为准。建图后、首次派发前调用 `orch_mode({action:"start"})`，再把全部任务的写域一次传给 `orch_mode({action:"scope"})`（整表覆盖，按 `agentPreset` 合并或按实际子代理 `agentId` 分组）。
+   - 任务板是规划声明；运行期执行后后检以当前 worktree W 根的 `.dsh-orch/state.json` 为准。协调者先按 `orch-execute` 用 `workspace_active_branches` 选 base 并 `enter_worktree` 一次进入唯一 W（同一任务图默认只进一次，子代理继承 W 常规无需再 enter/exit；executor 仍保留 worktree 工具可直派切换），再在 W 内调用 `orch_mode({action:"start"})`，把全部任务的写域一次传给 `orch_mode({action:"scope"})`（整表覆盖，路径相对 W 根，按 `agentPreset` 合并或按实际子代理 `agentId` 分组）。
    - 分阶段：每阶段可独立回滚、不共享未提交的中间状态；纯重构阶段测试零改动；修 bug 阶段先把失败复现成用例再修。
    - 同一交付内、同一角色和上下文顺手就能做完的相邻改动，合并成一个任务；不要为了并行把它们拆成多个任务各派一个子代理。
    - 长计划与完整证据写进任务 `description`（v1 的落盘处），不另建计划文件。
@@ -66,5 +66,5 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
 - **禁止小改动走计划**：单点、可回退、目标清楚的改动不建任务图、不派 planner——计划成本会超过改动本身。
 - **禁止空泛验收标准**：每个实现任务必须给出具体检查项（如 `pnpm test`、`tsc --noEmit`、接口行为断言），不能只写“确保能跑”。
 - **禁止把证据倒给用户**：计划与汇报只留改变决策的结论，完整证据在子代理回报或任务描述里。
-- **报告不写进源码树**：计划在对话里给用户；确需文件的报告写 `<仓库根>/.dsh-orch/reports/`（不入库，不受主分支保护与写域限制），不要写进 `src/`、`docs/`、`reports/`。
+- **报告不写进源码树**：计划在对话里给用户；确需文件的报告写当前 worktree 根 W 下的 `.dsh-orch/reports/`（不入库，后检无条件豁免 `.dsh-orch`），不要写进 `src/`、`docs/`、`reports/`，也无需二次进入 worktree。
 - **如果当前会话未开启 Team 模式**：若 `team_task_*` 工具未暴露，先提醒用户在会话中启用 Agent Team（或直接按清晰波次清单组织派发，不阻塞工作）。

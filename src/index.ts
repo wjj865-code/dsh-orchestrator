@@ -5,12 +5,13 @@ import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
+import { ensureGlobalIgnore } from './gitignore.ts'
 import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, effectiveScopes, evidenceGate, isManagedPreset, presetOf, writablePathsOf,
 } from './guards.ts'
 import { registerPrompt } from './prompt.ts'
 import {
-  defaultState, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
+  defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
@@ -123,10 +124,14 @@ const stateTarget = (ctx: Context, agent: Agent | undefined): { root: string; pa
   return { root, path: stateFileForRoot(root) }
 }
 
+const WORKTREE_WRITE_HINT = '先调用 workspace_active_branches 查看该工作区近 7 日活跃分支并选定 base（用户指定优先，多候选或不确定先问用户，不猜），再用 enter_worktree({ name: "<type>/<slug>", from: "<base>" }) 进入独立 linked worktree 后重试；status 始终只读可用，cancel 可在任意目录清理旧状态（含升级前主仓 active）。'
+
+const errorMessageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
 function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTool {
   return {
     name: 'orch_mode',
-    description: '查询/切换编排状态、登记写域与结单门禁。写动作（start/phase/scope/complete/cancel）仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。',
+    description: '查询/切换编排状态、登记写域与结单门禁。写动作（start/phase/scope/complete/cancel）仅 orch-coordinator 可执行；start/phase/scope/complete 只能在协调者已进入的 linked worktree 根执行，status 在任意目录只读可用，cancel 是任意目录可用的清理逃生口；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。',
     parameters,
     output,
     async execute(rawArgs, exec): Promise<string> {
@@ -144,10 +149,23 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
         }
         return 'orch_mode 写动作仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。'
       }
+      if (args.action === 'status') return summaryOf(readStateAt(target.path))
+      if (args.action === 'cancel') {
+        updateStateAt(target.path, state => ({
+          ...defaultState(),
+          violations: state.violations,
+        }))
+        return '编排模式已取消，状态已重置（历史违规记录保留）。'
+      }
+      if (!isLinkedWorktreeRoot(target.root)) {
+        return `拒绝 orch_mode ${args.action}：写动作 start/phase/scope/complete 只能在独立的 linked worktree 根执行，当前 ${target.root} 是主检出或普通目录。${WORKTREE_WRITE_HINT}`
+      }
+      try {
+        await ensureGlobalIgnore({ baseDir: target.root })
+      } catch (error) {
+        return `拒绝 orch_mode ${args.action}：全局 git ignore 兜底失败，未写入编排状态：${errorMessageOf(error)}`
+      }
       switch (args.action) {
-        case 'status': {
-          return summaryOf(readStateAt(target.path))
-        }
         case 'start': {
           const next = updateStateAt(target.path, state => ({
             ...state,
@@ -181,13 +199,6 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
           updateStateAt(target.path, current => ({ ...current, active: false, phase: 'deliver', writeScopes: [] }))
           const note = state.violations.length > 0 ? ` 注意：历史违规记录 ${state.violations.length} 条仍保留（不会自动清除）。` : ''
           return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。${note}`
-        }
-        case 'cancel': {
-          updateStateAt(target.path, state => ({
-            ...defaultState(),
-            violations: state.violations,
-          }))
-          return '编排模式已取消，状态已重置（历史违规记录保留）。'
         }
       }
     },

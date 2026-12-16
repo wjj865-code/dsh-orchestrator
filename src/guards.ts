@@ -1,5 +1,5 @@
-// 执行后写域守卫（唯一规则源）：四受管子代理的根调用前后用 Git 语义快照比较净变化。
-// 越界或只读时由 tools/post-execute 把调用改成失败（工具已执行，改动不回滚）；协调者、助理与未知角色直接透传。
+// 执行期守卫（唯一规则源）：协调者有 worktree 导航限制（二次 enter/active exit），任何角色 enter/create 前先 ensure 全局 ignore；
+// 受管子代理的 read/glob/grep 白名单直接透传，其余根调用前后用 Git 快照比较净变化，越界/只读由 tools/post-execute 改成失败且不回滚；协调者/助理/未知角色其余调用透传。
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
@@ -7,8 +7,10 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { PostToolDecision, ToolDispatchExecution, ToolErrorInfo, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Context } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
+import { ensureGlobalIgnore } from './gitignore.ts'
 import {
-  evidenceFileForRoot, findRepoRoot, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, violationsFileForRoot,
+  evidenceFileForRoot, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
+  violationsFileForRoot,
 } from './state.ts'
 import type { Evidence, OrchState, Violation, WriteScope } from './state.ts'
 
@@ -25,6 +27,12 @@ const GIT_TIMEOUT_MS = 10_000
 const INFRA_DIR = '.dsh-orch'
 const VIOLATION_INFO: ToolErrorInfo = { name: 'OrchestratorWriteViolation', code: 'ORCH_WRITE_VIOLATION' }
 const UNAVAILABLE_INFO: ToolErrorInfo = { name: 'OrchestratorPostcheckUnavailable', code: 'ORCH_POSTCHECK_UNAVAILABLE' }
+const NAVIGATION_INFO: ToolErrorInfo = { name: 'OrchestratorWorktreeNavigationDenied', code: 'ORCH_WORKTREE_NAV_DENIED' }
+const GITIGNORE_INFO: ToolErrorInfo = { name: 'OrchestratorGitIgnoreUnavailable', code: 'ORCH_GITIGNORE_UNAVAILABLE' }
+const WORKTREE_ENTER_TOOLS: ReadonlySet<string> = new Set(['enter_worktree', 'create_worktree'])
+const WORKTREE_EXIT_TOOLS: ReadonlySet<string> = new Set(['exit_worktree'])
+const WORKTREE_NAV_TOOLS: ReadonlySet<string> = new Set([...WORKTREE_ENTER_TOOLS, ...WORKTREE_EXIT_TOOLS])
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read', 'glob', 'grep'])
 
 /** 宿主 agent 的宽松投影：官方 `Agent` 可直接传入；字段校验仍留给 presetOf/cwdOf，兼容 0.2/0.3。 */
 export interface GuardAgent {
@@ -69,7 +77,10 @@ const scopeAllows = (root: string, scopePath: string, relPath: string): boolean 
 
 const describeError = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
-const git = (root: string, args: readonly string[], input?: string): { status: number; stdout: string; stderr: string } => {
+interface GitResult { readonly status: number; readonly stdout: string; readonly stderr: string }
+type SnapshotGit = (root: string, args: readonly string[], input?: string) => GitResult
+
+const git: SnapshotGit = (root, args, input) => {
   const result = spawnSync('git', ['-C', root, ...args], {
     encoding: 'utf8', input, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   })
@@ -77,11 +88,17 @@ const git = (root: string, args: readonly string[], input?: string): { status: n
   return { status: result.status ?? -1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
-const revOrNull = (root: string, ref: string): string | null => {
-  const result = git(root, ['rev-parse', '-q', '--verify', ref])
-  if (result.status === 0) return result.stdout.trim()
-  if (result.status === 1 || result.status === 128) return null
-  throw new Error(`git rev-parse ${ref} 失败：${result.stderr.trim()}`)
+const refsOf = (root: string, runGit: SnapshotGit): { headOid: string | null; mainTip: string | null; masterTip: string | null } => {
+  const result = runGit(root, ['show-ref', '--head', 'refs/heads/main', 'refs/heads/master'])
+  if (result.status !== 0 && result.status !== 1) throw new Error(`git show-ref 失败：${result.stderr.trim()}`)
+  const refs = new Map<string, string>()
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const space = line.indexOf(' ')
+    if (space <= 0) continue
+    const ref = line.slice(space + 1)
+    if (ref === 'HEAD' || ref === 'refs/heads/main' || ref === 'refs/heads/master') refs.set(ref, line.slice(0, space))
+  }
+  return { headOid: refs.get('HEAD') ?? null, mainTip: refs.get('refs/heads/main') ?? null, masterTip: refs.get('refs/heads/master') ?? null }
 }
 
 /** 脏/未跟踪路径按内容取指纹：同一路径的 `.M`/`??` 状态码不变时，也要看到内容又被改过。 */
@@ -97,7 +114,7 @@ const fingerprintOf = (absolute: string): string => {
   }
 }
 
-interface RepoSnapshot {
+export interface RepoSnapshot {
   /** 计入受管的脏/未跟踪路径 → Git 状态头 + 内容指纹（已剔除 ignore 命中与插件产物）。 */
   readonly paths: ReadonlyMap<string, string>
   readonly headRef: string | null
@@ -108,8 +125,8 @@ interface RepoSnapshot {
 }
 
 /** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；ignore 命中与插件自身产物目录不计入受管改动。 */
-const takeSnapshot = (root: string): RepoSnapshot => {
-  const status = git(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all'])
+export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnapshot => {
+  const status = runGit(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all'])
   if (status.status !== 0) throw new Error(`git status 失败：${status.stderr.trim()}`)
   const parsed: Array<{ path: string; header: string }> = []
   for (const record of status.stdout.split('\0')) {
@@ -121,25 +138,30 @@ const takeSnapshot = (root: string): RepoSnapshot => {
     if (fields.length <= pathIndex) throw new Error('git status 条目格式异常')
     parsed.push({ path: fields.slice(pathIndex).join(' '), header: fields.slice(0, pathIndex).join(' ') })
   }
-  const checked = git(root, ['check-ignore', '--no-index', '-z', '--stdin'], parsed.map(item => `${item.path}\0`).join(''))
-  if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
-  const ignored = new Set(checked.stdout.split('\0'))
+  const candidates = parsed.filter(item => !item.path.split('/').includes(INFRA_DIR))
+  const ignored = new Set<string>()
+  if (candidates.length > 0) {
+    const checked = runGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(item => `${item.path}\0`).join(''))
+    if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
+    for (const path of checked.stdout.split('\0')) ignored.add(path)
+  }
   const paths = new Map<string, string>()
-  for (const item of parsed) {
-    if (ignored.has(item.path) || item.path.split('/').includes(INFRA_DIR)) continue
+  for (const item of candidates) {
+    if (ignored.has(item.path)) continue
     paths.set(item.path, `${item.header} ${fingerprintOf(resolve(root, item.path))}`)
   }
-  const head = git(root, ['symbolic-ref', '-q', 'HEAD'])
+  const head = runGit(root, ['symbolic-ref', '-q', 'HEAD'])
   if (head.status !== 0 && head.status !== 1) throw new Error(`git symbolic-ref 失败：${head.stderr.trim()}`)
-  const index = git(root, ['ls-files', '--stage', '-z'])
+  const index = runGit(root, ['ls-files', '--stage', '-z'])
   if (index.status !== 0) throw new Error(`git ls-files 失败：${index.stderr.trim()}`)
+  const refs = refsOf(root, runGit)
   return {
     paths,
     headRef: head.status === 0 && head.stdout.trim() !== '' ? head.stdout.trim() : null,
-    headOid: revOrNull(root, 'HEAD'),
+    headOid: refs.headOid,
     index: createHash('sha256').update(index.stdout).digest('hex'),
-    mainTip: revOrNull(root, 'refs/heads/main'),
-    masterTip: revOrNull(root, 'refs/heads/master'),
+    mainTip: refs.mainTip,
+    masterTip: refs.masterTip,
   }
 }
 
@@ -321,6 +343,39 @@ const startOf = (origin: CallOrigin, options: WriteGuardOptions): CallStart => {
   }
 }
 
+/** worktree 导航策略：协调者只进一次、活动编排期间不得退出；任何角色 enter/create 前先确保全局 ignore。 */
+const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution): Promise<ToolExecutionResult | undefined> => {
+  if (!WORKTREE_NAV_TOOLS.has(exec.name)) return undefined
+  const preset = presetOf(exec.agent)
+  const cwd = workingDirectoryOf(ctx, exec.agent) ?? cwdOf(exec.agent)
+  const root = findRepoRoot(cwd)
+  if (preset === COORDINATOR_PRESET) {
+    if (WORKTREE_ENTER_TOOLS.has(exec.name) && isLinkedWorktreeRoot(root)) {
+      return failureResult(
+        `【编排隔离】当前会话已在 linked worktree（${root}）中，不得再次 enter/create；同一任务图继续复用当前 worktree，独立顶层任务请由新的协调者使用唯一 name 进入。`,
+        NAVIGATION_INFO,
+      )
+    }
+    if (WORKTREE_EXIT_TOOLS.has(exec.name) && readStateAt(stateFileForRoot(findStateRoot(cwd))).active) {
+      return failureResult(
+        '【编排隔离】编排活动期间不得 exit_worktree；先完成验收并 orch_mode({ action: "complete" }) 或 orch_mode({ action: "cancel" }) 关闭编排，再退出 worktree。',
+        NAVIGATION_INFO,
+      )
+    }
+  }
+  if (WORKTREE_ENTER_TOOLS.has(exec.name)) {
+    try {
+      await ensureGlobalIgnore({ baseDir: root })
+    } catch (error) {
+      return failureResult(
+        `【编排隔离】全局 git ignore 兜底失败，已拒绝进入或创建 worktree（不退回本地 .gitignore）：${describeError(error)}`,
+        GITIGNORE_INFO,
+      )
+    }
+  }
+  return undefined
+}
+
 /**
  * 注册执行后写域守卫：tools/execute 负责串行、快照与提交，tools/post-execute 负责把违规/后检不可用改成失败。
  * 每个真实检出根一条 promise 队列，不同 worktree 并行；返回后由 ctx 生命周期销毁监听。
@@ -388,9 +443,13 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
   }
 
   ctx.on('tools/execute', async (exec, next) => {
+    const navigation = await worktreeNavigationOf(ctx, exec)
+    if (navigation !== undefined) return navigation
     if (exec.parent !== undefined) return await next()
     const preset = presetOf(exec.agent)
-    return isManagedPreset(preset) ? await handleRoot(exec, next, preset) : await next()
+    if (!isManagedPreset(preset)) return await next()
+    if (READ_ONLY_TOOLS.has(exec.name)) return await next()
+    return await handleRoot(exec, next, preset)
   })
 
   ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {

@@ -31,6 +31,8 @@
 
 ### M1.2 worktree 隔离下沉（已完成）
 
+> 后续 worktree-first 修订（2026-12-16，同一 1.9.0）：默认编排流程改为「协调者先进入一次、常规子代理继承同一 W 无需再 enter/exit」，但执行者保留官方 worktree 工具以支持助理直派自行进入/切换（原「每个写执行者各自进入」不再是默认流程）；同时状态/证据按检出根隔离，`orch_mode` 写动作仅 linked worktree 根可用，进入/start 前幂等 ensure 全局 ignore，只读三角色静态关闭写文件工具，详见 [CHANGELOG](../CHANGELOG.md) 与 [ARCHITECTURE](ARCHITECTURE.md)。
+
 - **任务消息**：助理只选工作区、preset、组织任务消息；新建 `orch-executor` 可传 `isolation?: { name, from? }`（transport-only，服务端不查 git、不校验分支存在性）；有 `from` 时任务消息要求执行者 `enter_worktree({ name: "<name>", from: "<from>" })` 新建，省略 `from` 只传 `name` 表示复用已有同名 worktree。未传 `isolation` 的 executor 仍追加兜底隔离要求（先查 `workspace_active_branches`，base 以任务正文/用户确认为准，不猜）；新建 coordinator 追加协调者隔离要求（自己不进入、每个写子任务写清 name/from 与复用规则）；explorer 不追加；reuse / coordinator / explorer 传 `isolation` 报参数错误。任务正文保持原样开头，隔离块居中，汇报要求最后。
 - **每个写执行者进入自己的 worktree**：并行写任务不能靠父会话先进入一次（父进入后派出的子代理共享该目录，被带入的子代理不能 `exit_worktree`）；每个执行者在自己的会话开工前调用官方 `enter_worktree({ name, from })`（0.2.x `create_worktree`）再改。复用已有 worktree 省略 `from` 直接 `enter_worktree({ name })`；按选定 base 新建则换唯一 name。`from` 只在新建生效，执行者须核实实际分支并回报。
 - **交给官方语义（D2）**：只给 `name` 且同名已存在 → 进入（忽略 `from`）；带 `from` 同名已存在，或分支已存在但 worktree 不在 → 报错，由模型换名/处理；失败可能保留半成品产物。插件不加锁、不维护 in-flight 写者表或串行队列、不直接调 `worktrees` 预建、不替模型挑或校验 base；并行写任务 `name` 唯一、同一 worktree 不得并发写、复用先等前一任务结束再续派，全部靠任务消息、persona 与 `orch-execute` 技能约定。

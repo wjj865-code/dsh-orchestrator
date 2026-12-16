@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PostToolDecision, ToolDispatchExecution, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { createWriteGuard, evidenceGate } from '../../src/guards.ts'
+import { createWriteGuard, evidenceGate, takeSnapshot } from '../../src/guards.ts'
 import {
   defaultState, readStateAt, stateFileForRoot, violationsFileForRoot, writeStateAt,
 } from '../../src/state.ts'
@@ -260,7 +260,7 @@ test('ignored 产物豁免：未跟踪 dist 与已跟踪但匹配 .gitignore 的
   assert.deepEqual(state.violations, [])
 })
 
-test('.dsh-orch 产物始终豁免：仓库未 ignore 时报告写入不失败，纯读不被共享 state.json 更新误伤', async () => {
+test('.dsh-orch 产物始终豁免：仓库未 ignore 时报告写入不失败，非白名单调用不被共享 state.json 更新误伤', async () => {
   const repo = makeRepo()
   writeFileSync(join(repo, '.gitignore'), 'dist/\nlib/\n', 'utf8')
   git(repo, ['add', '.gitignore'])
@@ -276,7 +276,7 @@ test('.dsh-orch 产物始终豁免：仓库未 ignore 时报告写入不失败�
   })
   assert.equal(written.result.isError, false)
   assert.equal(readFileSync(report, 'utf8'), 'report')
-  const read = await g.run(callOf('read', { path: 'README.md' }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
+  const read = await g.run(callOf('custom_tool', { path: 'README.md' }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
     seedState(repo, { writeScopes: [], evidence: [{ command: 'pnpm test', at: 99, exitCode: 0, stale: false }] })
     return ok('read')
   })
@@ -472,13 +472,15 @@ test('只读（空有效写域）时 feature 分支空提交也判 readonly-repo
   assert.equal(state.violations[0]?.reason, 'readonly-repo-state')
 })
 
-test('linked worktree：按目标检出根解析相对写域，状态回到主仓', async () => {
+test('linked worktree：状态与证据落在各自检出根，主仓状态不被读写', async () => {
   const main = makeRepo('main')
   const worktree = join(main, '.agents', 'worktrees', 'wt-1')
   mkdirSync(join(main, '.agents', 'worktrees'), { recursive: true })
   git(main, ['worktree', 'add', '-q', '-b', 'feat/wt', worktree])
   mkdirSync(join(worktree, 'src'), { recursive: true })
-  seedState(main, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+  seedState(main, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['main-only'] }] })
+  seedState(worktree, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+  const mainBefore = readFileSync(stateFileForRoot(main), 'utf8')
   const workingDirs = new Map<object, string>()
   const g = makeGuard(workingDirs)
   const agent = agentOf(main, 'orch-executor', 'e-1')
@@ -489,7 +491,8 @@ test('linked worktree：按目标检出根解析相对写域，状态回到主�
   })
   assert.equal(allowed.result.isError, false)
   assert.equal(readFileSync(join(worktree, 'src', 'a.ts'), 'utf8'), 'wt')
-  assert.equal(stateOf(main).evidence[0]?.stale, true)
+  assert.equal(stateOf(worktree).evidence[0]?.stale, true)
+  assert.equal(readFileSync(stateFileForRoot(main), 'utf8'), mainBefore, 'worktree 写入不触碰主仓状态')
   const denied = await g.run(callOf('write', { path: 'docs/bad.md' }, agent), () => {
     mkdirSync(join(worktree, 'docs'), { recursive: true })
     writeFileSync(join(worktree, 'docs', 'bad.md'), 'bad')
@@ -498,9 +501,65 @@ test('linked worktree：按目标检出根解析相对写域，状态回到主�
   assert.equal(denied.result.isError, true)
   assert.match(denied.text, /outside-scope/)
   assert.equal(readFileSync(join(worktree, 'docs', 'bad.md'), 'utf8'), 'bad')
-  const state = stateOf(main)
+  const state = stateOf(worktree)
   assert.equal(state.violations.length, 1)
   assert.deepEqual(state.violations[0]?.paths, ['docs/bad.md'])
+  assert.equal(readFileSync(stateFileForRoot(main), 'utf8'), mainBefore)
+})
+
+test('两个 linked worktree 并行：scope、evidence、violations 与 state 各自独立互不覆盖', async () => {
+  const main = makeRepo('main')
+  const wtA = join(main, '.agents', 'worktrees', 'wt-a')
+  const wtB = join(main, '.agents', 'worktrees', 'wt-b')
+  mkdirSync(join(main, '.agents', 'worktrees'), { recursive: true })
+  git(main, ['worktree', 'add', '-q', '-b', 'feat/a', wtA])
+  git(main, ['worktree', 'add', '-q', '-b', 'feat/b', wtB])
+  mkdirSync(join(wtA, 'src'), { recursive: true })
+  mkdirSync(join(wtB, 'src'), { recursive: true })
+  seedState(main, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['main-only'] }] })
+  seedState(wtA, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src/a'] }] })
+  seedState(wtB, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src/b'] }] })
+  const mainBefore = readFileSync(stateFileForRoot(main), 'utf8')
+  const workingDirs = new Map<object, string>()
+  const g = makeGuard(workingDirs)
+  const agentA = agentOf(main, 'orch-executor', 'e-a')
+  const agentB = agentOf(main, 'orch-executor', 'e-b')
+  workingDirs.set(agentA.session, wtA)
+  workingDirs.set(agentB.session, wtB)
+  const [writeA, writeB] = await Promise.all([
+    g.run(callOf('write', { path: 'src/a/file.ts' }, agentA), async () => {
+      mkdirSync(join(wtA, 'src', 'a'), { recursive: true })
+      writeFileSync(join(wtA, 'src', 'a', 'file.ts'), 'a')
+      return ok('wrote a')
+    }),
+    g.run(callOf('write', { path: 'src/b/file.ts' }, agentB), async () => {
+      mkdirSync(join(wtB, 'src', 'b'), { recursive: true })
+      writeFileSync(join(wtB, 'src', 'b', 'file.ts'), 'b')
+      return ok('wrote b')
+    }),
+  ])
+  assert.equal(writeA.result.isError, false)
+  assert.equal(writeB.result.isError, false)
+  assert.equal(stateOf(wtA).evidence[0]?.stale, true)
+  assert.equal(stateOf(wtB).evidence[0]?.stale, true)
+  assert.deepEqual(stateOf(wtA).violations, [])
+  assert.deepEqual(stateOf(wtB).violations, [])
+  const stateBBeforeA = readFileSync(stateFileForRoot(wtB), 'utf8')
+  const badA = await g.run(callOf('write', { path: 'src/b/out.ts' }, agentA), () => {
+    writeFileSync(join(wtA, 'src', 'b-out.ts'), 'out')
+    return ok('wrote outside A scope')
+  })
+  assert.equal(badA.code, 'ORCH_WRITE_VIOLATION')
+  assert.deepEqual(stateOf(wtA).violations.map(item => item.paths), [['src/b-out.ts']])
+  assert.equal(readFileSync(stateFileForRoot(wtB), 'utf8'), stateBBeforeA, 'A 的越权不写入 B 的 violations/state')
+  const stateABeforeB = readFileSync(stateFileForRoot(wtA), 'utf8')
+  const verifyB = await g.run(callOf('bash', { command: 'pnpm test' }, agentB), () =>
+    ok('pass', { kind: 'foreground', exitCode: 0 }))
+  assert.equal(verifyB.result.isError, false)
+  assert.equal(stateOf(wtB).evidence.at(-1)?.stale, false)
+  assert.equal(stateOf(wtA).evidence.every(item => item.stale), true)
+  assert.equal(readFileSync(stateFileForRoot(wtA), 'utf8'), stateABeforeB, 'B 的验证不改变 A 的 evidence/state')
+  assert.equal(readFileSync(stateFileForRoot(main), 'utf8'), mainBefore, '两个 worktree 都不写主仓状态')
 })
 
 test('后检不可用 fail-closed：before 快照失败时不执行工具体并作废旧证据', async () => {
@@ -549,7 +608,7 @@ test('同一检出根串行执行受管调用，不同检出根并行', async ()
   const firstGate = new Promise<void>(resolveGate => { releaseFirst = resolveGate })
   const firstEntered = new Promise<void>(resolveGate => { markEntered = resolveGate })
   const order: string[] = []
-  const first = g.run(callOf('read', { path: 'a' }, agentOf(repoA, 'orch-executor', 'a-1')), async () => {
+  const first = g.run(callOf('write', { path: 'a' }, agentOf(repoA, 'orch-executor', 'a-1')), async () => {
     order.push('A1-enter')
     markEntered()
     await firstGate
@@ -557,11 +616,11 @@ test('同一检出根串行执行受管调用，不同检出根并行', async ()
     return ok('A1')
   })
   await firstEntered
-  const sameRoot = g.run(callOf('read', { path: 'a' }, agentOf(repoA, 'orch-explorer', 'a-2')), () => {
+  const sameRoot = g.run(callOf('write', { path: 'a' }, agentOf(repoA, 'orch-explorer', 'a-2')), () => {
     order.push('A2')
     return ok('A2')
   })
-  const otherRoot = g.run(callOf('read', { path: 'b' }, agentOf(repoB, 'orch-executor', 'b-1')), () => {
+  const otherRoot = g.run(callOf('unknown_tool', { path: 'b' }, agentOf(repoB, 'orch-executor', 'b-1')), () => {
     order.push('B1')
     return ok('B1')
   })
@@ -570,4 +629,166 @@ test('同一检出根串行执行受管调用，不同检出根并行', async ()
   releaseFirst()
   await Promise.all([first, sameRoot])
   assert.deepEqual(order, ['A1-enter', 'B1', 'A1-leave', 'A2'])
+})
+
+test('只读白名单豁免：read/glob/grep 在受管角色下直接执行，不取快照也不新建状态（空写域、非 git 目录也成功）', async () => {
+  const plain = join(tempDir('orch-readonly-plain-'), 'plain')
+  mkdirSync(plain, { recursive: true })
+  for (const preset of ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier']) {
+    const g = makeGuard()
+    for (const tool of ['read', 'glob', 'grep']) {
+      const r = await g.run(callOf(tool, { path: 'anything' }, agentOf(plain, preset, 'm-1')), () => ok(`${tool} ok`))
+      assert.equal(r.executed, true, `${preset} ${tool}`)
+      assert.equal(r.result.isError, false, `${preset} ${tool}`)
+      assert.equal(r.text, `${tool} ok`)
+      assert.equal(existsSync(stateFileForRoot(plain)), false, `${preset} ${tool} 不写状态`)
+    }
+    assert.deepEqual(g.warnings, [])
+  }
+})
+
+test('只读白名单不取锁：慢写调用占锁时 read/glob/grep 仍立即完成', async () => {
+  const repo = makeRepo()
+  seedState(repo, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+  const g = makeGuard()
+  let releaseWrite: () => void = () => {}
+  let enteredWrite: () => void = () => {}
+  const gate = new Promise<void>(resolveGate => { releaseWrite = resolveGate })
+  const entered = new Promise<void>(resolveGate => { enteredWrite = resolveGate })
+  const slowWrite = g.run(callOf('write', { path: 'src/a.ts' }, agentOf(repo, 'orch-executor', 'e-1')), async () => {
+    enteredWrite()
+    await gate
+    return ok('slow write')
+  })
+  await entered
+  const order: string[] = []
+  const fastRead = g.run(callOf('read', { path: 'README.md' }, agentOf(repo, 'orch-explorer', 'x-1')), () => {
+    order.push('read-ran')
+    return ok('read done')
+  })
+  const fastGlob = g.run(callOf('glob', { pattern: '**/*' }, agentOf(repo, 'orch-planner', 'p-1')), () => {
+    order.push('glob-ran')
+    return ok('glob done')
+  })
+  const fastGrep = g.run(callOf('grep', { pattern: 'repo' }, agentOf(repo, 'orch-verifier', 'v-1')), () => {
+    order.push('grep-ran')
+    return ok('grep done')
+  })
+  order.push('calls-issued')
+  const fast = await Promise.all([fastRead, fastGlob, fastGrep])
+  assert.deepEqual(fast.map(item => item.result.isError), [false, false, false])
+  assert.deepEqual(order.filter(item => item !== 'calls-issued'), ['read-ran', 'glob-ran', 'grep-ran'])
+  releaseWrite()
+  const slow = await slowWrite
+  assert.equal(slow.result.isError, false)
+})
+
+test('非白名单工具默认后检：write/edit/apply_patch/multiedit/bash/pwsh/run_code/未知工具越界都失败且不回滚', async () => {
+  const tools = ['write', 'edit', 'apply_patch', 'multiedit', 'bash', 'pwsh', 'run_code', 'future_unknown_tool']
+  for (const tool of tools) {
+    const repo = makeRepo()
+    seedState(repo, { writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+    const g = makeGuard()
+    const r = await g.run(callOf(tool, { path: 'docs/out.txt' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
+      mkdirSync(join(repo, 'docs'), { recursive: true })
+      writeFileSync(join(repo, 'docs', 'out.txt'), tool)
+      return ok(`${tool} ran`)
+    })
+    assert.equal(r.executed, true, tool)
+    assert.equal(r.result.isError, true, tool)
+    assert.equal(r.code, 'ORCH_WRITE_VIOLATION', tool)
+    assert.match(r.text, /工具已执行，改动未回滚/, tool)
+    assert.equal(readFileSync(join(repo, 'docs', 'out.txt'), 'utf8'), tool, `${tool} 不回滚`)
+    assert.equal(stateOf(repo).evidence[0]?.stale, true, `${tool} 作废旧证据`)
+    assert.deepEqual(stateOf(repo).violations[0]?.paths, ['docs/out.txt'], tool)
+  }
+  const plain = join(tempDir('orch-unknown-plain-'), 'plain')
+  mkdirSync(plain, { recursive: true })
+  const target = join(plain, 'should-not-exist.txt')
+  const g = makeGuard()
+  const unknown = await g.run(callOf('future_unknown_tool', {}, agentOf(plain, 'orch-explorer', 'x-1')), () => {
+    writeFileSync(target, 'x')
+    return ok('ran')
+  })
+  assert.equal(unknown.executed, false, '未知工具在非 git 目录仍走 fail-closed 后检')
+  assert.equal(unknown.code, 'ORCH_POSTCHECK_UNAVAILABLE')
+  assert.equal(existsSync(target), false)
+})
+
+const recordingGit = () => {
+  const calls: string[][] = []
+  const run = (root: string, args: readonly string[], input?: string) => {
+    calls.push([...args])
+    const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', input, windowsHide: true })
+    return { status: result.status ?? -1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+  }
+  return { calls, run }
+}
+
+test('快照优化：干净仓只调 status/symbolic-ref/ls-files/show-ref；不调 check-ignore，3 次 rev-parse 合并为一次 show-ref', () => {
+  const repo = makeRepo('feat/x')
+  const { calls, run } = recordingGit()
+  const snap = takeSnapshot(repo, run)
+  assert.deepEqual(calls.map(args => args[0]), ['status', 'symbolic-ref', 'ls-files', 'show-ref'])
+  assert.equal(calls.some(args => args[0] === 'rev-parse'), false)
+  assert.equal(calls.some(args => args[0] === 'check-ignore'), false)
+  assert.equal(snap.headRef, 'refs/heads/feat/x')
+  assert.equal(snap.headOid, git(repo, ['rev-parse', 'HEAD']).trim())
+  assert.equal(snap.mainTip, null)
+  assert.equal(snap.masterTip, null)
+
+  const mainRepo = makeRepo('main')
+  const mainSnap = takeSnapshot(mainRepo, recordingGit().run)
+  assert.equal(mainSnap.headRef, 'refs/heads/main')
+  assert.equal(mainSnap.mainTip, git(mainRepo, ['rev-parse', 'refs/heads/main']).trim())
+  assert.equal(mainSnap.masterTip, null)
+})
+
+test('快照优化：只有 .dsh-orch 基础设施脏条目时先排除候选、跳过 check-ignore；普通脏条目仍调用 check-ignore 并进入快照', () => {
+  const infraRepo = makeRepo()
+  writeFileSync(join(infraRepo, '.gitignore'), 'dist/\nlib/\n', 'utf8')
+  git(infraRepo, ['add', '.gitignore'])
+  gitCommit(infraRepo, 'stop ignoring .dsh-orch')
+  mkdirSync(join(infraRepo, '.dsh-orch', 'reports'), { recursive: true })
+  writeFileSync(join(infraRepo, '.dsh-orch', 'reports', 'r.md'), 'report')
+  assert.match(git(infraRepo, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\/reports\/r\.md/, '前提：status 确实列出了基础设施条目')
+  const infraRec = recordingGit()
+  const infraSnap = takeSnapshot(infraRepo, infraRec.run)
+  assert.deepEqual(infraRec.calls.map(args => args[0]), ['status', 'symbolic-ref', 'ls-files', 'show-ref'])
+  assert.equal(infraSnap.paths.size, 0)
+
+  const dirtyRepo = makeRepo()
+  mkdirSync(join(dirtyRepo, 'src'), { recursive: true })
+  writeFileSync(join(dirtyRepo, 'src', 'new.ts'), 'new')
+  const dirtyRec = recordingGit()
+  const dirtySnap = takeSnapshot(dirtyRepo, dirtyRec.run)
+  assert.equal(dirtyRec.calls.some(args => args[0] === 'check-ignore'), true)
+  assert.deepEqual([...dirtySnap.paths.keys()], ['src/new.ts'])
+})
+
+test('快照优化保持 ref 语义：初始仓无 HEAD 全为 null；detached HEAD 有 oid 但 headRef 为 null；缺 main/master 为 null', () => {
+  const unborn = join(tempDir('orch-unborn-'), 'empty')
+  mkdirSync(unborn, { recursive: true })
+  git(unborn, ['init', '-q', '-b', 'main'])
+  const unbornSnap = takeSnapshot(unborn)
+  assert.equal(unbornSnap.headRef, 'refs/heads/main')
+  assert.equal(unbornSnap.headOid, null)
+  assert.equal(unbornSnap.mainTip, null)
+  assert.equal(unbornSnap.masterTip, null)
+  assert.equal(unbornSnap.paths.size, 0)
+
+  const detachedRepo = makeRepo('main')
+  const mainOid = git(detachedRepo, ['rev-parse', 'HEAD']).trim()
+  git(detachedRepo, ['checkout', '-q', '--detach'])
+  const detached = takeSnapshot(detachedRepo)
+  assert.equal(detached.headRef, null)
+  assert.equal(detached.headOid, mainOid)
+  assert.equal(detached.mainTip, mainOid)
+  assert.equal(detached.masterTip, null)
+
+  const trunkRepo = makeRepo('trunk')
+  const trunk = takeSnapshot(trunkRepo)
+  assert.equal(trunk.headRef, 'refs/heads/trunk')
+  assert.equal(trunk.mainTip, null)
+  assert.equal(trunk.masterTip, null)
 })

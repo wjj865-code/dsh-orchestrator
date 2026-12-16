@@ -15,7 +15,8 @@
 src/index.ts      插件入口：配置、执行后写域后检接线、状态卡、orch_mode、workspace_active_branches、看门狗
 src/context.ts    宿主 ctx 类型面：官方包声明合并 + 0.2.x 兼容补丁
 src/state.ts      状态 schema 与原子读写
-src/guards.ts     执行后写域后检：Git 快照、写域/主分支/只读判定、证据与违规提交
+src/guards.ts     执行后写域后检：快照、导航守卫/ensure、只读白名单、写域/主分支/只读判定、证据与违规提交
+src/gitignore.ts  全局 git ignore 幂等 ensure（内部 helper，无公开包导出）
 src/prompt.ts     状态卡 provider（宿主在首次非空或整份 runtime context 快照变化时追加）
 src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
 src/worktree.ts   根作用域只读工具 workspace_active_branches：近 N 日本地分支发现与 linked worktree 标记
@@ -84,7 +85,7 @@ node scripts/check-metrics.ts --update
 - `cordis.patch.yml` 的 group 只增不减地复用官方插件；新增共享服务时不要加 `isolate`。
 - 新增预设行要同步 `preset-tools` 的 `deny` 与 `scripts/check-contracts.ts` 的工具提及清单。
 - 状态 schema 变更必须兼容旧文件：新字段给默认值，不能直接让旧 `state.json` 解析失败。
-- 写域后检在 `tools/execute` 里取 Git 快照、按检出根串行，并通过 `tools/post-execute` 的 `block` 把结果改成失败；除现有的 `workingDirectory` 投影读取、按检出根串行锁与 `receipts` 回执外，不要新增网络或额外宿主服务调用。`.dsh-orch` 无条件豁免，其它忽略文件按用户的 Git ignore 口径豁免。
+- 写域后检在 `tools/execute` 里有序列：worktree 导航策略/ensure → 现有 parent/preset 直通 → `read`/`glob`/`grep` 只读白名单直接 `next()` → 其余受管工具 `handleRoot` 取前后快照，按检出根串行，并通过 `tools/post-execute` 的 `block` 把结果改成失败；除现有 `workingDirectory` 投影读取、按检出根串行锁、导航状态读取与 `receipts` 回执外，不要新增网络或额外宿主服务调用。`.dsh-orch` 无条件豁免，其它忽略文件按用户 Git ignore 口径豁免；状态/证据按当前检出根隔离，不折回主仓。
 - 改了文档里的 `.js` / `.mjs` 路径后跑 `check:docrefs`（不校验 `.ts` 路径与符号；源码符号引用靠人工与类型检查同步）。
 
 ## 发版

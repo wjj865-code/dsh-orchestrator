@@ -11,15 +11,17 @@
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）与 skills/planner（plan-protocol）
 //      - 根工具 workspace_active_branches：六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
-//      - 四个受管子代理（explorer/planner/executor/verifier）统一 read/write/edit/apply_patch + 平台 Shell；不挂 tool-jobs、无后台/promote；
+//      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell；只读三角色挂载层不含 write/edit/apply_patch，
+//        executor 保留全套写文件工具；不挂 tool-jobs、无后台/promote；
 //        根作用域夹具工具（plugin_manager / terminal_send）对 standard 预设可见，对四个受管角色与协调者不可见（窄 deny 生效）
-//      - 四个受管角色默认只读（未授写域），仅 executor 挂 worktree 工具；planner 能加载 skills/planner，executor 能加载 skills/worker
-//      - 目标仓 .gitignore 显式忽略 .dsh-orch/ 与 .agents/worktrees/（不依赖本机全局 ignore）
-//      - orch_mode start 后：无写域的 executor 在主分支写 → 工具已执行但调用失败（ORCH_WRITE_VIOLATION），文件仍在、违规入 state 与 violations.jsonl
-//      - 受管子角色调 orch_mode 写动作被拒且状态不变；授权 scope 覆盖主分支路径时写入仍因 protected-branch 失败且文件保留
-//      - 授权后：两个 executor 用官方 worktree 工具进入各自 worktree，协调者登记绝对路径写域，两者写入产物与测试成功
-//      - verifier 跑 node --test 成功发布新鲜证据；之后 verifier 越界写 → 调用失败不回滚、证据全部 stale、coordinator complete 被拒
-//      - verifier 复验后新鲜证据恢复结单资格，complete 通过并保留违规历史，cancel 复位
+//      - orch-coordinator 与 orch-executor 都挂官方 worktree 导航工具（其余受管角色与助理不挂）；直派 executor 可实际 enter/exit；planner 能加载 skills/planner，executor 能加载 skills/worker
+//      - 主仓里协调者 orch_mode start 被拒、status 只读可读，且不产生 .dsh-orch/state.json 或全局 ignore 副作用；受管子角色调 orch_mode 写动作被拒
+//      - 运行期使用隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG_CONFIG_HOME：协调者首次 enter_worktree 前幂等补齐临时全局 ignore（.agents/、.dsh-orch/），
+//        目标仓本地 .gitignore 不含这些规则且 git check-ignore 生效；不触碰真实 ~ 或用户 git 配置键
+//      - 协调者 A/B 各自进入唯一 worktree（二次 enter 被导航守卫拒绝），各自 orch_mode start/scope；state/scope/evidence/violations 按检出根隔离
+//      - 确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 tools.execute（不宣称完整多会话模型调度已实跑）：
+//        B 写入/验证只改 W B；A 写入/验证只改 W A；A 越界写 → ORCH_WRITE_VIOLATION 且不回滚、A 证据全 stale、A complete 被拒，B 状态逐字节不变；
+//        A 复验后 complete 通过并保留违规历史、exit_worktree 退回主仓；B 仍保持自己的 scope/evidence，随后以自己的新鲜证据 complete 通过
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
 // 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build]
@@ -109,6 +111,10 @@ const tarballDir = join(workRoot, 'tarball')
 const targetRepo = join(workRoot, 'target-repo')
 const probeDir = join(workRoot, 'probe-plugin')
 const resultFile = join(workRoot, 'probe-result.json')
+const runtimeHome = join(workRoot, 'home')
+const runtimeXdg = join(runtimeHome, '.config')
+const runtimeGitConfig = join(runtimeHome, '.gitconfig')
+const runtimeIgnoreFile = join(runtimeXdg, 'git', 'ignore')
 
 function cleanup() {
   if (KEEP_TEMP) {
@@ -127,12 +133,14 @@ try {
   mkdirSync(tarballDir, { recursive: true })
   mkdirSync(targetRepo, { recursive: true })
   mkdirSync(probeDir, { recursive: true })
+  mkdirSync(runtimeHome, { recursive: true })
 
-  // 初始化隔离的 git 目标仓库（默认分支 main）；状态目录与 worktree 池由仓库自己的 .gitignore 忽略。
+  // 初始化隔离的 git 目标仓库（默认分支 main）：本地 .gitignore 不含状态/worktree 池，
+  // 由插件写进隔离临时 HOME 下的全局 ignore；绝不触碰真实 ~ 或用户全局 git 配置键。
   execFileSync('git', ['init', '-b', 'main'], { cwd: targetRepo, stdio: 'pipe' })
   execFileSync('git', ['config', 'user.email', 'probe@example.com'], { cwd: targetRepo, stdio: 'pipe' })
   execFileSync('git', ['config', 'user.name', 'Probe'], { cwd: targetRepo, stdio: 'pipe' })
-  writeFileSync(join(targetRepo, '.gitignore'), '.dsh-orch/\n.agents/worktrees/\n', 'utf8')
+  writeFileSync(join(targetRepo, '.gitignore'), 'node_modules/\n', 'utf8')
   writeFileSync(join(targetRepo, 'README.md'), '# target-repo\n', 'utf8')
   execFileSync('git', ['add', '.'], { cwd: targetRepo, stdio: 'pipe' })
   execFileSync('git', ['commit', '-m', 'init'], { cwd: targetRepo, stdio: 'pipe' })
@@ -159,6 +167,7 @@ try {
   const probeJsPath = join(probeDir, 'index.mjs')
   const probePatchPath = join(probeDir, 'probe.patch.yml')
   writeFileSync(probeJsPath, `
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 
@@ -191,6 +200,7 @@ export function apply(ctx) {
   }
   const resultFile = ${JSON.stringify(resultFile)}
   const targetRepo = ${JSON.stringify(targetRepo)}
+  const globalIgnoreFile = ${JSON.stringify(runtimeIgnoreFile)}
 
   const run = async () => {
     const report = { ok: false, errors: [], presets: [], checks: {} }
@@ -233,9 +243,9 @@ export function apply(ctx) {
       if (cabin === undefined) report.errors.push('missing cabin workspace')
       else if (!existsSync(cabin.path)) report.errors.push('cabin workspace path missing: ' + cabin.path)
 
-      const inspectPreset = async (presetId) => {
+      const inspectPreset = async (presetId, cwd = targetRepo) => {
         step('inspectPreset: ' + presetId)
-        const created = await ctx.sessionController.create({ cwd: targetRepo, agentPreset: presetId })
+        const created = await ctx.sessionController.create({ cwd, agentPreset: presetId })
         const sessionId = created?.id ?? created?.sessionId ?? created?.session?.id
         const resolved = await ctx.sessionController.resolveAgent(sessionId)
         if (resolved?.error !== undefined) throw new Error('resolveAgent failed: ' + JSON.stringify(resolved.error))
@@ -252,7 +262,7 @@ export function apply(ctx) {
         const subagentTool = toolList.find(t => t.name === 'subagent')
         const skillsSvc = ctx.get('skills')
         const skillNames = skillsSvc && typeof skillsSvc.list === 'function'
-          ? (await skillsSvc.list({ scope: agent, cwd: targetRepo, signal: ac.signal })).map(s => s.name).sort()
+          ? (await skillsSvc.list({ scope: agent, cwd, signal: ac.signal })).map(s => s.name).sort()
           : []
         const agentTeams = ctx.get('agentTeams')
         let teamEnabled = null
@@ -308,6 +318,9 @@ export function apply(ctx) {
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const MEMORY_TOOLS = ['memory_search', 'memory_read', 'memory_write', 'memory_list', 'memory_delete', 'memory_prune']
       const missingMemoryTools = MEMORY_TOOLS.filter(name => !coord.toolNames.includes(name))
+      const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
+      const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
+      const coordHasEnterWorktree = coordWorktreeTools.includes('enter_worktree') || coordWorktreeTools.includes('create_worktree')
       const autoMemoryEntries = (() => {
         try {
           const entries = Array.from(ctx.loader.entries())
@@ -330,6 +343,7 @@ export function apply(ctx) {
         missingCoordSkills,
         memoryTools: MEMORY_TOOLS.filter(name => coord.toolNames.includes(name)),
         missingMemoryTools,
+        worktreeTools: coordWorktreeTools,
         toolCount: coord.toolNames.length,
         toolNames: coord.toolNames,
       }
@@ -363,6 +377,9 @@ export function apply(ctx) {
       }
       if (missingMemoryTools.length > 0) {
         report.errors.push('coordinator missing memory tools: ' + missingMemoryTools.join(', '))
+      }
+      if (!coordHasEnterWorktree) {
+        report.errors.push('coordinator missing worktree navigation tool (enter_worktree / create_worktree)')
       }
 
       // B2. 校验 orch-assistant（助理只建会话，不写不跑命令；工具面与 deny 保持原样）
@@ -423,29 +440,49 @@ export function apply(ctx) {
         }
       }
 
-      // C. 四个受管子代理的工具面：统一文件/Shell + 窄 deny 外部根工具，job 工具与后台全部缺席
+      // C. 四个受管子代理的工具面：只读三角色挂载层不含 write/edit/apply_patch，executor 保留写文件工具；
+      //    四者都保留 read + glob/grep + 平台 Shell（验证必需，写边界仍靠运行时后检）与窄 deny 外部根工具。
       const explorer = await inspectPreset('orch-explorer')
       const planner = await inspectPreset('orch-planner')
       const verifier = await inspectPreset('orch-verifier')
       const executor = await inspectPreset('orch-executor')
       const managedSurfaces = { explorer, planner, executor, verifier }
+      const WRITE_FILE_TOOLS = ['write', 'edit', 'apply_patch']
+      const READONLY_ROLES = new Set(['explorer', 'planner', 'verifier'])
       for (const [role, inspected] of Object.entries(managedSurfaces)) {
         const surface = {
-          missingFileTools: FILE_TOOLS.filter(name => !inspected.toolNames.includes(name)),
+          hasRead: inspected.toolNames.includes('read'),
+          hasGlobGrep: ['glob', 'grep'].every(name => inspected.toolNames.includes(name)),
+          writeFileTools: WRITE_FILE_TOOLS.filter(name => inspected.toolNames.includes(name)),
           hasShell: inspected.toolNames.includes(shellName),
           leakedRootTools: leakedRootTools(inspected.toolNames),
           jobTools: JOB_TOOLS.filter(name => inspected.toolNames.includes(name)),
-          worktreeTools: ['enter_worktree', 'create_worktree', 'exit_worktree'].filter(name => inspected.toolNames.includes(name)),
+          worktreeTools: WORKTREE_TOOLS.filter(name => inspected.toolNames.includes(name)),
         }
         report.checks[role] = { ...report.checks[role], toolNames: inspected.toolNames, surface }
-        if (surface.missingFileTools.length > 0) report.errors.push(role + ' missing file tools: ' + surface.missingFileTools.join(', '))
+        if (!surface.hasRead) report.errors.push(role + ' missing read tool')
+        if (!surface.hasGlobGrep) report.errors.push(role + ' missing glob/grep read-only search tools')
+        if (role === 'executor') {
+          const missingWriteTools = WRITE_FILE_TOOLS.filter(name => !surface.writeFileTools.includes(name))
+          if (missingWriteTools.length > 0) report.errors.push('executor missing write file tools: ' + missingWriteTools.join(', '))
+        } else if (READONLY_ROLES.has(role) && surface.writeFileTools.length > 0) {
+          report.errors.push(role + ' exposes explicit write file tools: ' + surface.writeFileTools.join(', '))
+        }
         if (!surface.hasShell) report.errors.push(role + ' missing platform shell ' + shellName + ': ' + JSON.stringify(inspected.toolNames))
         if (surface.leakedRootTools.length > 0) report.errors.push(role + ' exposes root external tools: ' + surface.leakedRootTools.join(', '))
         if (surface.jobTools.length > 0) report.errors.push(role + ' exposes job tools: ' + surface.jobTools.join(', '))
-        const hasWorktree = surface.worktreeTools.includes('enter_worktree') || surface.worktreeTools.includes('create_worktree')
-        if (role === 'executor' && !hasWorktree) report.errors.push('executor missing worktree tool (enter_worktree / create_worktree)')
-        if (role !== 'executor' && surface.worktreeTools.length > 0) report.errors.push(role + ' exposes worktree tools: ' + surface.worktreeTools.join(', '))
+        if (role === 'executor') {
+          const hasEnter = surface.worktreeTools.includes('enter_worktree') || surface.worktreeTools.includes('create_worktree')
+          if (!hasEnter) report.errors.push('executor missing worktree navigation tool (enter_worktree / create_worktree)')
+        } else if (surface.worktreeTools.length > 0) {
+          report.errors.push(role + ' exposes worktree navigation tools: ' + surface.worktreeTools.join(', '))
+        }
       }
+      for (const [role, inspected] of Object.entries({ assistant, coordinator: coord })) {
+        const leakedWorktree = WORKTREE_TOOLS.filter(name => inspected.toolNames.includes(name))
+        if (role === 'assistant' && leakedWorktree.length > 0) report.errors.push('assistant exposes worktree tools: ' + leakedWorktree.join(', '))
+      }
+      if (!coordHasEnterWorktree) report.errors.push('coordinator missing worktree navigation tool (enter_worktree / create_worktree)')
       const plannerMissingSkills = ['plan-protocol'].filter(s => !planner.skillNames.includes(s))
       report.checks.planner.missingSkills = plannerMissingSkills
       if (plannerMissingSkills.length > 0) report.errors.push('missing planner skills: ' + plannerMissingSkills.join(', '))
@@ -453,12 +490,12 @@ export function apply(ctx) {
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认。
-      const worktreeTool = executor.toolNames.includes('enter_worktree')
+      // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认；导航工具挂协调者与执行者。
+      const worktreeTool = coord.toolNames.includes('enter_worktree')
         ? 'enter_worktree'
-        : executor.toolNames.includes('create_worktree') ? 'create_worktree' : undefined
-      report.checks.executor.worktreeTool = worktreeTool
-      if (worktreeTool === undefined) report.errors.push('executor missing worktree tool (enter_worktree / create_worktree)')
+        : coord.toolNames.includes('create_worktree') ? 'create_worktree' : undefined
+      report.checks.coordinator.worktreeTool = worktreeTool
+      if (worktreeTool === undefined) report.errors.push('coordinator missing worktree tool (enter_worktree / create_worktree)')
 
       // E. 根工具 workspace_active_branches：六个预设可见 + 协调者真机调用。
       step('E: workspace_active_branches visibility')
@@ -534,253 +571,323 @@ export function apply(ctx) {
         if (names.length > 0) report.errors.push(role + ' exposes fixture global tools: ' + names.join(', '))
       }
 
-      // F. 执行后写域后检真机回归：默认只读、失败不回滚、违规审计
-      step('F1: orch_mode start')
-      const startRes = await execOne(coord.agent, 'orch_mode', 'probe-mode-start', { action: 'start' })
-      const startOk = startRes?.isError === false && outputOf(startRes).includes('编排模式已开启')
-      report.checks.kernel = { hasOrchMode: coord.toolNames.includes('orch_mode'), startOk, startText: outputOf(startRes).slice(0, 300) }
-      if (!report.checks.kernel.hasOrchMode) report.errors.push('kernel orch_mode tool missing')
-      if (!startOk) report.errors.push('orch_mode start failed: ' + textOf(startRes).slice(0, 800))
-      let state = readState()
-      if (state.active !== true) report.errors.push('state.active not true after start')
+      // F. 工作树先行：主仓 start 被拒且零副作用；协调者 enter 一次后才可 start/scope
+      step('F1: coordinator cannot start orchestration in main checkout')
+      const mainStateFile = join(targetRepo, '.dsh-orch', 'state.json')
+      const mainStartRes = await execOne(coord.agent, 'orch_mode', 'probe-main-start', { action: 'start' })
+      const mainStartText = outputOf(mainStartRes)
+      report.checks.mainStart = {
+        refused: mainStartText.includes('拒绝 orch_mode start') && mainStartText.includes('linked worktree'),
+        stateExists: existsSync(mainStateFile),
+        ignoreFileExists: existsSync(globalIgnoreFile),
+        text: mainStartText.slice(0, 600),
+      }
+      if (!report.checks.mainStart.refused) report.errors.push('orch_mode start in main checkout was not refused: ' + mainStartText.slice(0, 800))
+      if (report.checks.mainStart.stateExists) report.errors.push('refused main start created .dsh-orch/state.json in main checkout')
+      if (report.checks.mainStart.ignoreFileExists) report.errors.push('refused main start wrote global ignore before linked-worktree gate')
+      const mainStatusRes = await execOne(coord.agent, 'orch_mode', 'probe-main-status', { action: 'status' })
+      let mainStatusParsed
+      const mainStatusJson = typeof mainStatusRes?.value === 'string' ? mainStatusRes.value : outputOf(mainStatusRes)
+      try { mainStatusParsed = JSON.parse(mainStatusJson) } catch { mainStatusParsed = undefined }
+      report.checks.mainStatus = { active: mainStatusParsed?.active ?? null, stateExists: existsSync(mainStateFile), text: outputOf(mainStatusRes).slice(0, 300) }
+      if (mainStatusParsed === undefined || mainStatusParsed.active !== false) report.errors.push('coordinator status in main checkout not readable as inactive: ' + textOf(mainStatusRes).slice(0, 500))
+      if (existsSync(mainStateFile)) report.errors.push('status created state file in main checkout')
 
-      step('F2: unscoped executor write on main must fail after execution and keep the file')
-      const guardExecutor = await inspectPreset('orch-executor')
-      const unscopedFile = join(targetRepo, 'PROBE_UNSCOPED.txt')
-      const unscopedRes = await execOne(guardExecutor.agent, 'write', 'probe-unscoped-write', {
-        file_path: unscopedFile,
-        content: 'unscoped write stays\\n',
-      })
-      const unscopedState = readState()
-      const unscopedText = outputOf(unscopedRes)
-      const unscopedViolation = unscopedState.violations[unscopedState.violations.length - 1]
-      report.checks.unscoped = {
-        blocked: isViolation(unscopedRes),
-        code: codeOf(unscopedRes) ?? null,
-        fileExists: existsSync(unscopedFile),
-        violations: unscopedState.violations.length,
-        lastViolation: unscopedViolation ?? null,
-        text: unscopedText.slice(0, 800),
-      }
-      if (!isViolation(unscopedRes)) report.errors.push('unscoped executor write was not blocked with ORCH_WRITE_VIOLATION: ' + textOf(unscopedRes).slice(0, 1200))
-      if (!existsSync(unscopedFile)) report.errors.push('unscoped write was not executed or was rolled back (file missing)')
-      if (!unscopedText.includes('工具已执行，改动未回滚')) report.errors.push('violation feedback missing non-rollback notice')
-      if (!unscopedText.includes('outside-scope') || !unscopedText.includes('protected-branch')) {
-        report.errors.push('unscoped main violation missing outside-scope/protected-branch reasons: ' + unscopedText.slice(0, 500))
-      }
-      if (unscopedViolation === undefined || !unscopedViolation.paths.includes('PROBE_UNSCOPED.txt') || unscopedViolation.reason !== 'outside-scope, protected-branch') {
-        report.errors.push('unscoped violation not recorded in state.violations: ' + JSON.stringify(unscopedViolation))
-      }
-      const violationsLog = join(targetRepo, '.dsh-orch', 'violations.jsonl')
-      const violationLogLines = existsSync(violationsLog) ? readFileSync(violationsLog, 'utf8').trim().split('\\n') : []
-      const loggedUnscoped = violationLogLines.some(line => line.includes('PROBE_UNSCOPED.txt'))
-      report.checks.unscoped.auditLog = { exists: existsSync(violationsLog), lines: violationLogLines.length, hasUnscoped: loggedUnscoped }
-      if (!loggedUnscoped) report.errors.push('violations.jsonl missing unscoped write audit record')
-
-      step('F3: managed explorer cannot run orch_mode writes')
+      step('F2: managed subagent cannot run orch_mode writes')
       const managedCancel = await execOne(explorer.agent, 'orch_mode', 'probe-managed-cancel', { action: 'cancel' })
-      const managedDenied = outputOf(managedCancel).includes('仅 orch-coordinator 可执行') && readState().active === true
+      const managedDenied = outputOf(managedCancel).includes('仅 orch-coordinator 可执行') && !existsSync(mainStateFile)
       report.checks.managedOrchMode = { denied: managedDenied, text: outputOf(managedCancel).slice(0, 300) }
-      if (!managedDenied) report.errors.push('managed explorer orch_mode cancel was not refused or changed state: ' + textOf(managedCancel).slice(0, 800))
+      if (!managedDenied) report.errors.push('managed explorer orch_mode write was not refused or created state: ' + textOf(managedCancel).slice(0, 800))
 
-      step('F4: authorized scope covering main still fails with protected-branch')
-      const mainScopeRes = await execOne(coord.agent, 'orch_mode', 'probe-scope-main', {
+      // G. 协调者 A/B 各自进入唯一 worktree W 后完整生命周期；状态/scope/证据/违规互不影响
+      step('G1: coordinator A enters worktree A (global ignore ensure)')
+      const enterARes = worktreeTool === undefined ? undefined : await execOne(coord.agent, worktreeTool, 'probe-enter-a', { name: 'probe-e2e-a', from: 'main' })
+      const wtDirA = ctx.workingDirectory.get(coord.agent.session)
+      const enterAOk = enterARes?.isError === false && typeof wtDirA === 'string' && wtDirA !== targetRepo && wtDirA.includes('worktrees')
+      if (!enterAOk) {
+        report.errors.push('coordinator A enter worktree failed: ' + textOf(enterARes).slice(0, 1200) + ' dir=' + String(wtDirA))
+        throw new Error('e2e setup failed: worktree A not ready')
+      }
+      const stateFileA = join(wtDirA, '.dsh-orch', 'state.json')
+      const ignoreText = existsSync(globalIgnoreFile) ? readFileSync(globalIgnoreFile, 'utf8') : ''
+      const checkIgnore = (rel) => {
+        try {
+          execFileSync('git', ['-C', targetRepo, 'check-ignore', '-q', rel], { stdio: 'pipe' })
+          return true
+        } catch { return false }
+      }
+      const localGitignoreText = readFileSync(join(targetRepo, '.gitignore'), 'utf8')
+      const worktreeA = {
+        tool: worktreeTool,
+        dir: wtDirA,
+        branch: execFileSync('git', ['-C', wtDirA, 'branch', '--show-current'], { encoding: 'utf8' }).trim(),
+        enterOk: enterAOk,
+        ignoreFile: globalIgnoreFile,
+        ignoreHasAgents: ignoreText.includes('.agents/'),
+        ignoreHasOrch: ignoreText.includes('.dsh-orch/'),
+        ignoredState: checkIgnore('.dsh-orch/state.json'),
+        ignoredPool: checkIgnore('.agents/worktrees/probe-e2e-a'),
+        localGitignoreClean: !localGitignoreText.includes('.dsh-orch') && !localGitignoreText.includes('.agents'),
+        stateFile: stateFileA,
+        text: outputOf(enterARes).slice(0, 300),
+      }
+      report.checks.worktreeA = worktreeA
+      if (!worktreeA.ignoreHasAgents || !worktreeA.ignoreHasOrch) report.errors.push('global ignore missing .agents/ or .dsh-orch/ after coordinator enter: ' + JSON.stringify({ exists: existsSync(globalIgnoreFile), text: ignoreText }))
+      if (!worktreeA.ignoredState || !worktreeA.ignoredPool) report.errors.push('temp global ignore not effective in target repo: ' + JSON.stringify({ ignoredState: worktreeA.ignoredState, ignoredPool: worktreeA.ignoredPool }))
+      if (!worktreeA.localGitignoreClean) report.errors.push('probe assumed local .gitignore clean but found state/worktree rules')
+
+      step('G2: coordinator A starts orchestration and scope in W A')
+      const startARes = await execOne(coord.agent, 'orch_mode', 'probe-start-a', { action: 'start' })
+      const startAOk = startARes?.isError === false && outputOf(startARes).includes('编排模式已开启')
+      report.checks.kernel = { hasOrchMode: coord.toolNames.includes('orch_mode'), startOk: startAOk, startText: outputOf(startARes).slice(0, 300), stateRoot: wtDirA }
+      if (!report.checks.kernel.hasOrchMode) report.errors.push('kernel orch_mode tool missing')
+      if (!startAOk) report.errors.push('orch_mode start in W A failed: ' + textOf(startARes).slice(0, 800))
+      if (existsSync(mainStateFile)) report.errors.push('orch_mode start in W A wrote main checkout state')
+      const scopeARes = await execOne(coord.agent, 'orch_mode', 'probe-scope-a', {
         action: 'scope',
-        writeScopes: [{ agentPreset: 'orch-executor', paths: [targetRepo] }],
+        writeScopes: [
+          { agentPreset: 'orch-executor', paths: ['ARTIFACT-A.txt', 'e2e-a.test.mjs'] },
+          { agentPreset: 'orch-verifier', paths: [] },
+        ],
       })
-      const mainFile = join(targetRepo, 'PROBE_MAIN_SCOPED.txt')
-      const mainRes = await execOne(guardExecutor.agent, 'write', 'probe-main-scoped', {
-        file_path: mainFile,
-        content: 'still protected\\n',
-      })
-      const mainState = readState()
-      const mainViolation = mainState.violations[mainState.violations.length - 1]
-      report.checks.protectedMain = {
-        scopeOk: mainScopeRes?.isError === false && outputOf(mainScopeRes).includes('已登记 1 条写域'),
-        blocked: isViolation(mainRes),
-        fileExists: existsSync(mainFile),
-        reason: mainViolation?.reason ?? null,
-        paths: mainViolation?.paths ?? null,
-        text: outputOf(mainRes).slice(0, 800),
-      }
-      if (!report.checks.protectedMain.scopeOk) report.errors.push('main scope registration failed: ' + textOf(mainScopeRes).slice(0, 800))
-      if (!isViolation(mainRes)) report.errors.push('authorized main write was not blocked: ' + textOf(mainRes).slice(0, 1200))
-      if (!existsSync(mainFile)) report.errors.push('authorized main write was rolled back or not executed (file missing)')
-      if (mainViolation?.reason !== 'protected-branch') report.errors.push('authorized main write should fail for protected-branch only: ' + JSON.stringify(mainViolation))
-      if (!outputOf(mainRes).includes('protected-branch')) report.errors.push('protected-branch feedback missing')
+      const scopeAOk = scopeARes?.isError === false && outputOf(scopeARes).includes('已登记 2 条写域')
+      if (!scopeAOk) report.errors.push('scope A registration failed: ' + textOf(scopeARes).slice(0, 800))
 
-      // G. 授权后写入与证据门禁：worktree 隔离 + 绝对路径写域
-      step('G1: two fresh executors enter separate worktrees')
-      const execA = await inspectPreset('orch-executor')
-      const execB = await inspectPreset('orch-executor')
-      const wtARes = worktreeTool === undefined ? undefined : await execOne(execA.agent, worktreeTool, 'probe-wt-a', { name: 'probe-e2e-a' })
-      const wtBRes = worktreeTool === undefined ? undefined : await execOne(execB.agent, worktreeTool, 'probe-wt-b', { name: 'probe-e2e-b' })
-      const wtDirA = ctx.workingDirectory.get(execA.agent.session)
-      const wtDirB = ctx.workingDirectory.get(execB.agent.session)
-      const wtOk = wtARes?.isError === false && wtBRes?.isError === false
-        && typeof wtDirA === 'string' && wtDirA !== targetRepo && wtDirA.includes('worktrees')
-        && typeof wtDirB === 'string' && wtDirB !== targetRepo && wtDirB.includes('worktrees') && wtDirB !== wtDirA
-      report.checks.e2e = {
-        worktreeTool,
-        worktreeDirs: [wtDirA ?? null, wtDirB ?? null],
-        wtOk,
-        wtText: [outputOf(wtARes).slice(0, 300), outputOf(wtBRes).slice(0, 300)],
+      step('G3: coordinator B enters its own worktree B, enters only once, starts and scopes independently')
+      const coordB = await inspectPreset('orch-coordinator')
+      const enterBRes = await execOne(coordB.agent, worktreeTool, 'probe-enter-b', { name: 'probe-e2e-b', from: 'main' })
+      const wtDirB = ctx.workingDirectory.get(coordB.agent.session)
+      const enterBOk = enterBRes?.isError === false && typeof wtDirB === 'string' && wtDirB !== targetRepo && wtDirB.includes('worktrees') && wtDirB !== wtDirA
+      if (!enterBOk) {
+        report.errors.push('coordinator B enter worktree failed: ' + textOf(enterBRes).slice(0, 1200) + ' dir=' + String(wtDirB))
+        throw new Error('e2e setup failed: worktree B not ready')
       }
-      if (!wtOk) {
-        report.errors.push('executor worktree isolation failed: ' + textOf(wtARes).slice(0, 1200) + ' | ' + textOf(wtBRes).slice(0, 1200))
-        throw new Error('e2e setup failed: worktrees not ready')
+      const secondEnterRes = await execOne(coordB.agent, worktreeTool, 'probe-enter-b-again', { name: 'probe-e2e-x', from: 'main' })
+      const secondEnterText = outputOf(secondEnterRes)
+      const afterSecondEnterDir = ctx.workingDirectory.get(coordB.agent.session)
+      const secondEnterDenied = codeOf(secondEnterRes) === 'ORCH_WORKTREE_NAV_DENIED' && secondEnterText.includes('不得再次 enter/create') && afterSecondEnterDir === wtDirB
+      report.checks.navigation = {
+        secondEnterDenied,
+        code: codeOf(secondEnterRes) ?? null,
+        dirBefore: wtDirB,
+        dirAfter: afterSecondEnterDir,
+        text: secondEnterText.slice(0, 400),
       }
-
-      step('G2: coordinator registers absolute worktree scopes')
-      const scopeWtRes = await execOne(coord.agent, 'orch_mode', 'probe-e2e-scope', {
+      if (!secondEnterDenied) report.errors.push('coordinator second enter was not denied before dispatch: ' + textOf(secondEnterRes).slice(0, 800))
+      const stateFileB = join(wtDirB, '.dsh-orch', 'state.json')
+      const startBRes = await execOne(coordB.agent, 'orch_mode', 'probe-start-b', { action: 'start' })
+      if (startBRes?.isError !== false || !outputOf(startBRes).includes('编排模式已开启')) report.errors.push('orch_mode start in W B failed: ' + textOf(startBRes).slice(0, 800))
+      const scopeBRes = await execOne(coordB.agent, 'orch_mode', 'probe-scope-b', {
         action: 'scope',
-        writeScopes: [{ agentPreset: 'orch-executor', paths: [wtDirA, wtDirB] }],
+        writeScopes: [
+          { agentPreset: 'orch-executor', paths: ['ARTIFACT-B.txt', 'e2e-b.test.mjs'] },
+          { agentPreset: 'orch-verifier', paths: [] },
+        ],
       })
-      report.checks.e2e.scopeOk = scopeWtRes?.isError === false && outputOf(scopeWtRes).includes('已登记 1 条写域')
-      if (!report.checks.e2e.scopeOk) report.errors.push('e2e scope registration failed: ' + textOf(scopeWtRes).slice(0, 800))
+      const scopeBOk = scopeBRes?.isError === false && outputOf(scopeBRes).includes('已登记 2 条写域')
+      if (!scopeBOk) report.errors.push('scope B registration failed: ' + textOf(scopeBRes).slice(0, 800))
+      const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
+      const raw = (path) => readFileSync(path, 'utf8')
+      const stateBAfterSetup = raw(stateFileB)
+      const stateAAfterSetup = raw(stateFileA)
+      report.checks.stateFiles = {
+        a: stateFileA,
+        b: stateFileB,
+        mainExists: existsSync(mainStateFile),
+        distinct: stateFileA !== stateFileB,
+        aIsolation: JSON.stringify(readJson(stateFileA).writeScopes),
+        bIsolation: JSON.stringify(readJson(stateFileB).writeScopes),
+      }
+      if (!existsSync(stateFileA) || !existsSync(stateFileB)) report.errors.push('per-worktree state file missing: ' + JSON.stringify(report.checks.stateFiles))
+      if (existsSync(mainStateFile)) report.errors.push('main checkout state file exists after worktree starts')
+      if (!report.checks.stateFiles.aIsolation.includes('ARTIFACT-A.txt') || report.checks.stateFiles.aIsolation.includes('ARTIFACT-B.txt')) report.errors.push('W A scope not isolated: ' + report.checks.stateFiles.aIsolation)
+      if (!report.checks.stateFiles.bIsolation.includes('ARTIFACT-B.txt') || report.checks.stateFiles.bIsolation.includes('ARTIFACT-A.txt')) report.errors.push('W B scope not isolated: ' + report.checks.stateFiles.bIsolation)
 
-      const writeWorktree = async (agent, dir, letter, key) => {
-        step('G2: write in ' + dir)
-        const artifact = join(dir, 'ARTIFACT.txt')
-        const testFile = join(dir, 'e2e.test.mjs')
-        const testSource = [
-          "import test from 'node:test'",
-          "import assert from 'node:assert/strict'",
-          "import { readFileSync } from 'node:fs'",
-          "test('artifact " + letter + "', () => {",
-          "  assert.equal(readFileSync(new URL('./ARTIFACT.txt', import.meta.url), 'utf8').trim(), '" + letter + "')",
-          '})',
-        ].join('\\n')
-        const artifactRes = await execOne(agent, 'write', 'probe-artifact-' + key, { file_path: artifact, content: letter + '\\n' })
-        const testRes = await execOne(agent, 'write', 'probe-test-' + key, { file_path: testFile, content: testSource })
-        return {
-          artifact, testFile, artifactRes, testRes,
-          artifactExists: existsSync(artifact), testExists: existsSync(testFile),
-          blocked: isViolation(artifactRes) || isViolation(testRes),
-        }
-      }
-      const stateBeforeWrites = readState()
-      const filesA = await writeWorktree(execA.agent, wtDirA, 'A', 'a')
-      const filesB = await writeWorktree(execB.agent, wtDirB, 'B', 'b')
-      const stateAfterWrites = readState()
-      const writesOk = !filesA.blocked && !filesB.blocked && filesA.artifactExists && filesA.testExists && filesB.artifactExists && filesB.testExists
-      report.checks.e2e.writesOk = writesOk
-      report.checks.e2e.files = { a: [filesA.artifact, filesA.testFile], b: [filesB.artifact, filesB.testFile] }
-      report.checks.e2e.violationsAfterWrites = stateAfterWrites.violations.length
-      report.checks.e2e.lastWriteAt = stateAfterWrites.lastWriteAt ?? null
-      if (!writesOk) {
-        report.errors.push('authorized worktree writes failed: ' + JSON.stringify({
-          a: [outputOf(filesA.artifactRes).slice(0, 400), outputOf(filesA.testRes).slice(0, 400)],
-          b: [outputOf(filesB.artifactRes).slice(0, 400), outputOf(filesB.testRes).slice(0, 400)],
-          exists: [filesA.artifactExists, filesA.testExists, filesB.artifactExists, filesB.testExists],
-        }))
-      }
-      if (stateAfterWrites.violations.length !== stateBeforeWrites.violations.length) {
-        report.errors.push('authorized in-scope writes recorded a violation: ' + JSON.stringify(stateAfterWrites.violations.slice(stateBeforeWrites.violations.length)))
-      }
-      if (typeof stateAfterWrites.lastWriteAt !== 'number' || stateAfterWrites.lastWriteAt <= 0) {
-        report.errors.push('authorized writes did not advance lastWriteAt')
-      }
+      step('G4: deterministic fixture sessions inside each worktree (host tools.execute)')
+      const execA = await inspectPreset('orch-executor', wtDirA)
+      const verA = await inspectPreset('orch-verifier', wtDirA)
+      const execB = await inspectPreset('orch-executor', wtDirB)
+      const verB = await inspectPreset('orch-verifier', wtDirB)
+      const makeTestSource = (letter, artifact) => [
+        "import test from 'node:test'",
+        "import assert from 'node:assert/strict'",
+        "import { readFileSync } from 'node:fs'",
+        "test('artifact " + letter + "', () => {",
+        "  assert.equal(readFileSync(" + JSON.stringify(artifact) + ", 'utf8').trim(), '" + letter + "')",
+        '})',
+      ].join('\\n')
+      const artifactA = join(wtDirA, 'ARTIFACT-A.txt')
+      const testFileA = join(wtDirA, 'e2e-a.test.mjs')
+      const artifactB = join(wtDirB, 'ARTIFACT-B.txt')
+      const testFileB = join(wtDirB, 'e2e-b.test.mjs')
 
-      step('G3: verifier runs node --test in both worktrees')
-      const asArg = (path) => JSON.stringify(String(path).replaceAll('\\\\', '/'))
-      const verifyCommand = 'node --test --experimental-test-isolation=none ' + asArg(filesA.testFile) + ' ' + asArg(filesB.testFile)
-      const verifyRes = await execOne(verifier.agent, shellName, 'probe-e2e-verify', {
-        command: verifyCommand,
-        description: '验证两个 worktree 的产物',
-      })
-      const verifyText = outputOf(verifyRes)
-      const verifyExit = verifyRes?.value?.exitCode
-      const stateAfterVerify = readState()
-      const verifiedEvidence = stateAfterVerify.evidence[stateAfterVerify.evidence.length - 1]
-      report.checks.verification = {
-        command: verifyCommand,
-        isError: verifyRes?.isError !== false,
-        exitCode: verifyExit ?? null,
-        hasFailZero: verifyText.includes('# fail 0'),
-        evidenceCount: stateAfterVerify.evidence.length,
-        lastEvidence: verifiedEvidence ?? null,
-        evidenceFresh: verifiedEvidence !== undefined && verifiedEvidence.stale === false
-          && verifiedEvidence.exitCode === 0 && verifiedEvidence.command === verifyCommand,
-        text: verifyText.slice(-800),
-      }
-      if (verifyRes?.isError !== false || verifyExit !== 0 || !verifyText.includes('# fail 0')) {
-        report.errors.push('verifier command failed: ' + textOf(verifyRes).slice(0, 1500))
-      }
-      if (!report.checks.verification.evidenceFresh) {
-        report.errors.push('verifier success did not publish fresh evidence: ' + JSON.stringify(verifiedEvidence ?? null))
-      }
+      step('G5: B writes in W B; A state untouched')
+      const writeB1 = await execOne(execB.agent, 'write', 'probe-write-b-artifact', { file_path: artifactB, content: 'B\\n' })
+      const writeB2 = await execOne(execB.agent, 'write', 'probe-write-b-test', { file_path: testFileB, content: makeTestSource('B', artifactB) })
+      const writesBOk = !isViolation(writeB1) && !isViolation(writeB2) && existsSync(artifactB) && existsSync(testFileB)
+      const aUntouchedByBWrites = raw(stateFileA) === stateAAfterSetup
+      const stateBAfterWrites = raw(stateFileB)
+      if (!writesBOk) report.errors.push('authorized W B writes failed: ' + JSON.stringify([outputOf(writeB1).slice(0, 400), outputOf(writeB2).slice(0, 400)]))
+      if (!aUntouchedByBWrites) report.errors.push('B writes changed W A state')
+      if (readJson(stateFileA).violations.length !== 0) report.errors.push('B writes recorded violation in W A state')
 
-      step('G4: verifier out-of-scope write fails without rollback, evidence stale, complete refused')
-      const outFile = join(targetRepo, 'PROBE_VERIFIER_OUT.txt')
-      const outRes = await execOne(verifier.agent, 'write', 'probe-verifier-out', { file_path: outFile, content: 'out of scope\\n' })
-      const outState = readState()
-      const outViolation = outState.violations[outState.violations.length - 1]
-      const completeStaleRes = await execOne(coord.agent, 'orch_mode', 'probe-complete-stale', { action: 'complete' })
-      const completeStaleText = outputOf(completeStaleRes)
-      report.checks.stale = {
-        blocked: isViolation(outRes),
-        fileExists: existsSync(outFile),
-        reason: outViolation?.reason ?? null,
-        allStale: outState.evidence.length > 0 && outState.evidence.every(item => item.stale === true),
-        completeRefused: completeStaleText.includes('拒绝结单'),
-        completeText: completeStaleText.slice(0, 400),
-        text: outputOf(outRes).slice(0, 800),
+      step('G6: verifier B runs node --test in W B; A state still untouched')
+      const verifyBCommand = 'node --test --experimental-test-isolation=none e2e-b.test.mjs'
+      const verifyBRes = await execOne(verB.agent, shellName, 'probe-verify-b', { command: verifyBCommand, description: '验证 W B 产物' })
+      const verifyBText = outputOf(verifyBRes)
+      const stateBAfterVerify = raw(stateFileB)
+      const stateBVerified = readJson(stateFileB)
+      const verifiedEvidenceB = stateBVerified.evidence[stateBVerified.evidence.length - 1]
+      const evidenceBFresh = verifiedEvidenceB !== undefined && verifiedEvidenceB.stale === false && verifiedEvidenceB.exitCode === 0 && verifiedEvidenceB.command === verifyBCommand
+      report.checks.verificationB = {
+        command: verifyBCommand,
+        isError: verifyBRes?.isError !== false,
+        exitCode: verifyBRes?.value?.exitCode ?? null,
+        hasFailZero: verifyBText.includes('# fail 0'),
+        evidenceFresh: evidenceBFresh,
+        lastEvidence: verifiedEvidenceB ?? null,
+        text: verifyBText.slice(-600),
       }
-      if (!isViolation(outRes)) report.errors.push('verifier out-of-scope write was not blocked: ' + textOf(outRes).slice(0, 1200))
-      if (!existsSync(outFile)) report.errors.push('verifier out-of-scope write was rolled back or not executed (file missing)')
-      if (!String(outViolation?.reason).includes('outside-scope')) report.errors.push('verifier out-of-scope violation missing outside-scope reason: ' + JSON.stringify(outViolation))
-      if (!report.checks.stale.allStale) report.errors.push('evidence not all stale after violation: ' + JSON.stringify(outState.evidence))
-      if (!report.checks.stale.completeRefused || completeStaleText.includes('结单通过')) {
-        report.errors.push('complete was not refused after evidence went stale: ' + textOf(completeStaleRes).slice(0, 800))
-      }
+      if (verifyBRes?.isError !== false || verifyBRes?.value?.exitCode !== 0 || !verifyBText.includes('# fail 0')) report.errors.push('verifier B command failed: ' + textOf(verifyBRes).slice(0, 1200))
+      if (!evidenceBFresh) report.errors.push('verifier B success did not publish fresh evidence in W B: ' + JSON.stringify(verifiedEvidenceB ?? null))
+      if (raw(stateFileA) !== stateAAfterSetup) report.errors.push('B verification changed W A state')
 
-      step('G5: re-verify publishes fresh evidence, complete passes, cancel resets')
-      const verifyAgain = await execOne(verifier.agent, shellName, 'probe-e2e-reverify', {
-        command: verifyCommand,
-        description: '复验两个 worktree 的产物',
-      })
-      const stateAfterReverify = readState()
-      const reverifiedEvidence = stateAfterReverify.evidence[stateAfterReverify.evidence.length - 1]
-      const completeRes = await execOne(coord.agent, 'orch_mode', 'probe-e2e-complete', { action: 'complete' })
-      const completeOk = outputOf(completeRes).includes('结单通过')
-      const deliveredState = readState()
-      const cancelRes = await execOne(coord.agent, 'orch_mode', 'probe-e2e-cancel', { action: 'cancel' })
-      report.checks.e2eComplete = {
-        reverifyExit: verifyAgain?.value?.exitCode ?? null,
-        freshEvidencePublished: reverifiedEvidence !== undefined && reverifiedEvidence.stale === false && reverifiedEvidence.exitCode === 0,
-        completeOk,
-        completeText: outputOf(completeRes).slice(0, 600),
-        activeAfterComplete: deliveredState.active,
-        phaseAfterComplete: deliveredState.phase,
-        violationsRetained: deliveredState.violations.length,
-        cancelled: cancelRes?.isError === false,
-      }
-      if (verifyAgain?.isError !== false || report.checks.e2eComplete.reverifyExit !== 0) {
-        report.errors.push('re-verification failed: ' + textOf(verifyAgain).slice(0, 1200))
-      }
-      if (!report.checks.e2eComplete.freshEvidencePublished) {
-        report.errors.push('re-verification did not publish fresh evidence: ' + JSON.stringify(reverifiedEvidence ?? null))
-      }
-      if (!completeOk) report.errors.push('complete blocked after fresh evidence: ' + textOf(completeRes).slice(0, 800))
-      if (deliveredState.active !== false || deliveredState.phase !== 'deliver') {
-        report.errors.push('complete did not close orchestration: ' + JSON.stringify({ active: deliveredState.active, phase: deliveredState.phase }))
-      }
-      if (deliveredState.violations.length !== outState.violations.length) {
-        report.errors.push('violations history changed on complete: ' + JSON.stringify({ before: outState.violations.length, after: deliveredState.violations.length }))
-      }
-      if (!report.checks.e2eComplete.cancelled) report.errors.push('orch_mode cancel failed: ' + textOf(cancelRes).slice(0, 800))
+      step('G7: A writes in W A; B state untouched')
+      const writeA1 = await execOne(execA.agent, 'write', 'probe-write-a-artifact', { file_path: artifactA, content: 'A\\n' })
+      const writeA2 = await execOne(execA.agent, 'write', 'probe-write-a-test', { file_path: testFileA, content: makeTestSource('A', artifactA) })
+      const writesAOk = !isViolation(writeA1) && !isViolation(writeA2) && existsSync(artifactA) && existsSync(testFileA)
+      if (!writesAOk) report.errors.push('authorized W A writes failed: ' + JSON.stringify([outputOf(writeA1).slice(0, 400), outputOf(writeA2).slice(0, 400)]))
+      if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A writes changed W B state/evidence')
 
-      const gitignore = readFileSync(join(targetRepo, '.gitignore'), 'utf8')
-      report.checks.gitignore = {
-        hasOrchDir: gitignore.includes('.dsh-orch/'),
-        hasWorktreePool: gitignore.includes('.agents/worktrees/'),
-        stateFileExists: existsSync(stateFile),
+      step('G8: verifier A runs node --test in W A; B state untouched')
+      const verifyACommand = 'node --test --experimental-test-isolation=none e2e-a.test.mjs'
+      const verifyARes = await execOne(verA.agent, shellName, 'probe-verify-a', { command: verifyACommand, description: '验证 W A 产物' })
+      const verifyAText = outputOf(verifyARes)
+      const stateAVerified = readJson(stateFileA)
+      const verifiedEvidenceA = stateAVerified.evidence[stateAVerified.evidence.length - 1]
+      const evidenceAFresh = verifiedEvidenceA !== undefined && verifiedEvidenceA.stale === false && verifiedEvidenceA.exitCode === 0 && verifiedEvidenceA.command === verifyACommand
+      report.checks.verificationA = {
+        command: verifyACommand,
+        isError: verifyARes?.isError !== false,
+        exitCode: verifyARes?.value?.exitCode ?? null,
+        hasFailZero: verifyAText.includes('# fail 0'),
+        evidenceFresh: evidenceAFresh,
+        lastEvidence: verifiedEvidenceA ?? null,
+        text: verifyAText.slice(-600),
       }
-      if (!report.checks.gitignore.hasOrchDir || !report.checks.gitignore.hasWorktreePool) {
-        report.errors.push('target repo .gitignore must explicitly ignore .dsh-orch/ and .agents/worktrees/')
+      if (verifyARes?.isError !== false || verifyARes?.value?.exitCode !== 0 || !verifyAText.includes('# fail 0')) report.errors.push('verifier A command failed: ' + textOf(verifyARes).slice(0, 1200))
+      if (!evidenceAFresh) report.errors.push('verifier A success did not publish fresh evidence in W A: ' + JSON.stringify(verifiedEvidenceA ?? null))
+      if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A verification changed W B state/evidence')
+
+      step('G9: A out-of-scope write fails without rollback, A evidence stale, A complete refused; B unaffected')
+      const outFileA = join(wtDirA, 'OUT_A.txt')
+      const outResA = await execOne(execA.agent, 'write', 'probe-out-a', { file_path: outFileA, content: 'out of scope\\n' })
+      const outStateA = readJson(stateFileA)
+      const outViolationA = outStateA.violations[outStateA.violations.length - 1]
+      const completeStaleA = await execOne(coord.agent, 'orch_mode', 'probe-complete-a-stale', { action: 'complete' })
+      const completeStaleAText = outputOf(completeStaleA)
+      const allStaleA = outStateA.evidence.length > 0 && outStateA.evidence.every(item => item.stale === true)
+      report.checks.staleA = {
+        blocked: isViolation(outResA),
+        fileExists: existsSync(outFileA),
+        reason: outViolationA?.reason ?? null,
+        allStale: allStaleA,
+        completeRefused: completeStaleAText.includes('拒绝结单'),
+        completeText: completeStaleAText.slice(0, 400),
+        text: outputOf(outResA).slice(0, 800),
       }
-      if (!report.checks.gitignore.stateFileExists) report.errors.push('state file missing under .dsh-orch')
+      if (!isViolation(outResA)) report.errors.push('A out-of-scope write was not blocked: ' + textOf(outResA).slice(0, 1200))
+      if (!existsSync(outFileA)) report.errors.push('A out-of-scope write was rolled back or not executed (file missing)')
+      if (!String(outViolationA?.reason).includes('outside-scope')) report.errors.push('A out-of-scope violation missing outside-scope reason: ' + JSON.stringify(outViolationA))
+      if (!allStaleA) report.errors.push('A evidence not all stale after violation: ' + JSON.stringify(outStateA.evidence))
+      if (!report.checks.staleA.completeRefused || completeStaleAText.includes('结单通过')) report.errors.push('A complete was not refused after evidence went stale: ' + completeStaleAText.slice(0, 800))
+      if (outStateA.violations.length !== 1) report.errors.push('A violations count expected 1, got ' + outStateA.violations.length)
+      if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A violation or refused complete changed W B state/evidence')
+
+      step('G10: A re-verifies, completes, exits; B scope/evidence/violations/state untouched')
+      const reverifyA = await execOne(verA.agent, shellName, 'probe-reverify-a', { command: verifyACommand, description: '复验 W A 产物' })
+      const completeA = await execOne(coord.agent, 'orch_mode', 'probe-complete-a', { action: 'complete' })
+      const completeAText = outputOf(completeA)
+      const deliveredA = readJson(stateFileA)
+      const exitARes = await execOne(coord.agent, 'exit_worktree', 'probe-exit-a', {})
+      const afterExitADir = ctx.workingDirectory.get(coord.agent.session)
+      const stateBUnchangedThroughA = raw(stateFileB) === stateBAfterVerify
+      const stateBParsedAfterA = readJson(stateFileB)
+      report.checks.aLifecycle = {
+        reverifyExit: reverifyA?.value?.exitCode ?? null,
+        reverifiedEvidence: deliveredA.evidence[deliveredA.evidence.length - 1] ?? null,
+        completeOk: completeAText.includes('结单通过'),
+        completeText: completeAText.slice(0, 500),
+        activeAfterComplete: deliveredA.active,
+        phaseAfterComplete: deliveredA.phase,
+        violationsRetained: deliveredA.violations.length,
+        exitOk: exitARes?.isError === false && afterExitADir === targetRepo,
+        exitIsError: exitARes?.isError ?? null,
+        dirAfterExit: afterExitADir ?? null,
+        stateBUnchangedThroughA,
+      }
+      if (reverifyA?.isError !== false || reverifyA?.value?.exitCode !== 0) report.errors.push('A re-verification failed: ' + textOf(reverifyA).slice(0, 1200))
+      if (!report.checks.aLifecycle.reverifiedEvidence || report.checks.aLifecycle.reverifiedEvidence.stale !== false) report.errors.push('A re-verification did not publish fresh evidence')
+      if (!report.checks.aLifecycle.completeOk) report.errors.push('A complete blocked after fresh evidence: ' + completeAText.slice(0, 800))
+      if (deliveredA.active !== false || deliveredA.phase !== 'deliver') report.errors.push('A complete did not close orchestration: ' + JSON.stringify({ active: deliveredA.active, phase: deliveredA.phase }))
+      if (deliveredA.violations.length !== 1) report.errors.push('A violations history not retained: ' + JSON.stringify(deliveredA.violations))
+      if (!report.checks.aLifecycle.exitOk) report.errors.push('coordinator A exit after complete failed: ' + textOf(exitARes).slice(0, 800))
+      if (!stateBUnchangedThroughA) report.errors.push('A lifecycle changed W B state/evidence/violations')
+      if (JSON.stringify(stateBParsedAfterA.writeScopes) !== report.checks.stateFiles.bIsolation) report.errors.push('W B scope changed by A lifecycle: ' + JSON.stringify(stateBParsedAfterA.writeScopes))
+      if (stateBParsedAfterA.violations.length !== 0) report.errors.push('W B violations changed by A lifecycle: ' + JSON.stringify(stateBParsedAfterA.violations))
+      if (stateBParsedAfterA.active !== true || stateBParsedAfterA.phase !== 'plan') report.errors.push('W B active/phase changed by A lifecycle: ' + JSON.stringify({ active: stateBParsedAfterA.active, phase: stateBParsedAfterA.phase }))
+      const evidenceBAfterA = stateBParsedAfterA.evidence[stateBParsedAfterA.evidence.length - 1]
+      if (!evidenceBAfterA || evidenceBAfterA.stale !== false || evidenceBAfterA.exitCode !== 0) report.errors.push('W B evidence no longer fresh after A lifecycle: ' + JSON.stringify(evidenceBAfterA ?? null))
+
+      step('G11: B completes with its own fresh evidence in W B')
+      const completeB = await execOne(coordB.agent, 'orch_mode', 'probe-complete-b', { action: 'complete' })
+      const completeBText = outputOf(completeB)
+      const deliveredB = readJson(stateFileB)
+      report.checks.bLifecycle = {
+        completeOk: completeBText.includes('结单通过'),
+        completeText: completeBText.slice(0, 500),
+        activeAfterComplete: deliveredB.active,
+        phaseAfterComplete: deliveredB.phase,
+        violations: deliveredB.violations.length,
+        evidenceCount: deliveredB.evidence.length,
+      }
+      if (!report.checks.bLifecycle.completeOk) report.errors.push('B complete blocked despite own fresh evidence: ' + completeBText.slice(0, 800))
+      if (deliveredB.active !== false || deliveredB.phase !== 'deliver') report.errors.push('B complete did not close its own orchestration: ' + JSON.stringify({ active: deliveredB.active, phase: deliveredB.phase }))
+      if (deliveredB.violations.length !== 0) report.errors.push('B inherited violations unexpectedly: ' + JSON.stringify(deliveredB.violations))
+
+      step('G12: directly dispatched executor still has and can use worktree tools')
+      const execDirect = await inspectPreset('orch-executor')
+      const directEnter = worktreeTool === undefined ? undefined : await execOne(execDirect.agent, worktreeTool, 'probe-direct-exec-enter', { name: 'probe-direct-exec', from: 'main' })
+      const directDir = ctx.workingDirectory.get(execDirect.agent.session)
+      const directEnterOk = directEnter?.isError === false && typeof directDir === 'string' && directDir !== targetRepo && directDir.includes('worktrees')
+      const exitTool = coord.toolNames.includes('exit_worktree') ? 'exit_worktree' : undefined
+      let directExitOk = true
+      let directExitRes
+      if (directEnterOk && exitTool !== undefined) {
+        directExitRes = await execOne(execDirect.agent, exitTool, 'probe-direct-exec-exit', {})
+        directExitOk = directExitRes?.isError === false && ctx.workingDirectory.get(execDirect.agent.session) === targetRepo
+      }
+      report.checks.directExecutorWorktree = {
+        tool: worktreeTool,
+        exitTool: exitTool ?? null,
+        dir: directDir ?? null,
+        enterOk: directEnterOk,
+        exitOk: directExitOk,
+        enterText: outputOf(directEnter).slice(0, 300),
+        exitText: outputOf(directExitRes).slice(0, 300),
+      }
+      if (!directEnterOk) report.errors.push('directly dispatched executor could not use ' + String(worktreeTool) + ': ' + textOf(directEnter).slice(0, 1200))
+      if (!directExitOk) report.errors.push('directly dispatched executor could not exit its worktree: ' + textOf(directExitRes).slice(0, 800))
+
+      step('G13: final isolation checks')
+      report.checks.isolation = {
+        mainStateAbsent: !existsSync(mainStateFile),
+        mainOrchDirAbsent: !existsSync(join(targetRepo, '.dsh-orch')),
+        globalIgnoreFile,
+        globalIgnoreHasWorktreePool: ignoreText.includes('.agents/worktrees/') || ignoreText.includes('.agents/'),
+        stateFiles: [stateFileA, stateFileB],
+      }
+      if (!report.checks.isolation.mainStateAbsent || !report.checks.isolation.mainOrchDirAbsent) report.errors.push('main checkout was polluted with orchestration state: ' + JSON.stringify(report.checks.isolation))
 
       report.ok = report.errors.length === 0
       step('done ok=' + report.ok)
@@ -799,7 +906,14 @@ export function apply(ctx) {
   writeFileSync(probePatchPath, `- insert:\n    - id: dsh-bundle-probe-runner\n      name: ${JSON.stringify(pathToFileURL(probeJsPath).href)}\n`, 'utf8')
 
   log('[probe-dsh-bundle] 3/5 启动真实 dsh web 运行探针断言...')
-  const webLaunch = resolveDshLaunch(['web', '--patch', probePatchPath, '--port', '0', '--no-open'], env)
+  const webEnv = {
+    ...env,
+    HOME: runtimeHome,
+    USERPROFILE: runtimeHome,
+    XDG_CONFIG_HOME: runtimeXdg,
+    GIT_CONFIG_GLOBAL: runtimeGitConfig,
+  }
+  const webLaunch = resolveDshLaunch(['web', '--patch', probePatchPath, '--port', '0', '--no-open'], webEnv)
   const webChild = spawn(webLaunch.cmd, webLaunch.args, {
     env: webLaunch.env,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -862,7 +976,9 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、workspace_active_branches 可见与真机调用、worktree 工具与执行后写域后检全部真机通过。')
+  const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
+  assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
 } finally {
   cleanup()
 }
