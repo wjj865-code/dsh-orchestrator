@@ -16,7 +16,7 @@
 
 **兼容影响**：minor 1.13.0→1.14.0，为向后兼容的提示能力与纯目录/渲染器扩展；上游 v1.13.0 的程序工具执行层收紧、17 键设置面、Loader 判据、探针、公开入口、依赖/锁/package scripts 完整保留。官方 Team 工具 schema、工具参数/权限、PTC 六受限 native 根与 executor 宿主根、写域后检、证据门禁、投递链路、数据格式不变。8 模板首字段变为可选「任务」，旧消息/调用不带任务仍合法；`general-report` 仍保留旧四字段作为通用回退，但所有模板与任务卡/字数/落盘仍是提示层软约束，服务端不解析校验截断、不强制任务卡，模型可能漏填任务 id/不按卡片或漏调 `session_send_message`；任务板原生字段与状态由宿主 Team 板维护，`write_scopes` 仅 advisory 非锁，实际授权仍靠 `orch_mode scope`。上游 `cua_run_code` schema 可见性与执行层拒绝边界、哨兵/心跳默认值不变。
 
-**验证**：本轮新增 report-writer 核心定向测试 9/9 通过（三合法角色、根隔离、角色拒绝、slug/content/256KiB 边界、独占、symlink/junction、真实 write-guard 证据不变）；`pnpm run typecheck` 通过；report-writer/communication/cordis-yaml/prompt 定向 40/40 通过；`check:docs` 1196/1200、`check:docrefs`、`check:contracts`（exports 12、files 15、cordis 32、技能 9）、`check:boundaries`、`check:metrics` 通过。度量：src 22 文件/总行 4768/代码 4217 行、as 52、?: 320、catch 96、as const 11、条件表达式 211、AST 3581；assert raw 2112/adjusted 2103；测试 34 文件/8103 行、文档 11 文件/1196 行；JSON.parse 8（未校验 0）、死导出 22。全量 pnpm test、native/overlay probe 与 prepublishOnly 最终门禁由发布阶段串行复跑后回填。
+**验证**：pnpm run typecheck exit 0；全量 pnpm test 338/338 通过（fail 0、skipped 0，约 132.5s，含全部上游 sentinel/progress/program-tool-guard/17 键设置与新增 report-writer 用例）；verifier 独立复核确认 report-writer 核心与全量测试通过。度量：src 22 文件/总行 4768/代码 4217 行、as 52、?: 320、catch 96、as const 11、条件表达式 211、AST 3581；assert raw 2114/adjusted 2105；测试 34 文件/8111 行、文档 11 文件/1196 行；JSON.parse 8（未校验 0）、死导出 22。最终 native/overlay probe 与 prepublishOnly 待本轮生成脚本 import 修复后由 verifier 串行复跑回填。
 
 ## 1.13.1（2026-12-17）—— 直派探索者原生回传通道指引
 

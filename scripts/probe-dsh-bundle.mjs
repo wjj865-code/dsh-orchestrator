@@ -172,7 +172,7 @@ try {
   const probeJsPath = join(probeDir, 'index.mjs')
   const probePatchPath = join(probeDir, 'probe.patch.yml')
   writeFileSync(probeJsPath, `
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 

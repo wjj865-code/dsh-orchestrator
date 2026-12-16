@@ -258,8 +258,8 @@
     }
   ],
   "assertions": {
-    "raw": 2112,
-    "adjusted": 2103,
+    "raw": 2114,
+    "adjusted": 2105,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -268,7 +268,7 @@
   },
   "tests": {
     "files": 34,
-    "lines": 8103
+    "lines": 8111
   },
   "docs": {
     "files": 11,
