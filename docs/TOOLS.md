@@ -14,10 +14,7 @@
 | `complete` | — | 要求最后一次改动或违规后有新鲜验证证据；通过后 `active=false`、`phase=deliver`，历史违规保留并提示条数；授权随 `active=false` 即时撤销 |
 | `cancel` | — | 任意目录可用（不 ensure）；重置为默认状态（关闭编排、清空证据）；历史违规保留 |
 
-`complete` 的拒绝文案区分两种情况：从未有任何验证证据；最后一次改动或违规之后没有新的验证证据。状态、证据与违规按**当前检出根**落盘，主仓与各 linked worktree 各一份互不覆盖；只写 `.dsh-orch/` 下的报告、状态或证据永远不算受管写入，不会让验证证据失效；其它被 `.gitignore` 忽略的文件同样豁免，见 [LIMITATIONS](LIMITATIONS.md)。`orch_mode` 公开 schema 已删除 `scope` 与 `writeScopes`（strict 参数拒绝旧 `scope` 调用及携带 `writeScopes` 的调用），`state.writeScopes` 也已删除；旧 state 残留字段读取时忽略，下次写入自然丢弃。
-
-**唯一写域数据源**：官方 Team 任务上 `ownerId === 调用者 id && status === 'in_progress'` 的 `write_scopes` 并集，仅接受官方规范化后的相对 W 根前缀；合法前缀包括 `src`、`src/a.ts`（按路径组件边界匹配，`src` 不匹配 `src2`），绝对路径、盘符、`..`、`.`、空段、反斜杠或非字符串项不授权。仅 `state.active` 且官方 Team 可用时才派生；未 active、Team disabled/服务缺失/异常、无本人 in_progress 任务或空写域一律只读。任务 `complete`/`release`、owner 变更或状态关闭后授权下一次调用立即撤销。插件不复制官方 `writeScopeWarnings`；官方告警仅 advisory、不阻断、不授权，且 pending-pending 重叠、大小写差异等不保证告警。越界或只读时的改动在工具执行后判失败，不会回滚。`read`/`glob`/`grep` 是只读白名单，直接透传不取快照/锁；其余工具（含 Shell、未知工具）默认后检。`status` 不返回 `requireWorktreeOnParallel`（旧状态里的该字段仅为废弃持久化兼容位，不再更新或驱动保护）。
-
+`complete` 的拒绝文案区分两种情况：从未有任何验证证据；最后一次改动或违规之后没有新的验证证据。状态、证据与违规按**当前检出根**落盘，主仓与各 linked worktree 各一份互不覆盖；只写 `.dsh-orch/` 下的报告、状态或证据永远不算受管写入，不会让验证证据失效；其它被 `.gitignore` 忽略的文件同样豁免，见 [LIMITATIONS](LIMITATIONS.md)。`orch_mode` 公开 schema 已删除 `scope` 与 `writeScopes`（strict 参数拒绝旧 `scope` 调用及携带 `writeScopes` 的调用），`state.writeScopes` 也已删除；旧 state 残留字段读取时忽略，下次写入自然丢弃。**唯一写域数据源**：官方 Team 任务上 `ownerId === 调用者 id && status === 'in_progress'` 的 `write_scopes` 并集，仅接受官方规范化后的相对 W 根前缀；合法前缀包括 `src`、`src/a.ts`（按路径组件边界匹配，`src` 不匹配 `src2`），绝对路径、盘符、`..`、`.`、空段、反斜杠或非字符串项不授权。仅 `state.active` 且官方 Team 可用时才派生；未 active、Team disabled/服务缺失/异常、无本人 in_progress 任务或空写域一律只读。任务 `complete`/`release`、owner 变更或状态关闭后授权下一次调用立即撤销。插件不复制官方 `writeScopeWarnings`；官方告警仅 advisory、不阻断、不授权，且 pending-pending 重叠、大小写差异等不保证告警。越界或只读时的改动在工具执行后判失败，不会回滚。`read`/`glob`/`grep` 是只读白名单，直接透传不取快照/锁；其余工具（含 Shell、未知工具）默认后检。`status` 不返回 `requireWorktreeOnParallel`（旧状态里的该字段仅为废弃持久化兼容位，不再更新或驱动保护）。
 ## `workspace_active_branches`
 
 根作用域只读工具：回答「这个工作区近 N 日哪些本地分支活跃」。除零工具 `orch-sentinel` 外的六个预设（助理 / 协调者 / 探索者 / 计划者 / 执行者 / 验收者）都可见，不在任何 `preset-tools` deny 名单；哨兵的工具表为空所以看不到；不写任何状态，不依赖当前编排或助理会话。
