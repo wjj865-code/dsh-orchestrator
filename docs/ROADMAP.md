@@ -13,6 +13,7 @@
 | 1 | M1（1.9.0） | 轻量 worktree 隔离 + `workspace_active_branches` 通用工具 | ✅ 已完成（2026-12-16） | 标准 §2.3；通用工具 + 删除派发期 worktree 逻辑均已落地 |
 | 2 | M2（1.10.x） | 智能编排设置「预设组」：每个内置预设的优先模型/思考强度 | 📋 后续 | 依赖子智能体模型选择设置；非强制，只注入系统 runtime 上下文 |
 | 3 | M3（1.11.x） | 会话「任务关系图」tab | 📋 后续 | 基于 `conversation.view` slot 与当前会话 `agentTeam` 投影；展示逻辑参考旧任务组关系图 |
+| 4 | M4（待定） | 按领域整理工程目录结构 | 📋 已排期 | 无前置，不依赖 M2/M3；仅调整目录/导入与同步文档，不改运行时行为 |
 
 > 版本号只是顺序建议（minor）；每项完成并过验收后再发版，CHANGELOG 记录旧/新行为与兼容影响。粗估为开发波次参考，不是承诺。
 
@@ -60,7 +61,6 @@
 - **展示（移植旧图）**：旧 `client/src/workbench/graph.tsx` 与 `logic.ts` 的 `dependencyGraph` / `impactOf` / `edgeShape`（git `5278744^`；旧测试 `test/client/client-workbench.test.ts:217-285`）可移植：把 `dependsOn` 映射为 `blockedBy`、节点字段换 TeamTaskView，保留竖向分层 DAG（前置在上、下游在下）、DFS 最长路径分层、层内重心排序+换行、父卡居中、干道最长链、4 色分支（宿主状态 token）、直连 S 曲线（官方保证闭合 DAG，右侧通道/环红虚线只留防御）、hover/键盘 focus 高亮上下游闭包、只读详情（subject/description/状态/ready/owner/blockedBy 跳转/writeScopes/writeScopeWarnings/revision；可选「打开负责会话」走 `ctx.uiWorkspace.openSession`）。节点状态：待认领（pending+ready+无 owner）/等前置（pending+!ready）/进行中/已完成 + 写域警告角标；摘要条显示总数/各状态计数/警告数。**不重建**旧图的优先级、分组/归档、交付/验收/产物、失败态、耗时/时间戳——官方 `agentTeam` 没有这些数据；要就需宿主/官方扩展，另立前置。
 - **空态/降级**：能力缺失（中性空态，不报错）；`enabled=false` 无任务（提示开启 Agent Teams）；`enabled=false` 有历史任务（只读显示 +「编队已关闭」提示，产品取舍）；`enabled=true` 无任务；仅子代理无任务（委派树）；`failure` 非空（warning banner + 保留最后有效任务）；根投影 loading / migration-required / error（对应文案/重试/打开主会话，不显示假空态）。
 - **验收**：`pnpm run build:client` + 真机出现 tab / 顺序 / 切换 / More 折叠；空白会话隐藏；子会话上溯根；真实流程（协调者 `team_task_*` 建/认领/完成后图实时变化）；空态矩阵、owner/warnings、删除任务无悬挂边、256 任务性能、浅深色/窄窗无横向滚动、无轮询与写请求、卸载后无残留。风险：`conversation.view` 非永久稳定 API，DSH 升级需真机回归；与 dsh-context「编队」Fleet 有重叠——本图聚焦任务依赖 DAG/就绪与阻塞/负责人，不重复消息时间线与事件检查；`package.json engines.dsh` 与运行版 `0.3.0-rc.2` 的兼容声明需在实现/发布前厘清（当前安装可加载，但重装/发布可能被门禁拦）。粗估 2–3 个开发波次。
-| 4 | M4（待定） | 按领域整理工程目录结构 | 📋 已排期 | 无前置，不依赖 M2/M3；仅调整目录/导入与同步文档，不改运行时行为 |
 ## M4 · 按领域整理工程目录结构
 目标：按工程最佳实践为 `src/` 做轻量、按领域/分层的目录划分，让每项职责有清晰归属和模块边界，降低定位、评审、测试与并行修改成本；独立于 M2/M3，可单独排期验收。
 - **现状问题**：`src/` 仍是 22 个文件的扁平布局——`index.ts`、`assistant.ts`、`guards.ts`、`sentinel.ts` 等全部平铺在同一层；入口接线、会话派发、执行后守卫、状态与 gitignore、提示词/看门狗、哨兵/心跳、报告写盘等职责混在同一命名空间，文件多、职责混杂，维护者只能通读全文辨认模块边界与依赖方向，增加维护、评审和并行修改成本。
