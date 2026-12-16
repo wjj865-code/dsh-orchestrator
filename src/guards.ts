@@ -20,6 +20,8 @@ export const VERIFIER_PRESET = 'orch-verifier'
 /** 根系只读审视哨兵：独立于协调者、零工具，不进受管写域集合。 */
 export const SENTINEL_PRESET = 'orch-sentinel'
 export const MANAGED_PRESETS: ReadonlySet<string> = new Set(['orch-explorer', 'orch-planner', EXECUTOR_PRESET, VERIFIER_PRESET])
+const RESTRICTED_PROGRAM_PRESETS: ReadonlySet<string> = new Set(['orch-assistant', COORDINATOR_PRESET, 'orch-explorer', 'orch-planner', VERIFIER_PRESET, SENTINEL_PRESET])
+const PROGRAM_TOOLS: ReadonlySet<string> = new Set(['run_code', 'cua_run_code'])
 export const isManagedPreset = (preset: string | undefined): preset is string =>
   preset !== undefined && MANAGED_PRESETS.has(preset)
 
@@ -31,6 +33,7 @@ const VIOLATION_INFO: ToolErrorInfo = { name: 'OrchestratorWriteViolation', code
 const UNAVAILABLE_INFO: ToolErrorInfo = { name: 'OrchestratorPostcheckUnavailable', code: 'ORCH_POSTCHECK_UNAVAILABLE' }
 const NAVIGATION_INFO: ToolErrorInfo = { name: 'OrchestratorWorktreeNavigationDenied', code: 'ORCH_WORKTREE_NAV_DENIED' }
 const GITIGNORE_INFO: ToolErrorInfo = { name: 'OrchestratorGitIgnoreUnavailable', code: 'ORCH_GITIGNORE_UNAVAILABLE' }
+const PROGRAM_TOOL_DENIED_INFO: ToolErrorInfo = { name: 'OrchestratorProgramToolDenied', code: 'ORCH_PROGRAM_TOOL_DENIED' }
 const WORKTREE_ENTER_TOOLS: ReadonlySet<string> = new Set(['enter_worktree', 'create_worktree'])
 const WORKTREE_EXIT_TOOLS: ReadonlySet<string> = new Set(['exit_worktree'])
 const WORKTREE_NAV_TOOLS: ReadonlySet<string> = new Set([...WORKTREE_ENTER_TOOLS, ...WORKTREE_EXIT_TOOLS])
@@ -445,10 +448,16 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
   }
 
   ctx.on('tools/execute', async (exec, next) => {
+    const preset = presetOf(exec.agent)
+    if (preset !== undefined && RESTRICTED_PROGRAM_PRESETS.has(preset) && PROGRAM_TOOLS.has(exec.name)) {
+      return failureResult(
+        `【编排权限】受限预设 ${preset} 不得直接调用程序执行工具 ${exec.name}；程序执行仅允许 orch-executor。`,
+        PROGRAM_TOOL_DENIED_INFO,
+      )
+    }
     const navigation = await worktreeNavigationOf(ctx, exec)
     if (navigation !== undefined) return navigation
     if (exec.parent !== undefined) return await next()
-    const preset = presetOf(exec.agent)
     if (!isManagedPreset(preset)) return await next()
     if (READ_ONLY_TOOLS.has(exec.name)) return await next()
     return await handleRoot(exec, next, preset)
