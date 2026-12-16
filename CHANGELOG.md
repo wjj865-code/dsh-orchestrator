@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.1.0（2026-12-17）—— 派发并发上限与「派发并发」设置组
+
+**一句话**：在已发布 v2.0.0（官方 Team write_scopes 单一写域）基础上，为主会话 `assistant_create_coordinator` 增加可热更新的派发并发上限 `maxActiveTaskSessions`（默认 4、正整数），并在「智能编排」设置页新增第四组「派发并发」。这是向后兼容的新功能，按仓库 SemVer 惯例从 2.0.0 升至 2.1.0；v2.0.0 的官方 Team 写域授权、后检与既有行为不变。
+
+**改了什么**：
+
+- **并发准入（新增内部模块 `src/dispatch-limit.ts`，不加入 package exports）**：只读宿主官方 `agents.list()`/`get()` 运行态，统计本宿主进程内除当前 caller 外所有 `status='running'` 且 `session.header.origin !== 'subagent'` 的 live 顶层普通会话（手动会话、`side`/`rewind` 计入；idle 与子代理不计），不按 preset/所有者/账本过滤，不镜像 running 集合、不订阅 `agent/status`。`used = running + held.size`，每次派发热读根上限，无缓存、无持久账本。
+- **准入与释放口径**：新建或唤醒 idle/冷复用占 1 个名额；向已 running 目标续派不占名额，即使满额/超限也放行并仍只投一条 `mode:'queue'` prompt、不改权限/标题、不新建。满额或 `agents` 缺失、缺/坏 `list`/`get`、抛错、返回畸形时在 create/权限/改名/prompt/账本前返回普通中文文本拒绝，零副作用、不排队、不自动重试；文案带 `used/limit` 并指引等待或到「设置 → 智能编排 → 派发并发」调高「并行任务会话上限」。参数/工作区/preset/isolation 校验保持先于准入与原错误。
+- **并发不超卖与失败释放**：计数、`used >= limit` 比较与 `held.add(token)` 同步完成，中间无 `await`；未满额时不加全局锁，多个新建仍可并行 starting。每个成功取得的 token 由 `finally` 覆盖 create、权限切换、rename、prompt 的所有成功/失败/抛错路径并幂等释放；prompt 结算后先释放再 best-effort 写哨兵关联账本，成功由宿主 running 接管不双占。瞬时 token 仅覆盖启动窗口，无 TTL/队列/公平承诺，进程内不持久、重启清空；不是安全或成本硬隔离，也不约束官方每树 `maxActiveSubagents`。
+- **配置与热更新**：根 `Config`（schemastery `.step(1).min(1).max(MAX_SAFE_INTEGER).default(4).volatile()`）与 `kernelConfigSchema`（zod `int().positive().max(MAX_SAFE_INTEGER).default(4)`）同加 `maxActiveTaskSessions`，默认值同源 `DEFAULT_MAX_ACTIVE_TASK_SESSIONS=4`；根 `apply` 经 `ctx.effect` 按 Cordis root 绑定 getter、销毁解绑且不回滚存活 token。下一次派发立即使用新值：调高/恢复默认放行；调低只阻止新建与唤醒空闲/冷复用，不取消、不抢占已有 running，running 目标仍可续派。非法值整份回落默认并沿用既有 warn。
+- **设置页**：`client/src/settings-panel/{defaults,model,component}.ts(x)` 在「智能编排」末尾新增第四张卡 `dispatch`「派发并发 / 并行任务会话上限」单位「个」，沿用既有 integer 输入、正整数校验「并行任务会话上限需为正整数。」、dirty set、恢复默认 unset 与 volatile 热更新；可编辑键 17→18、根 Config 18→19，`protectDefaultBranch` 仍仅在 YAML。未新增入口、服务或样式体系。
+- **行为测试**：`test/assistant/assistant.test.ts` fake 支持官方形状可变 `agents`，保留「未满不串行、不读 worktrees、只读 agents」并新增 10 个场景（默认 4 满额拒第 5 个新建且零副作用/idle 恢复；idle/冷复用满额拒、释放后成功且 token 不泄漏；running 续派放行且只一条 queue prompt；计数排除 caller/idle/subagent、`side`/`rewind` 计入；上限 1/2 并发新建不超卖、未满并行；并发唤醒 idle 复用只放一个；create 抛错/prompt 失败释放、成功不双占；11 种 agents 不可用 fail-closed；绑定 getter 热更新降限/恢复默认）。`test/client/watchdog-settings.test.ts` 覆盖 18 键/19 Config 键、draft、整数校验文案、dirty set 与全键 unset；`test/kernel/index.test.ts` 覆盖双 schema 默认 4/正整数校验/非法 warn 与清理。`test/architecture/metrics-baseline.json` 在 v2.0.0 合并后由官方 `node scripts/check-metrics.ts --update` 重算。
+- **文档同步**：README、CONFIG、TOOLS、ARCHITECTURE、DSH-BUILTINS、LIMITATIONS、testing、compat 记录四组 18 项/Config 19 键、默认 4、全局顶层普通 running 口径、满额与 fail-closed 文案、热更新语义、非全局硬隔离边界及 `Agent.status`/`origin`/官方子代理池差异；同步更新 v2.0.0 官方 Team `write_scopes` 流程措辞；合并 v2.0.0 后文档总行数 1199/1200。
+
+**兼容影响**：在 v2.0.0 之上顺延 minor 2.0.0→2.1.0；新配置键省略时默认 4，未配置或旧 profile 无需迁移，设足够大的正整数可放宽限制。不改官方任务/Team schema、`orch_mode` 写域契约、`cordis.patch.yml`、工具入参、package exports/files/scripts 或依赖锁；既有新建/复用成功返回值、任务正文/隔离/模板顺序与权限失败仍投递等行为不变。升级后默认最多同时运行 4 个宿主顶层普通任务会话（不含当前主会话与子代理），手动打开的其它 running 普通会话也计入；满额时主会话工具返回普通文本拒绝而非任务失败，不写 Team 板/状态/账本，不取消已有任务。
+
+**验证**：2.1.0 最终工作树 `pnpm run prepublishOnly` exit 0（typecheck、全量 `pnpm test` 含 pretest 全门禁与 366/366 pass、`check:version` 版本口径一致 2.1.0、`check:docs` 1199/1200）；`pnpm run probe` exit 0（隔离真实桌面包，PASS）；`git diff --check` 通过。独立验收 task-3 对实现 VERDICT PASS，task-5 对合并 v2.0.0 后 HEAD `ffbe7f7` 复核 VERDICT PASS（并发语义无回归、PR #56 ubuntu/windows CI 均 success）。真实模型并发手工真机仍属可选手工验证（见 testing）。
+
 ## 2.0.0（2026-12-17）—— 官方 Team write_scopes 单一写域（破坏性）
 
 **一句话**：在已发布 v1.15.0（只读子代理专用 `orch_write_report`、五型团队任务卡、八模板可选任务首字段）及上游 v1.13.x 程序工具守卫与 17 键设置等全部改动的基础上，删除插件自存的第二份写域，改以官方 Agent Teams 任务的 `write_scopes` 作为唯一写域数据源与 advisory 重叠提示；运行时强制仍由执行后 Git 后检与授权来源薄层承担。按仓库 SemVer 惯例，删除公开 `orch_mode` `scope`/`writeScopes` 契约与插件持久化写域属于破坏性变更，版本从 1.15.0 升至 **2.0.0**。
