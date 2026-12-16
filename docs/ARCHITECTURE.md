@@ -83,7 +83,6 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
 | `src/index.ts` | `apply()`：解析配置、注册执行后写域后检、状态卡、看门狗、`orch_mode`、`workspace_active_branches`，按配置启停共享哨兵/心跳运行时；apply 绑定并在销毁时解绑派发并发根 getter | 其余内核模块、zod、worktree、auto-memory |
 | `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者/探索者/执行者会话并投递首条任务；`isolation` 可用于新建协调者或执行者（协调者前置块、执行者既有中置块）；派发前经 `dispatch-limit` 并发准入 | `tools` / `sessionController` / `workspaceRegistry`、zod |
-| `src/dispatch-limit.ts` | 派发并发准入：按 Cordis root 保存热读 getter 与启动窗口瞬时 token，只读官方 `agents.list/get` 运行态计数并幂等释放；不落盘、不排队、不取消任务 | `context`（`agentsOf`）、无 IO |
 | `src/worktree.ts` | 根作用域只读工具 `workspace_active_branches`：近 N 日本地分支发现、窗口/排序/截断与 linked worktree 标记 | `node:child_process` / `node:fs`、zod、context、guards |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema（写域、证据、违规）、`findRepoRoot` / `findStateRoot`（按当前检出根）/ `isLinkedWorktreeRoot`、原子读写、损坏恢复 | `node:fs`、zod |

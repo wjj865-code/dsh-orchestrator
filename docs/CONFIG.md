@@ -3,7 +3,6 @@
 改法：设置页「智能编排」分看门狗、独立哨兵、进度心跳、派发并发四组，共 18 个可编辑字段（唯一例外是 `protectDefaultBranch`，仍手改当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行）。哨兵默认关闭（`sentinel=false`），面向源主会话的知情提示默认关闭（`progressSourceNotice=false`）；默认开启（`progressHeartbeat=true`）的是纯本地进度心跳催办，不调用模型；派发并发默认上限 4（`maxActiveTaskSessions=4`）。
 
 ## 配置
-
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `protectDefaultBranch` | `true` | 四个受管子代理的调用若让目标检出根停留在/切到 `main` / `master`，或本地 `main` / `master` tip 变化，执行后判失败（`ORCH_WRITE_VIOLATION`，改动不回滚）；不要求编排已开启，仅显式设为 `false` 才放行。状态里的 `requireWorktreeOnParallel` 是废弃持久化兼容位：`start`/`cancel` 不再更新、`orch_mode status` 不再返回、不驱动保护 |
