@@ -1,6 +1,6 @@
 ---
 name: orch-plan
-description: 复杂任务的按需编排规划流程：先判级，只有「先计划」命中才加载；派一个 orch-planner 按 plan-protocol 做机制分析，回报后建带 blockedBy 与 writeScopes 的任务 DAG，最后把结论压成决策完备、形式紧凑的短计划并取得批准。
+description: 复杂任务的按需编排规划流程：先判级，只有「先计划」命中才加载；派一个 orch-planner 按 plan-protocol 做机制分析，先给四字段短回报（完整计划草稿是交付物例外），回报后建带 blockedBy 与 writeScopes 的任务 DAG，最后把结论压成决策完备、形式紧凑的短计划并取得批准。
 whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、推远端/发布、写仓库外，或命中两条「先确认」时。只有一份交付、单点、可回退的小改动不要加载本技能，直接派 orch-executor。
 ---
 
@@ -30,10 +30,10 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
 ## 规划四步
 
 1. **机制分析（派一个 `orch-planner`）**
-   - 调用 `subagent({ description: '做机制分析', name: 'planner-api', agent_preset: 'orch-planner', prompt: '...' })`，把目标、已知约束、验收与要回答的问题一次问完；`description` 是工具必填的 3–5 词标题，示例名按实际主题替换，探索者同理（如 `explorer-api`）；同级重名加短序号，不支持 `name` 就省略，续派认宿主返回名。planner 会按 `plan-protocol` 回报分级证据、不变量/入口矩阵与计划草稿。
+   - 调用 `subagent({ description: '做机制分析', name: 'planner-api', agent_preset: 'orch-planner', prompt: '...' })`，把目标、已知约束、验收与要回答的问题一次问完；`description` 是工具必填的 3–5 词标题，示例名按实际主题替换，探索者同理（如 `explorer-api`）；同级重名加短序号，不支持 `name` 就省略，续派认宿主返回名。planner 会按 `plan-protocol` 先以四字段（结论/改动/验证/风险）短回报摘要；完整计划草稿作为交付物例外，不受 200 字软约束，保持原协议的分级证据、不变量/入口矩阵与决策完备内容。
    - 追问、换角度或修订计划：等它结束后用 `send_message` 续派同一个 planner（文件它已读过），不新建。
    - 纯「先确认」的只读调研可派 `orch-explorer`；只有问题互不依赖、且每个问题都要读一批互不重叠的资料时，才并行多个探索者。
-   - 要求回报带 `file:line` 与证据分级；不复述整文件、不贴长日志。
+   - 要求回报用四字段带 `file:line` 与证据分级；planner 只读不写盘，长细节留在回报或由执行者落盘，不复述整文件、不贴长日志。
 
 2. **澄清关键分叉（如有歧义）**
    - 先确认类的歧义在派 planner **之前**用 `grill-me` 澄清；planner 回报后新出现、且影响架构/范围/验收/不可逆操作的分叉，再加载 `grill-me` 续问，一次一个决定性问题（2–4 个选项，标出推荐项）。
@@ -42,7 +42,7 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
 3. **建立官方 Team 任务图（`team_task_create`）**
    - 把任务拆成粒度清晰的子任务（每个子任务目标单一、可独立验证），通过官方 `team_task_create` 录入任务板：
      - `subject`：简短祈使句标题
-     - `description`：包含具体目标、涉及文件、约束、**可执行的验收命令**与回报格式
+     - `description`：用结论/改动/验证/风险四字段组织持久任务说明（可保留必要验收、写域与约束细节，可较长，不丢约束）——结论=要交付的结果/目标；改动=写域、涉及文件/交付物/约束；验证=验收标准与必须实际运行的命令；风险=依赖/前置阻塞/边界/禁止事项/已知风险。任务生成后给子代理的派发消息仍用四字段并遵守正文尽量≤200字软约束，必要证据可略超
      - `blockedBy`：有输入/输出先后依赖、或写域重叠的任务填前置任务 ID，串成链；互不依赖且写域不重叠的任务**不要**人为串行
      - `writeScopes`：显式列出该子任务允许写入的目录或文件前缀（如 `["src/auth/", "test/auth/"]`），避免与同波次任务重叠
    - 任务板是规划声明；运行期执行后后检以当前 worktree W 根的 `.dsh-orch/state.json` 为准。协调者先按 `orch-execute` 用 `workspace_active_branches` 选 base 并 `enter_worktree` 一次进入唯一 W（同一任务图默认只进一次，子代理继承 W 常规无需再 enter/exit；executor 仍保留 worktree 工具可直派切换），再在 W 内调用 `orch_mode({action:"start"})`，把全部任务的写域一次传给 `orch_mode({action:"scope"})`（整表覆盖，路径相对 W 根，按 `agentPreset` 合并或按实际子代理 `agentId` 分组）。
@@ -65,6 +65,6 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
 - **禁止协调者自己写文件或跑命令**：所有代码检索派 `orch-explorer`（计划阶段派 `orch-planner`），所有改码派 `orch-executor`；验收先看执行者报告与新鲜证据，高风险或自证不足时才派 `orch-verifier`。
 - **禁止小改动走计划**：单点、可回退、目标清楚的改动不建任务图、不派 planner——计划成本会超过改动本身。
 - **禁止空泛验收标准**：每个实现任务必须给出具体检查项（如 `pnpm test`、`tsc --noEmit`、接口行为断言），不能只写“确保能跑”。
-- **禁止把证据倒给用户**：计划与汇报只留改变决策的结论，完整证据在子代理回报或任务描述里。
-- **报告不写进源码树**：计划在对话里给用户；确需文件的报告写当前 worktree 根 W 下的 `.dsh-orch/reports/`（不入库，后检无条件豁免 `.dsh-orch`），不要写进 `src/`、`docs/`、`reports/`，也无需二次进入 worktree。
+- **禁止把证据倒给用户**：计划与四字段汇报只留改变决策的结论，完整证据在子代理回报或任务描述里。
+- **报告落点与只读边界**：计划在对话里给用户，协调者与 planner 只读、不写盘；确需文件的详细报告由有写权限的 `orch-executor` 在回报前写成当前 worktree 根 W 下的 `.dsh-orch/reports/<slug>.md`（slug 小写 ASCII 连字符、同 W 唯一；不入库，后检无条件豁免 `.dsh-orch`），消息只给四字段短结论并引用相对路径，协调者按需 `present`。planner 的完整计划草稿与 verifier 的完整独立验收报告是交付物例外，不受 200 字软约束但仍先给四字段摘要；explorer/planner/verifier 不为字数删证据。不要写进 `src/`、`docs/`、`reports/` 等源码树，也无需二次进入 worktree。
 - **如果当前会话未开启 Team 模式**：若 `team_task_*` 工具未暴露，先提醒用户在会话中启用 Agent Team（或直接按清晰波次清单组织派发，不阻塞工作）。

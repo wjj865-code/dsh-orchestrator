@@ -8,6 +8,18 @@
     {
       "label": "随包技能名",
       "reason": "新增 skills/planner/plan-protocol，供 orch-planner 与协调者按需加载计划协议"
+    },
+    {
+      "label": "随包技能名",
+      "reason": "新增 skills/coordinator/orch-memory 与 skills/worker/executor-protocol，将协调者记忆维护与执行者开工细则从精简 persona 下放到随包技能"
+    },
+    {
+      "label": "cordis 插件名",
+      "reason": "五个受限预设条件挂官方 @deepseek-ai/dsh-tool-registry-native 原生根以屏蔽 PTC run_code；executor 有意继承宿主根保留脚本执行"
+    },
+    {
+      "label": "cordis id",
+      "reason": "新增预设内 tool-registry-native 行 id（0.3+ 条件启用，0.2.x 缺该注册表包时禁用）"
     }
   ]
 }

@@ -21,7 +21,7 @@
 | `0.2.2-rc.2` | 历史 Web 全链路（0.55.x 重型运行时） | 声明下限；v1 未在本版复测全链路 |
 | `0.2.2-rc.5` | 历史 v1 本机真机：插件安装、静态预设加载、`orch_mode`、前置 guard、worktree E2E | v1 首个验收版本；本轮执行后写域后检未在 0.2.x 复测 |
 | `0.3.0-rc.1` | 类型声明基线；历史 probe 全绿（当时的前置 guard 实现） | 声明面基线，见下方契约差异 |
-| `0.3.0-rc.2` | 本机 Desktop 真机（2026-12-16）：当前 probe 覆盖六预设、只读三角色静态无写文件工具 + 平台 Shell、窄 deny 与协调者独挂 worktree 导航、主仓 start 拒绝、临时 HOME 全局 ignore ensure、两协调者 worktree 状态隔离、违规审计、证据 stale 与 complete | 当前真机基线 |
+| `0.3.0-rc.2` | 本机 Desktop 真机（2026-12-16）：当前 probe 覆盖六预设、只读三角色静态无写文件工具 + 平台 Shell、窄 deny 与协调者独挂 worktree 导航、五受限预设 native 根屏蔽 PTC `run_code` + 内置 `ptc` 正控制、可选 `--ptc-root` overlay 的 executor `run_code` 读写绑定、主仓 start 拒绝、临时 HOME 全局 ignore ensure、两协调者 worktree 状态隔离、违规审计、证据 stale 与 complete | 当前真机基线 |
 | `0.2.2-rc.3` / `rc.4` | 未单独复测 | 同 minor，按区间内声明，不承诺逐项验证 |
 
 ## 2.1 `0.3.0` 与 `0.2.x` 的宿主契约差异
@@ -33,6 +33,7 @@
 | worktree 工具 | `create_worktree` | `enter_worktree` / `exit_worktree` | 提示写两代名字；probe 按工具表选择 |
 | `subagent/end` 载荷 | 带 `agent` / `session` | 只带 `runId` / `parentSessionId` / `id` | 看门狗以 `id` 销档；`parentSessionId` 只在 `subagent/start` 用来反查父 agent 建档；不写状态、不参与门禁 |
 | 宿主自带 worktree 行 | forge bundle 会插入 | 同左 | `disabled: !!js` 用 `ctx.loader.entries()` 在组合期去重 |
+| PTC / 工具根注册表 | 旧 `tool-executor-native/ptc` `setExecutor` 机制；无 `@deepseek-ai/dsh-tool-registry-native` | `@deepseek-ai/dsh-tool-registry-native`（0.3.0-alpha.1 起）与 `@deepseek-ai/dsh-tool-registry-ptc`；`setRoot` 按调用 scope 登记、就近取根；unscoped native 默认、unscoped PTC 默认 disabled；`restrict` 不能命名 `run_code` | assistant/coordinator/explorer/planner/verifier 五受限预设各条件挂 native 根：可解析该包（当前真机 0.3.0-rc.2）时 enabled 并屏蔽继承的 PTC `run_code`，0.2.x 无此包时条件 disabled 保留原兼容、不宣称在该层硬禁；executor 不挂该行、继承宿主根：native 默认保留直接写/Shell；外层 unscoped PTC 时直接面仅 `run_code`，overlay 实测 read/write 绑定调用成功、保留执行能力，其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，未逐项实调 Shell/worktree 等绑定） |
 | 类型声明面 | `@deepseek-ai/dsh-*` < 0.3.0 | `0.3.0-rc.1` | typecheck 的 devDependencies 钉 `0.3.0-rc.1`；0.2.x 才有的成员（`tools.view`）在 `src/context.ts` 本地补合并，其余字段靠运行期 duck-typing |
 
 ## 3. 冒烟

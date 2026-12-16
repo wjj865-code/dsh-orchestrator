@@ -30,7 +30,8 @@ interface Unpacked {
 const REQUIRED_PACKED = [
   'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/cabin.js', 'lib/preset-tools.js',
   'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
-  'skills/coordinator/orch-plan/SKILL.md', 'skills/planner/plan-protocol/SKILL.md', 'skills/worker/refactor/SKILL.md',
+  'skills/coordinator/orch-plan/SKILL.md', 'skills/coordinator/orch-memory/SKILL.md', 'skills/planner/plan-protocol/SKILL.md',
+  'skills/worker/executor-protocol/SKILL.md', 'skills/worker/refactor/SKILL.md',
 ] as const
 
 const TEMP_PARENT = join(ROOT, 'node_modules')

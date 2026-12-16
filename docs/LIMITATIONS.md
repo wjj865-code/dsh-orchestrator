@@ -18,7 +18,8 @@
 - **全局 git ignore**：插件在**任何角色** `enter_worktree`/`create_worktree` 与 W 内 `orch_mode start/phase/scope/complete` 前幂等 ensure 全局 ignore 含 `.agents/` 与 `.dsh-orch/`，不改用户 git 配置键、不改仓库本地 `.gitignore`：优先用 `git config --global --includes --type=path --get-all core.excludesfile` 的最后非空值（相对路径按目标检出根解析），未设置则回落 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则，保留 BOM/CRLF/无尾换行/注释/负向规则，同进程单飞。ensure 失败时进入/start 被拒，不静默退回本地 ignore；`status`/`cancel`/只读工具不 ensure。
 - 写域比较按字面路径，不解析符号链接、bind mount、Windows junction；指向同一实体的两个路径会被当成不同目标。
 - 只在根调用结束后比较：一次调用期间的中间状态不回放，看不到的副作用（见上）不抓；快照指纹只覆盖 `git status` 列出的路径与内容。
-- `preset-tools` 的 deny 是**预设层名称过滤**，不是权限锁。四个受管角色与协调者只遮住已知根作用域外部工具（`&managedRootDeny` 不含任何写文件工具名，也不含执行者自己挂载的 worktree 工具；executor 保留 `tool-worktree`，协调者也挂一行，其余角色不挂）。只读三角色在 `tool-fs` 挂载层关闭 `write`/`edit`/`apply_patch`（静态不可见），但 Shell、未知/新工具、`run_code` 仍在，写边界仍靠执行后 Git 后检；executor 保留写文件工具，由 `active`+`scope` 动态授权，空写域/未 active 不能靠静态 deny 表达。
+- `preset-tools` 的 deny 是**预设层名称过滤**，不是权限锁。四个受管角色与协调者只遮住已知根作用域外部工具（`&managedRootDeny` 不含任何写文件工具名，也不含执行者自己挂载的 worktree 工具；executor 保留 `tool-worktree`，协调者也挂一行，其余角色不挂）。只读三角色在 `tool-fs` 挂载层关闭 `write`/`edit`/`apply_patch`（静态不可见），但仍保留平台 Shell（`pwsh`/`bash`，探索与验证必需）；Shell 写入、未知/新工具仍只靠执行后 Git 后检发现，它不是前置阻止。executor 保留写文件工具，由 `active`+`scope` 动态授权，空写域/未 active 不能靠静态 deny 表达。
+- PTC 入口边界：`run_code` 是官方 `@deepseek-ai/dsh-tool-registry-ptc` 的唯一程序入口，不是 `cua_run_code`；平台 `restrict` 永远不能命名或 deny 它，只能靠更近的 native 根屏蔽。assistant/coordinator/explorer/planner/verifier 五受限预设各条件挂官方 `@deepseek-ai/dsh-tool-registry-native`，**仅在宿主可解析该注册表包的 0.3+ 宿主硬屏蔽 PTC `run_code`**（当前 0.3.0-rc.2 真机默认 native 与隔离 PTC overlay 实测）；0.2.x 无此注册表包时该行条件禁用、按原机制加载，不宣称修复该层。executor 有意保留宿主根：native 默认直接写/Shell，外层 unscoped PTC 时直接面仅 `run_code`，overlay 实测其 `read`/`write` 绑定调用成功、保留执行能力；其余可见工具绑定由同一官方 PTC 根动态提供（机制推断，未逐项实调 Shell/worktree 等）。只读三角色仍保留平台 Shell，禁的是 PTC 程序入口而不是移除 Shell；Shell 写入仍靠后检发现而非前置阻止。
 - `block` 会用 `ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE` 覆盖原工具错误的结构化 `info`（反馈正文仍保留原结果状态与输出）；依赖原错误码的分支拿不到原码。
 - 有效写域沿用旧并集语义：命中预设的默认 `agentPreset` 条目与精确 `agentId` 条目同时生效，任一条授权即可；不会因更精确的条目收窄。`paths: []` 是只读。没有按任务或单次调用隔离写域。
 - 角色判定（`src/guards.ts` 的 `presetOf`、看门狗）读 `session.header.agentPreset` 这一创建时值；若空白会话被复用并切换了 preset（写 `agent-preset/selected` 事件），后检与看门狗可能仍按旧 preset 判定。当前助理新建会话后立即投递，不触发空白切换路径；改用 `agentPreset` 投影 / `presetForSession` 前需补行为测试。
@@ -30,6 +31,11 @@
 - 只有 `orch-executor` / `orch-verifier` 调用 `bash` / `pwsh` 才记证据；协调者或其他预设跑同样的命令不记。`run_in_background: true`、超时、中止或工具自身失败都不记证据。
 - 任何非豁免的真实净变化都会让旧证据失效，包括删除、提交、越界改动或无意义写入（改注释、格式化）；同内容重写与 `.dsh-orch/`、ignore 文件不算。门禁只保证“写入或违规之后重新验证过”，不保证验证覆盖了改动。
 - 证据最多保留 50 条；`lastWriteAt` 之后的证据才算新鲜。`subagent/end` 只用于看门狗销档，不更新状态（`lastSubagentEndAt` 仅为旧文件兼容保留）。
+
+## 四字段沟通
+
+- 四字段格式、正文尽量≤200字与超长转 `.dsh-orch/reports/<slug>.md` 都只是编排插件内部提示词、persona 与技能里的软约束，不是新协议或服务：服务端不解析、不校验、不截断、不拒绝，也不会因为超长或漏字段而拦消息。模型仍可能不遵守约定、漏报字段或漏调 `session_send_message`，原有漏报风险不消失（见[四字段沟通约定](ARCHITECTURE.md#四字段沟通约定)）。
+- 编排流程中，只读角色（assistant/coordinator/explorer/planner/verifier）没有写盘授权，不能自己落报告；详细版只能由有写权限的 `orch-executor` 写到当前 W 的 `.dsh-orch/reports/<slug>.md`，消息只引用相对路径，交付由协调者按需 `present`。planner 的完整计划草稿（plan-protocol）与 verifier 的完整独立验收报告是交付物例外，可超出 200 字但仍先给四字段摘要；explorer/planner/verifier 不必为字数删证据，也不要求它们造文件。
 
 ## 编排边界
 

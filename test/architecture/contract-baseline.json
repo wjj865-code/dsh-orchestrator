@@ -103,6 +103,7 @@
       "@deepseek-ai/dsh-tool-fs-search",
       "@deepseek-ai/dsh-tool-present",
       "@deepseek-ai/dsh-tool-pwsh",
+      "@deepseek-ai/dsh-tool-registry-native",
       "@deepseek-ai/dsh-tool-schedule",
       "@deepseek-ai/dsh-tool-session-control",
       "@deepseek-ai/dsh-tool-skill",
@@ -152,6 +153,7 @@
       "tool-fs",
       "tool-fs-search",
       "tool-pwsh",
+      "tool-registry-native",
       "tool-result-pruner",
       "tool-schedule",
       "tool-session-control",
@@ -181,9 +183,11 @@
     "names": [
       "coordinator/grill-me",
       "coordinator/orch-execute",
+      "coordinator/orch-memory",
       "coordinator/orch-plan",
       "coordinator/orch-verify",
       "planner/plan-protocol",
+      "worker/executor-protocol",
       "worker/karpathy-guidelines",
       "worker/refactor"
     ]
