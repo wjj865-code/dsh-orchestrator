@@ -8,7 +8,7 @@ import {
 } from './context.ts'
 import type { GuardExecution } from './guards.ts'
 import { renderReportInstruction } from './communication.ts'
-import { recordDispatchBinding } from './sentinel-state.ts'
+import { recordDispatchBinding } from './dispatch-ledger.ts'
 
 export const name = 'dsh-orchestrator-assistant'
 export const inject = ['tools', 'sessionController', 'workspaceRegistry']
@@ -207,7 +207,7 @@ const recordDispatchSafely = async (ctx: Context, sourceSessionId: string, targe
     await recordDispatchBinding(ctx, { sourceSessionId, targetSessionId })
   } catch (error) {
     try {
-      ctx.logger?.warn?.(`orchestrator: 哨兵关联账本追加失败（不影响派发结果）：${error instanceof Error ? error.message : String(error)}`)
+      ctx.logger?.warn?.(`orchestrator: 派发关联账本追加失败（不影响派发结果）：${error instanceof Error ? error.message : String(error)}`)
     } catch { /* 日志不可用不影响派发 */ }
   }
 }

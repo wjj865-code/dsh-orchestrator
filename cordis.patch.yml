@@ -19,6 +19,11 @@
         - id: orchestrator
           name: '@wjj865-code/dsh-orchestrator'
 
+        # 1.1) 独立轻量哨兵插件：自有 14 键 Config 与热更新生命周期，管独立哨兵与本地进度心跳。
+        #      旧 profile 写在 orchestrator 行覆盖里的同名键仍兼容读取，并尝试经宿主 configEditor 迁移到本行。
+        - id: orch-sentinel-runtime
+          name: '@wjj865-code/dsh-orchestrator/sentinel'
+
         # 指挥舱：主会话的固定工作区。启动时建目录并登记，客户端按标题「指挥舱」查找。
         - id: orch-cabin
           name: '@wjj865-code/dsh-orchestrator/cabin'

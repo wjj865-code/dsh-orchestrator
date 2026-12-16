@@ -1,6 +1,6 @@
 # 配置参考
 
-改法：设置页「智能编排」分看门狗、独立哨兵、进度心跳三组，共 17 个可编辑字段（唯一例外是 `protectDefaultBranch`，仍手改当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行）。哨兵默认关闭（`sentinel=false`），面向源主会话的知情提示默认关闭（`progressSourceNotice=false`）；默认开启（`progressHeartbeat=true`）的是纯本地进度心跳催办，不调用模型。
+改法：设置页「智能编排」分看门狗、独立哨兵、进度心跳三组，共 17 个可编辑字段，但按插件归属渲染为两张独立表单：看门狗 3 键写入 `id: orchestrator` 行，哨兵 9 键与心跳 5 键写入独立轻量插件 `id: orch-sentinel-runtime`（入口 `@wjj865-code/dsh-orchestrator/sentinel`）自己的配置；两表各自保存、恢复默认，不合并提交。唯一不可编辑的是 `protectDefaultBranch`，仍手改当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行的 `config`。旧 profile 写在同一行的哨兵/心跳覆盖继续兼容：新行未显式写出的键回退读取旧 `orchestrator.config`，新行显式键优先；宿主提供 `configEditor` 时启动后自动把旧键迁到新行并清理旧行同名键（先写新行、后清旧行，失败只 warn 并继续兼容读取；无 `configEditor` 则只兼容读取、不写盘）。哨兵默认关闭（`sentinel=false`），面向源主会话的知情提示默认关闭（`progressSourceNotice=false`）；默认开启（`progressHeartbeat=true`）的是纯本地进度心跳催办，不调用模型。
 
 ## 配置
 
@@ -25,14 +25,14 @@
 | `progressCooldownMinutes` | `15` | 同一无汇报间隔的冷却基数：第 1 次后等 15 分钟、第 2 次后等 30 分钟，最多 3 次；成功对外汇报才清零 |
 | `progressSourceNotice` | `false` | 可选：仅在协调者催办成功入箱后，向仍绑定且精确在线的源主会话追加只读知情提示；不代表协调者已汇报，不冷恢复、不代派发 |
 
-字段规格有两个消费面：`src/index.ts` 导出的 `Config`（schemastery）含上表 18 个键、全部声明为 volatile 供宿主设置页读取与热更新，`kernelConfigSchema`（zod）在运行时兜底校验；默认值从 `DEFAULT_WATCHDOG_*`、`SENTINEL_DEFAULTS` 与 `PROGRESS_HEARTBEAT_DEFAULTS` 派生。退避与冷却序列、提醒次数上限、置信度阈值等内部固定常量不是配置键。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。哨兵/心跳配置经热更新生效；关闭 `sentinel` 会取消在飞审视，关闭 `progressHeartbeat` 立即停止新增心跳催办。
+字段规格按插件行各有一个消费面：根 `src/index.ts` 的 `Config`/`kernelConfigSchema` 只含 `protectDefaultBranch` 与看门狗 3 键；独立哨兵插件 `src/sentinel-plugin.ts` 的 `Config`（schemastery，14 键全部 volatile）/`sentinelConfigSchema`（zod）含哨兵 9 键与心跳 5 键，由自己的 `apply` 解析并驱动运行时。默认值仍从 `DEFAULT_WATCHDOG_*`、`SENTINEL_DEFAULTS` 与 `PROGRESS_HEARTBEAT_DEFAULTS` 派生。退避与冷却序列、提醒次数上限、置信度阈值等内部固定常量不是配置键。给未知键不会报错，zod 会忽略；值的类型不对时该插件回落自己的默认值并写一条 `warn`。哨兵/心跳配置经自身 `loader/volatile-update` 热读生效；关闭 `sentinel` 会取消在飞审视，关闭 `progressHeartbeat` 立即停止新增心跳催办，两者都关停表且不创建运行时。
 
 ## 保存与生效
 
 | 要点 | 说明 |
 |---|---|
-| 保存位置、校验与提交 | 设置页经宿主 config editor 写入当前 profile 的 `cordis.patch.yml` 用户层，不是插件目录。分钟等数值字段须为有限正数，每小时审视/提醒上限与 `sentinelContextChars` 三个整数字段须为正整数；只提交与当前快照不同的字段，不改同一行的其它键。「恢复默认」先暂存为编辑草稿，保存时用 `unset` 让字段回落 schema 默认值，而不是把当前默认值写死；其它键手改仍可继续使用 |
-| 生效方式 | 全部字段都声明为 volatile：设置页保存或宿主触发热更新时 loader 直接更新运行中的配置引用，哨兵/心跳热读；手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
+| 保存位置、校验与提交 | 设置页经宿主 config editor 写入当前 profile 的 `cordis.patch.yml` 用户层，不是插件目录。看门狗表单只读写 `orchestrator` 行的 3 键，哨兵表单只读写 `orch-sentinel-runtime` 行的 14 键；两张表单各自校验快照/revision、各自提交。分钟等数值字段须为有限正数，每小时审视/提醒上限与 `sentinelContextChars` 三个整数字段须为正整数；只提交与当前快照不同的字段，不改其它键。「恢复默认」先暂存为编辑草稿，保存时只对本表所属行用 `unset` 让字段回落 schema 默认值，而不是把当前默认值写死；其它键手改仍可继续使用 |
+| 生效方式 | 两张表单的字段都声明为 volatile：各自保存或宿主触发热更新时 loader 直接更新对应行运行中的配置引用，根看门狗与独立哨兵/心跳各自热读；哨兵新行在事件服务不可用时 warn 降级不创建运行时。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
 | 作用范围 | 只影响本插件的程序工具守卫、执行后写域后检、看门狗、哨兵与进度心跳；不改变官方预设的可见工具面或宿主沙箱。受限预设直接调用 `run_code`/`cua_run_code` 会被执行层拒绝，但模型仍可能看见 `cua_run_code` 的 schema（见[已知限制](LIMITATIONS.md#后检不是沙箱)）。模型调用只在 `sentinel=true` 时发生，心跳只读本地日志 |
 
 示例：
@@ -40,8 +40,10 @@
 ```yaml
 - id: orchestrator
   name: '@wjj865-code/dsh-orchestrator'
-  config:
-    protectDefaultBranch: false
+  config: { protectDefaultBranch: false }
+- id: orch-sentinel-runtime
+  name: '@wjj865-code/dsh-orchestrator/sentinel'
+  config: { sentinel: true }
 ```
 
 ## 状态文件
@@ -52,8 +54,8 @@
 | `<当前检出根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
 | `<当前检出根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
 | `<当前检出根>/.dsh-orch/reports/sentinel-*.md` / `heartbeat-*.md` | 哨兵达标提醒的独占报告与心跳催办的本地证据报告（`wx` 不覆盖；报告写失败时心跳仍发无路径短提醒） |
-| `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本：助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账 |
-| `$DSH_HOME/state/orchestrator/sentinel-state.json` | 哨兵私有运行态：审视限频/退避/类别窗口/指纹与每目标可选 `heartbeat` 锚点（原子写，损坏回默认；旧版本无 `heartbeat` 仍可读） |
+| `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本（派发侧中性模块 `src/dispatch-ledger.ts` 所有，助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账；独立哨兵插件只读，文件名与格式沿用旧版） |
+| `$DSH_HOME/state/orchestrator/sentinel-state.json` | 独立哨兵插件私有运行态：审视限频/退避/类别窗口/指纹与每目标可选 `heartbeat` 锚点（原子写，损坏回默认；旧版本无 `heartbeat` 仍可读；路径与字段不变） |
 
 - 状态根是当前检出根：主仓与每个 linked worktree 各一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态。`orch_mode` 写动作（start/phase/scope/complete）只允许在 linked worktree 根执行；`status` 任意目录只读可用，`cancel` 任意目录可用作旧主仓 active 清理出口。
 - 原子写（`.tmp` + rename）；损坏文件改名为 `state.json.corrupt-<时间戳>` 后回落默认值。

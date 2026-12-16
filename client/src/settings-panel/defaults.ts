@@ -1,10 +1,13 @@
-import type { SettingsFields } from './model.ts'
+import type { SentinelFields, WatchdogFields } from './model.ts'
 
-// 浏览端不能加载含 Node 依赖的服务端默认源；test/client 的契约用例逐键绑定 Config 与运行端默认值。
-export const DEFAULT_FIELDS: SettingsFields = {
+// 浏览端不能加载含 Node 依赖的服务端默认源；test/client 的契约用例逐键绑定两个插件行的 Config 与运行端默认值。
+export const DEFAULT_WATCHDOG_FIELDS: WatchdogFields = {
   idleWatchdog: true,
   idleWatchdogMinutes: 15,
   idleWatchdogIntervalMinutes: 5,
+}
+
+export const DEFAULT_SENTINEL_FIELDS: SentinelFields = {
   sentinel: false,
   sentinelIntervalMinutes: 5,
   sentinelMinAgeMinutes: 10,

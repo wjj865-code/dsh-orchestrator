@@ -13,6 +13,7 @@
     "./client": "./dist/client.js",
     "./preset-tools": "./lib/preset-tools.js",
     "./report-write": "./lib/src/report-write.js",
+    "./sentinel": "./lib/src/sentinel-plugin.js",
     "./sentinel-surface": "./lib/src/sentinel-surface.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",

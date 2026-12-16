@@ -7,19 +7,19 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 22,
-    "totalLines": 4768,
-    "codeLines": 4217,
-    "commentLines": 148,
-    "blankLines": 403,
-    "astStatements": 3581
+    "files": 25,
+    "totalLines": 4898,
+    "codeLines": 4325,
+    "commentLines": 155,
+    "blankLines": 418,
+    "astStatements": 3695
   },
   "type": {
-    "asExpressions": 52,
+    "asExpressions": 60,
     "asConst": 11,
-    "questionTokens": 320,
-    "conditionalExpressions": 211,
-    "catchClauses": 96,
+    "questionTokens": 330,
+    "conditionalExpressions": 216,
+    "catchClauses": 100,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 3,
@@ -27,25 +27,31 @@
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 181,
+        "line": 184,
         "lines": 679
       },
       {
         "file": "src/sentinel.ts",
         "name": "runHeartbeatScan",
-        "line": 344,
+        "line": 347,
         "lines": 150
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 495,
+        "line": 498,
         "lines": 317
       }
     ]
   },
   "jsonParse": {
     "sites": [
+      {
+        "file": "src/dispatch-ledger.ts",
+        "line": 35,
+        "classification": "validated",
+        "reason": "账本逐行 JSON.parse 后经 zod bindingSchema.safeParse，坏行跳过"
+      },
       {
         "file": "src/progress-watch.ts",
         "line": 87,
@@ -72,13 +78,7 @@
       },
       {
         "file": "src/sentinel-state.ts",
-        "line": 111,
-        "classification": "validated",
-        "reason": "账本逐行 JSON.parse 后经 zod bindingSchema.safeParse，坏行跳过"
-      },
-      {
-        "file": "src/sentinel-state.ts",
-        "line": 211,
+        "line": 93,
         "classification": "validated",
         "reason": "私有状态 JSON.parse 后经 zod storeSchema.safeParse，坏内容回落空状态"
       },
@@ -216,50 +216,38 @@
     },
     {
       "file": "src/sentinel-state.ts",
-      "name": "SENTINEL_BINDINGS_FILE",
-      "line": 9,
-      "kind": "value"
-    },
-    {
-      "file": "src/sentinel-state.ts",
       "name": "SENTINEL_STATE_FILE",
-      "line": 10,
-      "kind": "value"
-    },
-    {
-      "file": "src/sentinel-state.ts",
-      "name": "orchestratorStateDir",
       "line": 12,
       "kind": "value"
     },
     {
       "file": "src/sentinel-state.ts",
       "name": "emptySentinelStore",
-      "line": 100,
+      "line": 87,
       "kind": "value"
     },
     {
       "file": "src/sentinel-state.ts",
       "name": "sentinelRelativeReportPath",
-      "line": 257,
+      "line": 139,
       "kind": "value"
     },
     {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS",
-      "line": 26,
+      "line": 29,
       "kind": "value"
     },
     {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_MONITOR_MS",
-      "line": 27,
+      "line": 30,
       "kind": "value"
     }
   ],
   "assertions": {
-    "raw": 2114,
-    "adjusted": 2105,
+    "raw": 2208,
+    "adjusted": 2199,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -267,11 +255,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 34,
-    "lines": 8111
+    "files": 35,
+    "lines": 8514
   },
   "docs": {
     "files": 11,
-    "lines": 1196
+    "lines": 1200
   }
 }

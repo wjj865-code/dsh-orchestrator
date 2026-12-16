@@ -10,14 +10,11 @@ import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, effectiveScopes, evidenceGate, isManagedPreset, presetOf, writablePathsOf,
 } from './guards.ts'
 import { registerPrompt } from './prompt.ts'
-import { PROGRESS_HEARTBEAT_DEFAULTS } from './progress-watch.ts'
-import { createSentinel } from './sentinel.ts'
-import type { SentinelRuntime } from './sentinel.ts'
-import { SENTINEL_DEFAULTS } from './sentinel-policy.ts'
 import {
   defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
+import { unwrapVolatileConfig } from './volatile-config.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 import { createActiveBranchesTool } from './worktree.ts'
 
@@ -29,20 +26,6 @@ export const kernelConfigSchema = z.object({
   idleWatchdog: z.boolean().default(true),
   idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000),
   idleWatchdogIntervalMinutes: z.number().positive().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000),
-  sentinel: z.boolean().default(SENTINEL_DEFAULTS.sentinel),
-  sentinelIntervalMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelIntervalMinutes),
-  sentinelMinAgeMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelMinAgeMinutes),
-  sentinelRecheckMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelRecheckMinutes),
-  sentinelStallMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelStallMinutes),
-  sentinelDuplicateMinutes: z.number().positive().default(SENTINEL_DEFAULTS.sentinelDuplicateMinutes),
-  sentinelMaxAuditsPerHour: z.number().int().positive().default(SENTINEL_DEFAULTS.sentinelMaxAuditsPerHour),
-  sentinelMaxNoticesPerHour: z.number().int().positive().default(SENTINEL_DEFAULTS.sentinelMaxNoticesPerHour),
-  sentinelContextChars: z.number().int().positive().default(SENTINEL_DEFAULTS.sentinelContextChars),
-  progressHeartbeat: z.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeat),
-  progressHeartbeatMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeatMinutes),
-  progressStallMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressStallMinutes),
-  progressCooldownMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressCooldownMinutes),
-  progressSourceNotice: z.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressSourceNotice),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
 
@@ -52,39 +35,10 @@ export const Config = Schema.object({
   idleWatchdog: Schema.boolean().default(true).volatile(),
   idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000).volatile(),
   idleWatchdogIntervalMinutes: Schema.number().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000).volatile(),
-  sentinel: Schema.boolean().default(SENTINEL_DEFAULTS.sentinel).volatile(),
-  sentinelIntervalMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelIntervalMinutes).volatile(),
-  sentinelMinAgeMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelMinAgeMinutes).volatile(),
-  sentinelRecheckMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelRecheckMinutes).volatile(),
-  sentinelStallMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelStallMinutes).volatile(),
-  sentinelDuplicateMinutes: Schema.number().default(SENTINEL_DEFAULTS.sentinelDuplicateMinutes).volatile(),
-  sentinelMaxAuditsPerHour: Schema.number().default(SENTINEL_DEFAULTS.sentinelMaxAuditsPerHour).volatile(),
-  sentinelMaxNoticesPerHour: Schema.number().default(SENTINEL_DEFAULTS.sentinelMaxNoticesPerHour).volatile(),
-  sentinelContextChars: Schema.number().default(SENTINEL_DEFAULTS.sentinelContextChars).volatile(),
-  progressHeartbeat: Schema.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeat).volatile(),
-  progressHeartbeatMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressHeartbeatMinutes).volatile(),
-  progressStallMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressStallMinutes).volatile(),
-  progressCooldownMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressCooldownMinutes).volatile(),
-  progressSourceNotice: Schema.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressSourceNotice).volatile(),
 }).loose()
 
-const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
-
-/** 宿主可能把 volatile 字段解析成稳定引用；运行时校验前先取当前快照。 */
-const unwrapVolatile = (value: unknown): unknown => {
-  if (value === null || typeof value !== 'object' || !(VOLATILE_WRITE in value)) return value
-  const get = (value as { get?: unknown }).get
-  return typeof get === 'function' ? get.call(value) : undefined
-}
-
-const unwrapConfig = (raw: unknown): unknown => {
-  const value = unwrapVolatile(raw)
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, unwrapVolatile(item)]))
-}
-
 const parseConfig = (raw: unknown, warn: (message: string) => void): KernelConfig => {
-  const parsed = kernelConfigSchema.safeParse(unwrapConfig(raw) ?? {})
+  const parsed = kernelConfigSchema.safeParse(unwrapVolatileConfig(raw) ?? {})
   if (parsed.success) return parsed.data
   warn(`orchestrator: 内核配置非法，已回落默认值：${parsed.error.issues.map(issue => issue.message).join('；')}`)
   return kernelConfigSchema.parse({})
@@ -239,50 +193,8 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
 
 export function apply(ctx: Context, rawConfig: unknown = {}): void {
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
-  let config = parseConfig(rawConfig, warn)
-  const getConfig = (): KernelConfig => {
-    config = parseConfig(rawConfig, warn)
-    return config
-  }
-  let sentinelRuntime: SentinelRuntime | undefined
-  const syncSentinel = (): void => {
-    const current = getConfig()
-    if (!current.sentinel && !current.progressHeartbeat) {
-      if (sentinelRuntime !== undefined) {
-        sentinelRuntime.stop()
-        sentinelRuntime = undefined
-      }
-      return
-    }
-    if (ctx.on === undefined) {
-      warn('orchestrator: 事件服务不可用，哨兵与进度心跳未启用（无法热更新关闭与卸载清理）')
-      return
-    }
-    if (sentinelRuntime !== undefined) return
-    try {
-      sentinelRuntime = createSentinel(ctx, {
-        enabled: () => getConfig().sentinel,
-        heartbeatEnabled: () => getConfig().progressHeartbeat,
-        intervalMs: () => getConfig().sentinelIntervalMinutes * 60_000,
-        minAgeMs: () => getConfig().sentinelMinAgeMinutes * 60_000,
-        recheckMs: () => getConfig().sentinelRecheckMinutes * 60_000,
-        stallMs: () => getConfig().sentinelStallMinutes * 60_000,
-        duplicateMs: () => getConfig().sentinelDuplicateMinutes * 60_000,
-        maxAuditsPerHour: () => getConfig().sentinelMaxAuditsPerHour,
-        maxNoticesPerHour: () => getConfig().sentinelMaxNoticesPerHour,
-        contextChars: () => getConfig().sentinelContextChars,
-        progressHeartbeatMs: () => getConfig().progressHeartbeatMinutes * 60_000,
-        progressStallMs: () => getConfig().progressStallMinutes * 60_000,
-        progressCooldownMs: () => getConfig().progressCooldownMinutes * 60_000,
-        progressSourceNotice: () => getConfig().progressSourceNotice,
-      })
-    } catch (error) {
-      warn(`orchestrator: 哨兵运行时初始化失败，已降级关闭：${errorMessageOf(error)}`)
-    }
-  }
-  if (ctx.on !== undefined) {
-    ctx.on('loader/volatile-update', () => { getConfig(); syncSentinel() })
-  }
+  const getConfig = (): KernelConfig => parseConfig(rawConfig, warn)
+  getConfig()
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，写域后检未注册（受管子代理的工具调用不会被拦截）')
   } else {
@@ -304,5 +216,4 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   }
   ctx.tools.register(createOrchModeTool(getConfig, ctx))
   ctx.tools.register(createActiveBranchesTool(ctx))
-  syncSentinel()
 }

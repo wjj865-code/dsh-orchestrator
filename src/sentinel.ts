@@ -1,4 +1,4 @@
-// 根插件内的只读审视运行时：周期找到期目标 → 独立无工具哨兵 → 严格校验 → 策略/去重 → 持久化判定 → followup。
+// 独立哨兵插件装配的只读审视运行时：周期找到期目标 → 独立无工具哨兵 → 严格校验 → 策略/去重 → 持久化判定 → followup。
 // 提醒只是给协调者的建议，不改任务状态、证据、代码或 git；所有失败按退避吞掉，不让插件崩溃。
 import { randomBytes, randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
@@ -18,8 +18,11 @@ import {
   type BuiltSentinelPacket, type SentinelFinding,
 } from './sentinel-protocol.ts'
 import {
-  defaultHeartbeatState, latestBindingsByTarget, readSentinelBindings, readSentinelStore, readSessionEvents, sentinelBindingsPath, sentinelStorePath, writeSentinelReport, writeSentinelStore,
-  type SentinelBinding, type SentinelHeartbeatState, type SentinelStore, type SentinelTargetState,
+  latestBindingsByTarget, readSentinelBindings, readSessionEvents, sentinelBindingsPath, type SentinelBinding,
+} from './dispatch-ledger.ts'
+import {
+  defaultHeartbeatState, readSentinelStore, sentinelStorePath, writeSentinelReport, writeSentinelStore,
+  type SentinelHeartbeatState, type SentinelStore, type SentinelTargetState,
 } from './sentinel-state.ts'
 import { findStateRoot, peekStateAt, stateFileForRoot } from './state.ts'
 

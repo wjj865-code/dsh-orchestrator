@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  appendSentinelBinding, dispatchWatermarkFromEvents, latestBindingsByTarget, readSentinelBindings, readSentinelStore, sentinelBindingsPath, sentinelStorePath, writeSentinelReport, writeSentinelStore,
-} from '../../src/sentinel-state.ts'
+  appendSentinelBinding, dispatchWatermarkFromEvents, latestBindingsByTarget, readSentinelBindings, sentinelBindingsPath,
+} from '../../src/dispatch-ledger.ts'
+import { readSentinelStore, sentinelStorePath, writeSentinelReport, writeSentinelStore } from '../../src/sentinel-state.ts'
 import { defaultState, peekStateAt, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import { tempDir } from '../helpers.ts'
 

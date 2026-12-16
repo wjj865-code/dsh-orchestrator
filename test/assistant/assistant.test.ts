@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { apply } from '../../src/assistant.ts'
 import { renderReportInstruction, selectMessageTemplate } from '../../src/communication.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { readSentinelBindings, sentinelBindingsPath } from '../../src/sentinel-state.ts'
+import { readSentinelBindings, sentinelBindingsPath } from '../../src/dispatch-ledger.ts'
 import { tempDir } from '../helpers.ts'
 
 const previousAssistantDshHome = process.env.DSH_HOME

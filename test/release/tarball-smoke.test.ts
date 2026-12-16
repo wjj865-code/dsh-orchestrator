@@ -28,7 +28,7 @@ interface Unpacked {
 
 /** `files` 白名单下必须真实出现在 tarball 里的路径（`.dsh-package-root` 是 workspace 源码态根标记）。 */
 const REQUIRED_PACKED = [
-  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js', 'lib/src/report-writer.js', 'lib/src/report-write.js',
+  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js', 'lib/src/report-writer.js', 'lib/src/report-write.js', 'lib/src/sentinel-plugin.js', 'lib/src/dispatch-ledger.js',
   'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
   'skills/coordinator/orch-plan/SKILL.md', 'skills/coordinator/orch-memory/SKILL.md', 'skills/planner/plan-protocol/SKILL.md',
   'skills/worker/executor-protocol/SKILL.md', 'skills/worker/refactor/SKILL.md',
@@ -78,12 +78,12 @@ test('tarball 必备资产齐全（`files` 白名单真正生效）', () => {
   assert.ok(!unpacked.paths.has('index.ts'), '旧入口 index.ts 不应再随包发布')
 })
 
-test('`exports`/`main` 目标都在 tarball 里，且 12 个键不变', () => {
+test('`exports`/`main` 目标都在 tarball 里，且 13 个键不变', () => {
   const pkg = unpacked.pkg
   assert.equal(pkg.main, './lib/src/index.js')
   const exportsField = pkg.exports as Record<string, unknown>
   assert.deepEqual(Object.keys(exportsField).sort(), [
-    '.', './assistant', './auto-memory', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './report-write', './sentinel-surface',
+    '.', './assistant', './auto-memory', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './report-write', './sentinel', './sentinel-surface',
   ])
   for (const [key, target] of Object.entries(exportsField)) {
     if (key === './locale/*.json') {
@@ -150,6 +150,13 @@ test('安装态入口 / preset-tools 都可加载，内核只注入 tools + syst
   const cabin = await load('lib/src/cabin.js')
   assert.equal(typeof cabin.apply, 'function')
   assert.deepEqual(cabin.inject, ['workspaceRegistry'])
+  const sentinel = await load('lib/src/sentinel-plugin.js')
+  assert.equal(typeof sentinel.apply, 'function'); assert.equal(sentinel.name, 'dsh-orchestrator-sentinel')
+  assert.deepEqual(sentinel.inject, [])
+  const sentinelConfig = sentinel.Config as { dict: Record<string, { meta?: { default?: unknown } }> }
+  assert.equal(Object.keys(sentinelConfig.dict).length, 14)
+  assert.equal(sentinelConfig.dict.sentinel?.meta?.default, false)
+  assert.equal(sentinelConfig.dict.progressHeartbeat?.meta?.default, true)
 })
 
 test('随包技能目录非空、源码子树不残留旧运行时', () => {

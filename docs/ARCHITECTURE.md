@@ -40,7 +40,8 @@ v1 只保留「官方插件做不了的编排正确性」这一层：
 
 ```text
 dsh-orchestrator-bundle (cordis:group)
-├─ orchestrator              package root，即 src/index.ts（唯一入口）
+├─ orchestrator              package root，即 src/index.ts（内核：写域后检/状态卡/门禁/看门狗）
+├─ orch-sentinel-runtime     独立轻量哨兵插件：src/sentinel-plugin.ts（自有 14 键 Config 与运行时生命周期）
 ├─ orch-worktree-service     官方 worktree 服务（宿主已有同名行时 disabled），目录 .agents/worktrees
 ├─ orch-auto-memory          自动记忆（宿主已有行或模块不可解析时 disabled）
 ├─ orch-cabin                指挥舱工作区：启动时建目录并登记
@@ -75,14 +76,15 @@ dsh-orchestrator-bundle (cordis:group)
 
 「指挥舱」是固定的全局工作区：`src/cabin.ts` 在插件启动时 `mkdir` `$DSH_HOME/state/orchestrator/workspace`（默认 `~/.dsh/state/orchestrator/workspace`），再 `resolveByPath` / `create(path, '指挥舱')` 幂等登记。失败只 `warn`，下次启动重试。
 
-左栏「主会话」是客户端入口：`client/src` 由 vite 打成 `dist/client.js`（classic script，React 由宿主平台模块表提供），注册 `main` 面板与 `sidebar.panellist`。点击后优先打开 `localStorage['dsh-orch.main-session.v2']` 记录的助理会话；打开失败（已删/归档）时按标题（兜底按路径后缀）在 `workspaces` 列表里找到指挥舱，用 `sessions.create({ workspaceId, agentPreset: 'orch-assistant' })` 重建，会话归属指挥舱；指挥舱未就绪时返回重试提示。服务端不提供额外 HTTP 路由。客户端还注册 `turnTail` 状态 chip（会话级五态）与 `settings.section`「智能编排」设置页：看门狗、独立哨兵、进度心跳三组共 17 个可编辑字段（`protectDefaultBranch` 仍在 YAML）；保存校验有限正数/正整数，只提交改动字段，「恢复默认」暂存后以 `unset` 回落默认，全部经宿主 config editor 写入并随 volatile 热更新生效，见 `client/src/` 与[配置参考](CONFIG.md#保存与生效)。
+左栏「主会话」是客户端入口：`client/src` 由 vite 打成 `dist/client.js`（classic script，React 由宿主平台模块表提供），注册 `main` 面板与 `sidebar.panellist`。点击后优先打开 `localStorage['dsh-orch.main-session.v2']` 记录的助理会话；打开失败（已删/归档）时按标题（兜底按路径后缀）在 `workspaces` 列表里找到指挥舱，用 `sessions.create({ workspaceId, agentPreset: 'orch-assistant' })` 重建，会话归属指挥舱；指挥舱未就绪时返回重试提示。服务端不提供额外 HTTP 路由。客户端还注册 `turnTail` 状态 chip（会话级五态）与 `settings.section`「智能编排」设置页：仍显示三组共 17 个可编辑字段，但按 configForms entryId 拆成两张独立表单——`orchestrator` 只管看门狗 3 键，独立行 `orch-sentinel-runtime` 管哨兵 9 键与心跳 5 键（`protectDefaultBranch` 仍在 YAML）；每表只接受自己 owner 的完整键集，各自校验有限正数/正整数、各自保 draft/revision、只提交本行改动字段，「恢复默认」只对本表所属行暂存并以 `unset` 回落默认，全部经宿主 config editor 写入并随 volatile 热更新生效，见 `client/src/` 与[配置参考](CONFIG.md#保存与生效)。
 
 ## 内核模块
 | 文件 | 职责 | 依赖 |
 |---|---|---|
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
-| `src/index.ts` | `apply()`：解析配置、注册执行后写域后检、状态卡、看门狗、`orch_mode`、`workspace_active_branches`，按配置启停共享哨兵/心跳运行时 | 其余内核模块、zod、worktree、auto-memory |
-| `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者/探索者/执行者会话并投递首条任务；`isolation` 可用于新建协调者或执行者（协调者前置块、执行者既有中置块） | `tools` / `sessionController` / `workspaceRegistry`、zod |
+| `src/index.ts` | 根 `apply()`：只解析 `protectDefaultBranch` 与看门狗 3 键，注册执行后写域后检、状态卡、看门狗、`orch_mode`、`workspace_active_branches`，不再持有哨兵/心跳运行时 | 其余内核模块、zod、worktree、auto-memory |
+| `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者/探索者/执行者会话并投递首条任务；`isolation` 可用于新建协调者或执行者（协调者前置块、执行者既有中置块）；成功派发后只经中性派发账本记账，不引用哨兵模块 | `tools` / `sessionController` / `workspaceRegistry`、zod、dispatch-ledger |
+| `src/sentinel-plugin.ts` / `src/dispatch-ledger.ts` / `src/volatile-config.ts` | 独立轻量插件入口（`dsh-orchestrator-sentinel`，`inject: []`）：自有 14 键 Config/zod/默认回落、volatile 热更新启停、旧 `orchestrator.config` 兼容回落与经宿主 `configEditor` 的两步迁移；派发侧中性账本（助理写、哨兵只读，沿用 `sentinel-bindings.jsonl`）；两个入口共用的 volatile 快照解包 | zod/schemastery、`ctx.get` 可选宿主服务、`node:fs` |
 | `src/worktree.ts` | 根作用域只读工具 `workspace_active_branches`：近 N 日本地分支发现、窗口/排序/截断与 linked worktree 标记 | `node:child_process` / `node:fs`、zod、context、guards |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema（写域、证据、违规）、`findRepoRoot` / `findStateRoot`（按当前检出根）/ `isLinkedWorktreeRoot`、原子读写、损坏恢复 | `node:fs`、zod |
@@ -90,7 +92,7 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/gitignore.ts` | 全局 git ignore ensure：按 `core.excludesfile`/XDG 解析、只追加缺失规则、保留原格式、同进程单飞；失败显式抛出 | `node:child_process` / `node:fs` / `node:os` / `node:path` |
 | `src/prompt.ts` | 状态卡 provider（阶段 / 写域 / 证据 / 角色护栏），按 `workingDirectory` 投影读当前 W 状态 | `context`、state、guards |
 | `src/watchdog.ts` | 汇报超时提醒：`subagent/start` 建档、`subagent/end` 销档，定时巡检后向协调者 `followup` | `agents`、state 无关、`timer` |
-| `src/sentinel.ts` / `src/sentinel-state.ts` / `src/sentinel-protocol.ts` / `src/sentinel-policy.ts` | 独立哨兵与共享进度心跳运行：定时单飞、派发关联账本与私有状态、原始日志数据包与严格 JSON 协议、门槛/冷却/限频/退避；哨兵子代理不计入看门狗 | `agents` / `sessionQuery` / `agentPresets` / `subagents`（运行时 `ctx.get`，缺失 warn 降级）、`node:fs` / `node:crypto`、zod |
+| `src/sentinel.ts` / `src/sentinel-state.ts` / `src/sentinel-protocol.ts` / `src/sentinel-policy.ts` | 独立哨兵与共享进度心跳运行时核心（由 `sentinel-plugin.ts` 装配）：定时单飞、只读派发账本与私有状态、原始日志数据包与严格 JSON 协议、门槛/冷却/限频/退避；哨兵子代理不计入看门狗；模块原位保留、账本/状态/报告格式与路径不变 | `agents` / `sessionQuery` / `agentPresets` / `subagents`（运行时 `ctx.get`，缺失 warn 降级）、`node:fs` / `node:crypto`、zod |
 | `src/progress-watch.ts` | 进度心跳纯逻辑：确认进展/成功对外汇报/运行迹象提取、阶段与卡点判定、冷却上限、四字段提醒/报告/可选源提示 | `sentinel-state`（无 IO） |
 | `src/sentinel-surface.ts` | `orch-sentinel` 预设内的空工具面：在预设 scope 执行 `tools.restrict({ allow: [] })`，不注册自有工具 | 预设 scope `tools` |
 | `src/agents.ts` | 宿主 `agents` 服务与 `subagent/*` 载荷的通用反查（`agentById` / `parentSessionIdOf`） | 无（duck-typing） |
@@ -151,7 +153,7 @@ dsh-orchestrator-bundle (cordis:group)
 表项存在 ⟺ 该子代理本次激活尚未结束：`subagent/end`（子代理结束/最终答复）是唯一的「已汇报」边，收到即删表项。定时器按 `idleWatchdogIntervalMinutes` 巡检，激活满 `idleWatchdogMinutes` 且未提醒过的表项，向父会话 `followup` 一条 `orchestrator-watchdog` 来源的 user 消息；每次激活最多一条。`agent/assistant-stream`、`tools/result`、`agent/status` 等活动事件不再参与判定。看门狗不取消子代理、不改 Team 板或 `.dsh-orch/state.json`。
 
 ## 独立哨兵审视（默认关闭）
-`src/sentinel.ts` 的共享运行时仅在 `sentinel || progressHeartbeat` 且事件服务可用时创建（`src/index.ts`）；构造不立即扫描，首个 tick 在 `sentinelIntervalMinutes` 后，单飞，关闭/卸载取消在飞。助理新建/复用并成功投递协调者后把 `{ sourceSessionId, targetSessionId, dispatchedAt, targetSeqAtDispatch }` 追加到 `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl`，只取每个目标的最后一条绑定。哨兵审视只在 `sentinel=true` 时进入：目标须仍是精确 live 的 `orch-coordinator`、有 followup、所在检出根 `.dsh-orch/state.json` 只读窥视为 `active`；经 `subagents.startActivation({ provider:'spawn', agentPreset:'orch-sentinel', label:'sentinel', parent, prompt, delivery:'caller', signal })` 启动零工具子代理，仅接受 `stopReason='completed'` 的 `result.output` 文本。首次受 `sentinelMinAgeMinutes`；之后有新增进展须满 `sentinelRecheckMinutes`；无进展静默满 `sentinelStallMinutes` 才允许一次停滞审视；失败/解析失败/超时/投递失败按 15→30→60 分钟退避封顶，`sentinelMaxAuditsPerHour` 限制全局滚动小时真实模型调用数。结果回来须重验目标、当前 preset、最新绑定、来源目标版本 `goalRevision` 与 active，过期/取消/超时结果丢弃。
+独立入口 `src/sentinel-plugin.ts`（bundle 行 `orch-sentinel-runtime`）的 `apply` 承载共享运行时生命周期：仅在 `sentinel || progressHeartbeat` 且事件服务可用时创建 `src/sentinel.ts` 的运行时；构造不立即扫描，首个 tick 在 `sentinelIntervalMinutes` 后，单飞，关闭/卸载取消在飞，volatile 热更新即时启停，事件服务缺失 warn 降级不创建。配置优先级为新行显式键 > 旧 `orchestrator.config` 同名键 > 默认值；宿主有 `configEditor` 时启动后经 `editRow` 先写新行（保留未知键）再清旧行同名键，失败只 warn 且兼容回落继续生效，无 `configEditor` 只告警不写盘。助理新建/复用并成功投递协调者后经派发侧中性模块 `src/dispatch-ledger.ts` 把 `{ sourceSessionId, targetSessionId, dispatchedAt, targetSeqAtDispatch }` 追加到 `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl`，哨兵插件只读、只取每个目标的最后一条绑定；文件格式与路径不变。哨兵审视只在 `sentinel=true` 时进入：目标须仍是精确 live 的 `orch-coordinator`、有 followup、所在检出根 `.dsh-orch/state.json` 只读窥视为 `active`；经 `subagents.startActivation({ provider:'spawn', agentPreset:'orch-sentinel', label:'sentinel', parent, prompt, delivery:'caller', signal })` 启动零工具子代理，仅接受 `stopReason='completed'` 的 `result.output` 文本。首次受 `sentinelMinAgeMinutes`；之后有新增进展须满 `sentinelRecheckMinutes`；无进展静默满 `sentinelStallMinutes` 才允许一次停滞审视；失败/解析失败/超时/投递失败按 15→30→60 分钟退避封顶，`sentinelMaxAuditsPerHour` 限制全局滚动小时真实模型调用数。结果回来须重验目标、当前 preset、最新绑定、来源目标版本 `goalRevision` 与 active，过期/取消/超时结果丢弃。
 数据包 `buildSentinelPacket` 由来源真人 `user/message`、交接任务、目标进展与遥测组成，只带截断文本与方括号引用编号 `goal:S…` / `handoff:T…` / `progress:T…` / `telemetry:…`，总长受 `sentinelContextChars` 约束；reasoning、流式碎片与成功大输出不进包。`parseSentinelOutput` 严格校验单个 JSON 对象（只容忍单层代码围栏），未知字段、越界引用、超长等拒绝；每条 finding 为 `{ category: instruction|route|drift, severity: low|medium|high, confidence: 0..1, summary≤400, evidence 1..6, suggestion≤300 }`，最多 3 条。`selectNotice` 只让 `confidence>=0.75` 且 medium/high 合格，high 优先再置信度，每次最多选一条；同目标版本同类别在 `sentinelDuplicateMinutes` 内冷却，精确指纹（目标+版本+类别+证据集合）去重，每目标滚动小时受 `sentinelMaxNoticesPerHour` 限制。投递时先独占写 `.dsh-orch/reports/sentinel-*.md` 并把判定/指纹/窗口落盘，再向协调者 `followup` 一条 `source.kind='orchestrator-sentinel'`、`form='notice'` 的四字段只读建议（非命令；followup 失败回滚判定并删除报告）。哨兵子代理不进入看门狗、受管写域集合或协调者/助理白名单。
 
 ## 进度心跳（默认开启，纯本地）
@@ -202,7 +204,7 @@ dsh-orchestrator-bundle (cordis:group)
 
 ## 失败与降级
 
-- `ctx.on`（事件服务）不可用：warn，执行后写域后检、导航守卫/ensure 流水线与看门狗都不注册，受管子代理的越界不会被拦截，协调者二次 enter/active exit 与 enter 前 ensure 也不在 Hook 层执行；`orch_mode` 仍可注册（写动作门禁与 ensure 仍在工具内），`complete` 会因无证据而拒绝。
+- `ctx.on`（事件服务）不可用：根 warn，执行后写域后检、导航守卫/ensure 流水线与看门狗都不注册，受管子代理的越界不会被拦截，协调者二次 enter/active exit 与 enter 前 ensure 也不在 Hook 层执行；`orch_mode` 仍可注册（写动作门禁与 ensure 仍在工具内），`complete` 会因无证据而拒绝。独立哨兵插件在开关启用但缺 `ctx.on` 时同样 warn 并保持不创建运行时（两开关都关时不告警）；运行时初始化抛错只 warn 降级，不阻塞根插件或宿主工具链。
 - `systemPrompt` 不可用：warn，状态卡不注入。
 - 状态文件损坏：改名留证并回落默认值，工具不报错。
 - 后检内部异常：快照或状态提交失败一律按 `ORCH_POSTCHECK_UNAVAILABLE` fail-closed；只有审计日志追加失败与 `logger.warn` 本身被吞掉，不改变工具结果。
@@ -211,5 +213,5 @@ dsh-orchestrator-bundle (cordis:group)
 ## 官方依赖的加载与降级
 
 - 共享宿主服务在根作用域补位，不加 `isolate`；用户已装同名插件时跳过本插件的行：`orch-worktree-service` 用 `ctx.loader.entries()` 在组合阶段判断（不能查 `ctx.get('worktrees')`：同级行并发激活，服务可能尚未注册）；`orch-auto-memory` 用「已有行跳过 + `createRequire(baseUrl)` 可解析才启用」，缺失时本插件照常加载，只在状态卡提示记忆未启用（`src/auto-memory.ts`）。`orch-auto-memory` 激活时若发现任一记忆工具已被其他插件注册，薄包装入口会回滚本次已注册工具并跳过整个插件（零工具、零面板路由、零监听），不做逐工具降级（`src/auto-memory-plugin.ts`）。
-- 硬依赖进 `inject`（根 `tools` / `systemPrompt`；助理 `tools` / `sessionController` / `workspaceRegistry`；指挥舱 `workspaceRegistry`；agent-team 等官方预设）；可选增强走 `ctx.get`：`agents`、`workingDirectory`、`permissionPresets`、`workspaceRegistry`（`workspace_active_branches` 按 id 查询时可选）、`loader` 缺失或失败按模块降级/报错，但插件不崩。
+- 硬依赖进 `inject`（根 `tools` / `systemPrompt`；独立哨兵插件 `inject: []`，不把可选服务写成硬依赖；助理 `tools` / `sessionController` / `workspaceRegistry`；指挥舱 `workspaceRegistry`；agent-team 等官方预设）；可选增强走 `ctx.get`：`agents`、`workingDirectory`、`permissionPresets`、`workspaceRegistry`（`workspace_active_branches` 按 id 查询时可选）、哨兵运行时的 `subagents`/`sessionQuery`/`agentPresets`、迁移用的 `configEditor`；`loader` 缺失或失败按模块降级/报错，但插件不崩。
 - `!!js` 求值、重复 service、预设内 `isolate`、手动排障与测试覆盖见 [DSH-BUILTINS 的依赖与加载](DSH-BUILTINS.md#依赖与加载)。

@@ -36,6 +36,14 @@
     {
       "label": "cordis id",
       "reason": "新增 report-write 预设内插件行 id，仅在 orch-explorer/orch-planner/orch-verifier 预设下注册 orch_write_report"
+    },
+    {
+      "label": "cordis 插件名",
+      "reason": "哨兵/进度心跳运行时从根入口拆为同包独立轻量插件入口 @wjj865-code/dsh-orchestrator/sentinel（自有 Config 与生命周期）；package exports 同步新增 ./sentinel"
+    },
+    {
+      "label": "cordis id",
+      "reason": "bundle 内新增独立运行时行 orch-sentinel-runtime，与 orchestrator 并列承载哨兵/心跳热更新；orch-sentinel 预设与空工具面仍归根包"
     }
   ]
 }

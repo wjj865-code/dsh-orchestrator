@@ -1,13 +1,10 @@
-// 设置页「智能编排」：看门狗、独立哨兵、进度心跳共 17 键；读写全部走宿主 configForms，不直接碰 profile patch。
+// 设置页「智能编排」：按配置所属插件行渲染两个独立表单——orchestrator 管看门狗 3 键，orch-sentinel-runtime 管哨兵 9 键与心跳 5 键。
+// 每张表单各自读取快照、校验草稿、保存与恢复默认，全部经宿主 configForms，不跨行合并提交，也不直接碰 profile patch。
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '../types.ts'
-import { DEFAULT_FIELDS } from './defaults.ts'
-import {
-  EDITABLE_KEYS, draftOf, isConflict, messageOf, parseDraft, readFields, saveOps,
-} from './model.ts'
-import type {
-  BooleanKey, DecimalKey, DraftErrors, IntegerKey, SettingsDraft, SettingsKey,
-} from './model.ts'
+import { DEFAULT_SENTINEL_FIELDS, DEFAULT_WATCHDOG_FIELDS } from './defaults.ts'
+import { isConflict, messageOf, SENTINEL_MODEL, WATCHDOG_MODEL } from './model.ts'
+import type { DraftErrors, DraftOf, FieldValue, FormModel, SentinelFields, WatchdogFields } from './model.ts'
 
 const CSS = `
 .orch-settings{display:flex;flex-direction:column;gap:16px;padding:24px 28px 32px;max-width:720px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}
@@ -53,31 +50,29 @@ const CSS = `
 @media (prefers-reduced-motion:reduce){.orch-settings *{transition:none}}
 `
 
-interface SwitchFieldMeta {
-  readonly kind: 'switch'
-  readonly key: BooleanKey
-  readonly label: string
-  readonly hint: string
-}
+type FieldMeta<F> =
+  | {
+    readonly kind: 'switch'
+    readonly key: keyof F & string
+    readonly label: string
+    readonly hint: string
+  }
+  | {
+    readonly kind: 'decimal' | 'integer'
+    readonly key: keyof F & string
+    readonly label: string
+    readonly hint: string
+    readonly unit: string
+  }
 
-interface NumberFieldMeta {
-  readonly kind: 'decimal' | 'integer'
-  readonly key: DecimalKey | IntegerKey
-  readonly label: string
-  readonly hint: string
-  readonly unit: string
-}
-
-type FieldMeta = SwitchFieldMeta | NumberFieldMeta
-
-interface GroupMeta {
+interface GroupMeta<F> {
   readonly id: string
   readonly title: string
   readonly description: string
-  readonly fields: readonly FieldMeta[]
+  readonly fields: readonly FieldMeta<F>[]
 }
 
-const GROUPS: readonly GroupMeta[] = [
+const WATCHDOG_GROUPS: readonly GroupMeta<WatchdogFields>[] = [
   {
     id: 'watchdog',
     title: '看门狗',
@@ -97,6 +92,9 @@ const GROUPS: readonly GroupMeta[] = [
       },
     ],
   },
+]
+
+const SENTINEL_GROUPS: readonly GroupMeta<SentinelFields>[] = [
   {
     id: 'sentinel',
     title: '独立哨兵',
@@ -169,35 +167,43 @@ const GROUPS: readonly GroupMeta[] = [
   },
 ]
 
-export interface WatchdogSettingsProps {
+interface SettingsFormProps<F extends Record<string, FieldValue>> {
   readonly form: ConfigForm<unknown>
+  readonly model: FormModel<F>
+  readonly defaults: F
+  readonly groups: readonly GroupMeta<F>[]
+  readonly scopeName: string
+  readonly unavailableText: string
+  readonly emptyText: string
 }
 
-interface EditState {
+interface EditState<F extends Record<string, FieldValue>> {
   readonly revision: number | undefined
-  readonly draft: SettingsDraft
-  readonly resetKeys: readonly SettingsKey[]
+  readonly draft: DraftOf<F>
+  readonly resetKeys: readonly (keyof F & string)[]
 }
 
-const inputId = (key: SettingsKey): string => `orch-setting-${key}`
+const inputId = (key: string): string => `orch-setting-${key}`
 
-export function WatchdogSettings({ form }: WatchdogSettingsProps) {
+function SettingsForm<F extends Record<string, FieldValue>>({
+  form, model, defaults, groups, scopeName, unavailableText, emptyText,
+}: SettingsFormProps<F>) {
   const subscribe = useCallback((onChange: () => void) => form.subscribe(onChange), [form])
   const snapshot = useSyncExternalStore(subscribe, () => form.getSnapshot())
-  const fields = readFields(snapshot.value)
-  const [edit, setEdit] = useState<EditState>()
+  const fields = model.readFields(snapshot.value)
+  const [edit, setEdit] = useState<EditState<F>>()
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string>()
   const [noticeFailed, setNoticeFailed] = useState(false)
 
-  const draft = edit?.draft ?? (fields === undefined ? undefined : draftOf(fields))
-  const values = draft ?? draftOf(DEFAULT_FIELDS)
+  const draft = edit?.draft ?? (fields === undefined ? undefined : model.draftOf(fields))
+  const values: DraftOf<F> = draft ?? model.draftOf(defaults)
   const resetKeys = edit?.resetKeys ?? []
-  const parsed = draft === undefined ? undefined : parseDraft(draft)
-  const errors: DraftErrors = parsed !== undefined && !parsed.ok ? parsed.errors : {}
+  const parsed = draft === undefined ? undefined : model.parseDraft(draft)
+  const errors: DraftErrors<F> = parsed !== undefined && !parsed.ok ? parsed.errors : {}
   const invalidCount = Object.keys(errors).length
   const ops = fields !== undefined && draft !== undefined && parsed !== undefined && parsed.ok
-    ? saveOps(fields, draft, resetKeys)
+    ? model.saveOps(fields, draft, resetKeys)
     : []
   const dirty = invalidCount > 0 || ops.length > 0
   const revision = edit?.revision ?? snapshot.revision
@@ -205,14 +211,14 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
   const editable = ready && snapshot.writable && revision !== undefined && !saving
   const canSave = editable && dirty && invalidCount === 0
 
-  const update = <K extends SettingsKey>(key: K, value: SettingsDraft[K]): void => {
+  const update = (key: keyof F & string, value: boolean | string): void => {
     if (!editable) return
     setNotice(undefined)
     setEdit((previous) => {
       const current = previous?.draft ?? values
       return {
         revision: previous?.revision ?? snapshot.revision,
-        draft: { ...current, [key]: value } as SettingsDraft,
+        draft: { ...current, [key]: value } as DraftOf<F>,
         resetKeys: (previous?.resetKeys ?? []).filter(item => item !== key),
       }
     })
@@ -223,8 +229,8 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
     setNotice(undefined)
     setEdit(previous => ({
       revision: previous?.revision ?? snapshot.revision,
-      draft: draftOf(DEFAULT_FIELDS),
-      resetKeys: EDITABLE_KEYS,
+      draft: model.draftOf(defaults),
+      resetKeys: model.editableKeys,
     }))
   }
 
@@ -255,11 +261,12 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
     }
   }
 
-  const renderField = (field: FieldMeta) => {
+  const renderField = (field: FieldMeta<F>) => {
     const id = inputId(field.key)
+    const raw = values[field.key]
     if (field.kind === 'switch') {
       const labelId = `${id}-label`
-      const checked = values[field.key]
+      const checked = Boolean(raw)
       return (
         <div className="orch-settings-field" key={field.key}>
           <div className="orch-settings-row">
@@ -299,7 +306,7 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
               type="number"
               inputMode={field.kind === 'decimal' ? 'decimal' : 'numeric'}
               step={field.kind === 'decimal' ? 'any' : '1'}
-              value={values[field.key]}
+              value={typeof raw === 'string' || typeof raw === 'number' ? raw : ''}
               disabled={!editable}
               aria-invalid={error === undefined ? undefined : true}
               aria-describedby={error === undefined ? undefined : `${id}-error`}
@@ -324,18 +331,15 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
   const statusFailed = noticeFailed || (notice === undefined && invalidCount > 0)
 
   return (
-    <div className="orch-settings">
-      <style>{CSS}</style>
+    <>
       {!ready ? (
         <section className="orch-settings-card orch-settings-stateCard">
           {snapshot.status === 'loading' ? <p className="orch-settings-state">正在读取宿主配置…</p> : null}
-          {snapshot.status === 'unavailable'
-            ? <p className="orch-settings-state">当前宿主没有暴露编排设置。启用插件并重载后再试。</p>
-            : null}
-          {snapshot.status === 'ready' ? <p className="orch-settings-state">暂无可编辑的编排配置。</p> : null}
+          {snapshot.status === 'unavailable' ? <p className="orch-settings-state">{unavailableText}</p> : null}
+          {snapshot.status === 'ready' ? <p className="orch-settings-state">{emptyText}</p> : null}
         </section>
       ) : null}
-      {ready ? GROUPS.map(group => {
+      {ready ? groups.map(group => {
         const titleId = `orch-settings-${group.id}-title`
         return (
           <section className="orch-settings-card" aria-labelledby={titleId} key={group.id}>
@@ -352,7 +356,7 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
       {snapshot.status === 'ready' && !snapshot.writable
         ? <p className="orch-settings-state">宿主当前为只读模式，设置不可修改。</p>
         : null}
-      <footer className="orch-settings-card orch-settings-foot">
+      <footer className="orch-settings-card orch-settings-foot" aria-label={`${scopeName}设置操作`}>
         <span
           className={statusFailed ? 'orch-settings-notice is-error' : 'orch-settings-notice'}
           role="status"
@@ -364,7 +368,8 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
             type="button"
             className="orch-settings-reset"
             disabled={!editable}
-            title="把全部字段暂存为默认值；保存时才用 unset 恢复宿主默认。"
+            title="把本组字段暂存为默认值；保存时才用 unset 恢复宿主默认。"
+            aria-label={`恢复默认${scopeName}设置`}
             onClick={stageDefaults}
           >
             恢复默认
@@ -373,12 +378,44 @@ export function WatchdogSettings({ form }: WatchdogSettingsProps) {
             type="button"
             className="orch-settings-save"
             disabled={!canSave}
+            aria-label={`保存${scopeName}设置`}
             onClick={() => { void save() }}
           >
             {saving ? '保存中…' : '保存'}
           </button>
         </span>
       </footer>
+    </>
+  )
+}
+
+export interface OrchestratorSettingsProps {
+  readonly watchdogForm: ConfigForm<unknown>
+  readonly sentinelForm: ConfigForm<unknown>
+}
+
+export function OrchestratorSettings({ watchdogForm, sentinelForm }: OrchestratorSettingsProps) {
+  return (
+    <div className="orch-settings">
+      <style>{CSS}</style>
+      <SettingsForm
+        form={watchdogForm}
+        model={WATCHDOG_MODEL}
+        defaults={DEFAULT_WATCHDOG_FIELDS}
+        groups={WATCHDOG_GROUPS}
+        scopeName="看门狗"
+        unavailableText="当前宿主没有暴露编排设置。启用插件并重载后再试。"
+        emptyText="暂无可编辑的编排配置。"
+      />
+      <SettingsForm
+        form={sentinelForm}
+        model={SENTINEL_MODEL}
+        defaults={DEFAULT_SENTINEL_FIELDS}
+        groups={SENTINEL_GROUPS}
+        scopeName="哨兵与心跳"
+        unavailableText="当前宿主没有暴露哨兵与心跳设置。启用或更新插件并重载后再试。"
+        emptyText="暂无可编辑的哨兵与心跳配置。"
+      />
     </div>
   )
 }

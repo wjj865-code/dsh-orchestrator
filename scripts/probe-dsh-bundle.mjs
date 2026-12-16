@@ -5,6 +5,7 @@
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：7 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier / orch-sentinel）全部就绪
+//      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 4 键（含 protectDefaultBranch）、orch-sentinel-runtime 14 键
 //      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell、无任务板/orch_mode
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
@@ -254,6 +255,31 @@ export function apply(ctx) {
         entryCount: allLoaderEntries.length,
         rootRows: allLoaderEntries.filter(entry => entry.parent?.ctx?.fiber?.entry === undefined).map(loaderEntrySnapshot),
         registryEntries: allLoaderEntries.filter(entry => String(entry.options?.name ?? '').includes('tool-registry') || String(entry.options?.id ?? '').includes('tool-registry')).map(loaderEntrySnapshot),
+      }
+      // 独立哨兵运行时：新行由 Loader 激活，设置面按插件归属拆成根 4 键（含只读 YAML 的 protectDefaultBranch）与新行 14 键。
+      const sentinelRuntimeRows = allLoaderEntries.filter(entry => entry.options?.name === '@wjj865-code/dsh-orchestrator/sentinel').map(loaderEntrySnapshot)
+      const sentinelRuntime = sentinelRuntimeRows.length === 1 ? sentinelRuntimeRows[0] : null
+      report.checks.sentinelRuntime = { rows: sentinelRuntimeRows }
+      if (sentinelRuntime === null || sentinelRuntime.localId !== 'orch-sentinel-runtime') report.errors.push('missing independent sentinel runtime row: ' + JSON.stringify(sentinelRuntimeRows))
+      else if (sentinelRuntime.fiberState !== 2) report.errors.push('sentinel runtime row is not active: ' + JSON.stringify(sentinelRuntime))
+      const settingsService = ctx.get('settings')
+      if (settingsService === undefined || typeof settingsService.describe !== 'function') {
+        report.errors.push('settings service unavailable for sentinel config form verification')
+      } else {
+        try {
+          const forms = settingsService.describe()
+          const rootForm = forms.find(form => form.ns === 'orchestrator')
+          const sentinelForm = forms.find(form => form.ns === 'orch-sentinel-runtime')
+          const rootFields = Object.keys(rootForm?.value ?? {}).sort()
+          const sentinelFields = Object.keys(sentinelForm?.value ?? {}).sort()
+          report.checks.settingsForms = { root: rootFields, sentinel: sentinelFields }
+          const expectedRoot = ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'protectDefaultBranch']
+          if (JSON.stringify(rootFields) !== JSON.stringify(expectedRoot)) report.errors.push('orchestrator settings form fields mismatch: ' + JSON.stringify(rootFields))
+          if (sentinelFields.length !== 14 || !sentinelFields.includes('sentinel') || !sentinelFields.includes('sentinelIntervalMinutes') || !sentinelFields.includes('progressHeartbeat') || !sentinelFields.includes('progressSourceNotice')) report.errors.push('sentinel settings form fields mismatch: ' + JSON.stringify(sentinelFields))
+          if (sentinelFields.some(field => field.startsWith('idleWatchdog'))) report.errors.push('sentinel settings form leaked watchdog fields: ' + JSON.stringify(sentinelFields))
+        } catch (err) {
+          report.errors.push('settings describe failed: ' + String(err?.message ?? err).slice(0, 500))
+        }
       }
       // A. 检查 7 个静态 Preset 是否由 cordis:group 原子挂载
       step('A: listing presets')

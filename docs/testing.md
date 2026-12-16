@@ -25,7 +25,7 @@
 test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
 test/assistant/     assistant 工具、cabin
 test/client/        状态 chip 与设置页
-test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面
+test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面；独立入口/热更新/旧配置兼容迁移见 test/kernel/sentinel-plugin.test.ts
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
 test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
 test/release/       tarball 冒烟（打包后加载入口）
@@ -54,7 +54,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
-`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证：
+`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证（探针另查独立哨兵行 `orch-sentinel-runtime` 激活且宿主设置表单按 `orchestrator` 4 键 / 新行 14 键归属）：
 
 - 七个静态预设加载：第七个 `orch-sentinel` 工具表为空且无 `run_code`、无自有工具、不在协调者/助理白名单；除哨兵外六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。`--ptc-root --skip-build` overlay 同样验证六受限预设（含零工具哨兵）无原生 `run_code`、executor 原生 `run_code` 读写绑定调用成功、内置 `ptc` 正控制可见；隔离 probe 中 executor 的 `cua_run_code` 正控制实际返回 `UNKNOWN_TOOL`（环境无桌面 CUA runtime，environmentBlocked），不能据此声称 overlay 验证了该工具的执行能力。程序工具守卫的行为证据在 `test/kernel/program-tool-guard.test.ts`（六个受限预设直接调用 `run_code` 或 `cua_run_code` 返回 `ORCH_PROGRAM_TOOL_DENIED`、不执行 `next()`、无副作用；executor 的 `run_code` 与 `cua_run_code` 不被拒绝仅由该单测证明；非编排预设放行），probe overlay 另验证六受限预设的拒绝路径，不证明 executor `cua_run_code` 可执行。注意 dsh-cua 私有的 `cua_run_code` 经 agent-own scope include 注册，模型仍可见其 schema（真实桌面 request/header 五受限预设均含），预设 deny/restrict 遮不住；不能用工具表探测缺席推定它不可见，执行边界由该执行层守卫保证。
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
@@ -62,12 +62,12 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。
 
-输出 `checks.activeBranches` / `checks.sentinel` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
+输出 `checks.activeBranches` / `checks.sentinel` / `checks.sentinelRuntime` / `checks.settingsForms` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。独立插件入口/volatile 热更新启停/旧配置兼容与伪宿主 `configEditor` 两步迁移由 `test/kernel/sentinel-plugin.test.ts` 的真实 Cordis Loader 用例证明；真实桌面 configEditor 落盘与设置页交互仍需 web-test 复核。
 
 ## 5. web-test profile 验证哨兵与心跳
-- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 的 `orchestrator.config` 做下列临时覆盖并恢复。
-- 哨兵（默认关闭）：临时设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
-- 心跳（默认开启）：保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
+- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 做下列临时覆盖并恢复：哨兵 9 键与心跳 5 键写在新行 `orch-sentinel-runtime.config`（独立插件自有表单），旧 `orchestrator.config` 里的同名字段只用于升级兼容/迁移回归（确认启动后新行收到旧值、旧行同名键被清理、设置页两表各自显示 3/14 项且能各自保存/恢复默认）。
+- 哨兵（默认关闭）：临时在新行 `orch-sentinel-runtime.config` 设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
+- 心跳（默认开启）：在新行保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
 
 ## 6. 发布包冒烟
 

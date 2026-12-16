@@ -137,7 +137,7 @@ const loadKernel = async (repo: string, config: Record<string, unknown>) => {
   return { app, tools, id, entry, fiber, warnings, executeWrite, close }
 }
 
-test('入口契约：注册 orch_mode、workspace_active_branches、状态卡、写域后检两个 Hook、看门狗与默认本地进度心跳运行时', () => {
+test('入口契约：根只注册 orch_mode、workspace_active_branches、状态卡、写域后检两个 Hook 与看门狗，不再持有哨兵/心跳运行时', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
   const f = setup()
@@ -149,76 +149,32 @@ test('入口契约：注册 orch_mode、workspace_active_branches、状态卡、
   assert.equal(f.handlers.has('tools/result'), false)
   assert.equal(f.handlers.has('subagent/start'), true)
   assert.equal(f.handlers.has('subagent/end'), true)
-  assert.equal(f.cleanups.length, 2, '看门狗 + 默认启用的本地进度心跳运行时')
+  assert.equal(f.handlers.has('loader/volatile-update'), false, '根不再为哨兵监听热更新')
+  assert.equal(f.cleanups.length, 1, '只剩看门狗清理')
   assert.deepEqual(f.warnings, [])
 })
 
-test('kernelConfigSchema：默认保护主分支并启用看门狗，非法配置回落默认并 warn', () => {
-  assert.equal(kernelConfigSchema.parse({}).protectDefaultBranch, true)
-  assert.equal(kernelConfigSchema.parse({}).idleWatchdog, true)
-  assert.equal(kernelConfigSchema.parse({}).idleWatchdogMinutes, 15)
+test('kernelConfigSchema：根只保留主分支保护与看门狗三键，默认值不变，非法配置回落默认并 warn', () => {
+  const defaults = kernelConfigSchema.parse({})
+  assert.deepEqual(Object.keys(defaults).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'protectDefaultBranch'])
+  assert.equal(defaults.protectDefaultBranch, true)
+  assert.equal(defaults.idleWatchdog, true)
+  assert.equal(defaults.idleWatchdogMinutes, 15)
+  assert.equal(defaults.idleWatchdogIntervalMinutes, 5)
   assert.equal(kernelConfigSchema.parse({ protectDefaultBranch: false, idleWatchdog: false }).idleWatchdog, false)
   const f = setup()
   apply(asContext(f.ctx), { protectDefaultBranch: 'yes' })
   assert.match(f.warnings[0], /内核配置非法/)
 })
 
-test('kernelConfigSchema：哨兵默认关闭，九个配置键有缺省值；非法值回落默认并 warn', () => {
-  const defaults = kernelConfigSchema.parse({})
-  assert.equal(defaults.sentinel, false)
-  assert.equal(defaults.sentinelIntervalMinutes, 5)
-  assert.equal(defaults.sentinelMinAgeMinutes, 10)
-  assert.equal(defaults.sentinelRecheckMinutes, 15)
-  assert.equal(defaults.sentinelStallMinutes, 20)
-  assert.equal(defaults.sentinelDuplicateMinutes, 60)
-  assert.equal(defaults.sentinelMaxAuditsPerHour, 6)
-  assert.equal(defaults.sentinelMaxNoticesPerHour, 3)
-  assert.equal(defaults.sentinelContextChars, 16000)
-  assert.equal(defaults.progressHeartbeat, true)
-  assert.equal(defaults.progressHeartbeatMinutes, 10)
-  assert.equal(defaults.progressStallMinutes, 20)
-  assert.equal(defaults.progressCooldownMinutes, 15)
-  assert.equal(defaults.progressSourceNotice, false)
-  const configured = kernelConfigSchema.parse({
-    sentinel: true, sentinelIntervalMinutes: 0.5, sentinelMinAgeMinutes: 2, sentinelRecheckMinutes: 3,
-    sentinelStallMinutes: 4, sentinelDuplicateMinutes: 30, sentinelMaxAuditsPerHour: 2,
-    sentinelMaxNoticesPerHour: 1, sentinelContextChars: 2000,
-  })
-  assert.equal(configured.sentinel, true)
-  assert.equal(configured.sentinelContextChars, 2000)
-  const progress = kernelConfigSchema.parse({
-    progressHeartbeat: false, progressHeartbeatMinutes: 3, progressStallMinutes: 9,
-    progressCooldownMinutes: 7, progressSourceNotice: true,
-  })
-  assert.equal(progress.progressHeartbeat, false)
-  assert.equal(progress.progressHeartbeatMinutes, 3)
-  assert.equal(progress.progressStallMinutes, 9)
-  assert.equal(progress.progressCooldownMinutes, 7)
-  assert.equal(progress.progressSourceNotice, true)
+test('根不再解析哨兵/心跳键：旧行遗留的 14 键不创建运行时、不告警，也不影响根配置', () => {
   const f = setup()
-  apply(asContext(f.ctx), { sentinel: 'yes', sentinelIntervalMinutes: -1, progressHeartbeatMinutes: 0 })
-  assert.equal(f.warnings.some(message => message.includes('内核配置非法')), true)
-})
-
-test('运行时条件为哨兵或进度心跳：默认启用本地进度心跳、哨兵仍默认关闭；两者都关闭不注册，缺服务时启用也不抛且清理安全', () => {
-  const bothOff = setup()
-  apply(asContext(bothOff.ctx), { sentinel: false, progressHeartbeat: false })
-  assert.equal(bothOff.cleanups.length, 1, '两者都关闭时只有看门狗注册清理')
-  assert.deepEqual(bothOff.warnings, [])
-  for (const cleanup of bothOff.cleanups) cleanup()
-  const defaultOn = setup()
-  apply(asContext(defaultOn.ctx), {})
-  assert.equal(defaultOn.cleanups.length, 2, '默认 progressHeartbeat=true 注册共享运行时')
-  assert.deepEqual(defaultOn.warnings, [], '默认构造不补审、不立即告警')
-  for (const cleanup of defaultOn.cleanups) cleanup()
-  const enabled = setup()
-  const ctx = {
-    ...enabled.ctx,
-    get: () => undefined,
-  }
-  assert.doesNotThrow(() => apply(asContext(ctx), { sentinel: true, progressHeartbeat: true, progressSourceNotice: false }))
-  assert.equal(enabled.cleanups.length, 2, '共享运行时只注册一份清理')
-  assert.doesNotThrow(() => { for (const cleanup of enabled.cleanups) cleanup() })
+  apply(asContext(f.ctx), {
+    protectDefaultBranch: true, sentinel: true, sentinelIntervalMinutes: -1, progressHeartbeat: true, progressHeartbeatMinutes: 0,
+  })
+  assert.equal(f.cleanups.length, 1)
+  assert.deepEqual(f.warnings, [])
+  assert.equal(f.handlers.has('loader/volatile-update'), false)
 })
 
 test('真实 Loader：默认配置保护 main 分支，正小数与未知配置键被接受', async () => {
