@@ -21,7 +21,7 @@
 | `0.2.2-rc.2` | 历史 Web 全链路（0.55.x 重型运行时） | 声明下限；v1 未在本版复测全链路 |
 | `0.2.2-rc.5` | 历史 v1 本机真机：插件安装、静态预设加载、`orch_mode`、前置 guard、worktree E2E | v1 首个验收版本；本轮执行后写域后检未在 0.2.x 复测 |
 | `0.3.0-rc.1` | 类型声明基线；历史 probe 全绿（当时的前置 guard 实现） | 声明面基线，见下方契约差异 |
-| `0.3.0-rc.2` | 本机 Desktop 真机（2026-12-17）：当前 probe 覆盖七预设（含 `orch-sentinel` 空工具表、无 `run_code`、不在协调者/助理白名单）、只读三角色静态无写文件工具 + 平台 Shell、窄 deny 与协调者独挂 worktree 导航、六受限预设 native 根屏蔽 PTC `run_code` + 内置 `ptc` 正控制、可选 `--ptc-root` overlay 的 executor `run_code` 读写绑定、主仓 start 拒绝、临时 HOME 全局 ignore ensure、两协调者 worktree 状态隔离、违规审计、证据 stale 与 complete；真实桌面会话 request/header 复核五受限预设与 executor 均无原生 `run_code`，五个受限助手预设均可见 dsh-cua 的 `cua_run_code` 且被大量调用（agent-own scope include 注册，不是继承工具；工具面仍可见，直接调用由 `ORCH_PROGRAM_TOOL_DENIED` 执行层守卫拒绝）；哨兵/心跳运行时目前为行为单测，真实模型与 web-test 验证方法见 [testing](testing.md) | 当前真机基线 |
+| `0.3.0-rc.2` | 本机 Desktop 真机（2026-12-17）：当前 probe 覆盖七预设（含 `orch-sentinel` 空工具表、无 `run_code`、不在协调者/助理白名单）、只读三角色静态无写文件工具 + 平台 Shell、窄 deny 与协调者独挂 worktree 导航、六受限预设 native 根屏蔽 PTC `run_code` + 内置 `ptc` 正控制、可选 `--ptc-root` overlay 的 executor `run_code` 读写绑定、主仓 start 拒绝、临时 HOME 全局 ignore ensure、两协调者 worktree 状态隔离、违规审计、证据 stale 与 complete；真实桌面会话 request/header 复核五受限预设与 executor 均无原生 `run_code`，五个受限助手预设均可见 dsh-cua 的 `cua_run_code` 且被大量调用（agent-own scope include 注册，不是继承工具；工具面仍可见，直接调用由 `ORCH_PROGRAM_TOOL_DENIED` 执行层守卫拒绝）；哨兵/心跳运行时核心为行为单测，独立插件入口/volatile 热更新/旧配置兼容与模拟宿主 `configEditor` 迁移见 `test/kernel/sentinel-plugin.test.ts`（真实 Cordis Loader）；真实桌面 configEditor 落盘、真实模型审视与 web-test 验证方法见 [testing](testing.md) | 当前真机基线 |
 | `0.2.2-rc.3` / `rc.4` | 未单独复测 | 同 minor，按区间内声明，不承诺逐项验证 |
 
 ## 2.1 `0.3.0` 与 `0.2.x` 的宿主契约差异
@@ -44,7 +44,7 @@ pnpm run check:version
 pnpm run probe       # 真机 E2E：工具面/导航/主仓拒绝 → 临时全局 ignore → 协调者进入 W → 两 W 生命周期与隔离
 ```
 
-`probe` 用隔离的 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG 加载桌面安装包，创建临时会话与 worktree 并在结束时清理；任一步报错都视为基线不成立，先核对宿主版本与安装副本再改断言。它验证七个静态预设加载、`orch-sentinel` 工具表为空且不在协调者/助理白名单、根工具 `workspace_active_branches` 仅六个非哨兵预设可见且协调者真机调用返回含 `main` 的合法 JSON、只读三角色静态无 write/edit/apply_patch 但保留 read/glob/grep/Shell、executor 写文件工具与 worktree 工具齐全、协调者也挂 worktree 工具（其余角色不挂）、主仓 `orch_mode start` 被拒且零副作用、首次 enter 前临时全局 ignore 生效、协调者二次 enter 被导航守卫拒绝、两协调者各自 worktree 的 state/evidence/violations 与官方 Team 任务写域隔离（确定性 fixture 经宿主 `tools.execute`，不声称完整多会话模型调度已实跑）、直派 executor 可自行 enter/exit worktree、越界写 `ORCH_WRITE_VIOLATION` 不回滚、证据 stale 与 complete 拒绝/复验通过/退出。
+`probe` 用隔离的 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG 加载桌面安装包，创建临时会话与 worktree 并在结束时清理；任一步报错都视为基线不成立，先核对宿主版本与安装副本再改断言。它验证七个静态预设加载、`orch-sentinel` 工具表为空且不在协调者/助理白名单、独立哨兵行 `orch-sentinel-runtime` 激活且宿主表单为 `orchestrator` 5 键 / 新行 14 键、根工具 `workspace_active_branches` 仅六个非哨兵预设可见且协调者真机调用返回含 `main` 的合法 JSON、只读三角色静态无 write/edit/apply_patch 但保留 read/glob/grep/Shell、executor 写文件工具与 worktree 工具齐全、协调者也挂 worktree 工具（其余角色不挂）、主仓 `orch_mode start` 被拒且零副作用、首次 enter 前临时全局 ignore 生效、协调者二次 enter 被导航守卫拒绝、两协调者各自 worktree 的 state/evidence/violations 与官方 Team 任务写域隔离（确定性 fixture 经宿主 `tools.execute`，不声称完整多会话模型调度已实跑）、直派 executor 可自行 enter/exit worktree、越界写 `ORCH_WRITE_VIOLATION` 不回滚、证据 stale 与 complete 拒绝/复验通过/退出。
 
 ## 4. 宿主能力依赖
 
@@ -55,7 +55,7 @@ pnpm run probe       # 真机 E2E：工具面/导航/主仓拒绝 → 临时全�
 | `on`（事件）＋`tools/execute`、`tools/post-execute`、`subagent/start`、`subagent/end` | 执行后写域后检与证据/违规提交、协调者 worktree 导航守卫与任意角色 enter/create 前全局 ignore ensure、汇报超时看门狗 | `on` 不可用 warn，后检/导航守卫/ensure 流水线/看门狗不注册，越界不拦截，`complete` 因无证据拒绝 |
 | `sessionController`、`workspaceRegistry` | 助理建会话/投递、指挥舱 | 对应模块 `inject` 硬依赖，不激活 |
 | `permissionPresets`、`agents`、`workingDirectory`、`workspaceRegistry`、`loader` | 完整权限、父会话反查、目录投影、工作区解析、记忆探测 | 运行时 `ctx.get` 可选：`permissionPresets`/`workingDirectory`/`workspaceRegistry`/`loader` 缺失按模块 warn/降级；`agents` 对哨兵/心跳/看门狗缺失仍只 warn/降级，对 `assistant_create_coordinator` 的派发并发则是硬前提——运行时只读 `agents.list()`/`get()` 与 `Agent.status`、`session.header.origin`，服务或方法缺失、调用抛错、返回畸形一律 fail-closed 拒绝新建与唤醒空闲/冷复用，不退回无限制或账本计数，也不取消已有任务；现有其他路径的降级不变 |
-| `subagents.startActivation`、`sessionQuery.readSession`、`agentPresets.presetForSession` | 哨兵直启零工具子代理、读取原始会话日志、心跳与哨兵校验精确 live/当前 preset | 运行时 `ctx.get` 可选；哨兵缺任一项 warn 一次并降级跳过，不调用模型；心跳只需后两项与 `agents.get`，缺失同样 warn 一次并跳过；不抛错、不冷恢复、不写任务状态。当前硬验证基线为 0.3.0-rc.2，0.2.x 不做保证 |
+| `subagents.startActivation`、`sessionQuery.readSession`、`agentPresets.presetForSession`、`configEditor` | 哨兵直启零工具子代理、读取原始会话日志、心跳与哨兵校验精确 live/当前 preset；旧配置迁移 | 运行时 `ctx.get` 可选；哨兵缺任一项 warn 一次并降级跳过，不调用模型；心跳只需后两项与 `agents.get`，缺失同样 warn 一次并跳过；`configEditor` 缺失或 `editRow` 失败只 warn、兼容回落继续生效不写盘；不抛错、不冷恢复、不写任务状态。当前硬验证基线为 0.3.0-rc.2，0.2.x 不做保证 |
 | `dsh-auto-memory`（普通依赖包） | 跨会话记忆工具 | 随包 `dependencies` 安装；宿主已有行时跳过本插件补位行；模块缺失时补位行 disabled、状态卡提示；任一记忆工具与本行激活时已注册的同名全局工具冲突时回滚已注册工具并跳过整个插件安装 |
 | 官方插件（subagent、agent-team、worktree、skill、fs、shell、web、compaction） | 工具与能力 | 由 `cordis.patch.yml` 随包声明或条件补位（`agent-team` 仅按 id 覆盖宿主行 config）；宿主版本不符时按各自规则禁用，本插件没有第二套实现 |
 

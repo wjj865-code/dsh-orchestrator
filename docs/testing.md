@@ -27,7 +27,7 @@
 test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
 test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
-test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面
+test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面；独立入口/热更新/旧配置兼容迁移见 test/kernel/sentinel-plugin.test.ts
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
 test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
 test/release/       tarball 冒烟（打包后加载入口）
@@ -64,12 +64,12 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。派发并发（可选真机，尚未纳入自动 probe）：行为用例在 `test/assistant/assistant.test.ts` 覆盖默认 4 满额拒第 5 个新建、空闲/冷复用满额拒绝、running 续派放行、排除 caller/idle/subagent 而 `side`/`rewind` 计入、并发新建与唤醒不超卖、create/prompt 失败释放、成功不双占、`agents` 不可用 fail-closed、绑定 getter 热更新（降低不取消已有任务、恢复默认即时放行）；`test/client/watchdog-settings.test.ts` 与 `test/kernel/index.test.ts` 覆盖 18 项设置/19 键 Config、正整数校验、draft/dirty/unset 与非法配置回落。真机可在隔离 profile 临时设 `maxActiveTaskSessions: 2`，由主会话并发发起 3 个新派发，应仅 2 个 running 顶层会话、第 3 个返回满额普通文本且零新建/投递；向其中一个 running 续派应成功且不新建，等其真正 idle 后新建恢复；设置页热改上限后下一次派发按新值，降低不取消已有任务，「恢复默认」保存发 `unset`。
 
-输出 `checks.activeBranches` / `checks.sentinel` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项。
+输出 `checks.activeBranches` / `checks.sentinel` / `checks.sentinelRuntime` / `checks.settingsForms` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项。
 
 ## 5. web-test profile 验证哨兵与心跳
-- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 的 `orchestrator.config` 做下列临时覆盖并恢复。
-- 哨兵（默认关闭）：临时设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
-- 心跳（默认开启）：保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
+- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 做下列临时覆盖并恢复：哨兵 9 键与心跳 5 键写在新行 `orch-sentinel-runtime.config`（独立插件自有表单），旧 `orchestrator.config` 里的同名字段只用于升级兼容/迁移回归（确认启动后新行收到旧值、旧行同名键被清理、设置页两表各自显示 4/14 项且能各自保存/恢复默认）。
+- 哨兵（默认关闭）：临时在新行 `orch-sentinel-runtime.config` 设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
+- 心跳（默认开启）：在新行保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
 
 ## 6. 发布包冒烟
 

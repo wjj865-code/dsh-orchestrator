@@ -148,11 +148,11 @@ test('v1 bundle 拓扑：cordis:group 收口 7 个静态 preset 与内核', () =
   assert.equal(groups.length, 1, '必须有一个 dsh-orchestrator-bundle 组')
   const group = groups[0]
   assert.ok(group !== undefined)
-  // 组内直接子节点（config 下的 - id: 行）包含 1 个内核 + 1 个 worktree 服务 + 7 个 preset。
+  // 组内直接子节点（config 下的 - id: 行）包含 1 个内核 + 1 个独立哨兵运行时 + 1 个 worktree 服务 + 7 个 preset。
   const config = childOf(group, 'config')
   assert.ok(config !== undefined)
   const ids = config.children.flatMap(row => findOwnId(row))
-  for (const expected of ['orchestrator', 'orch-cabin', 'orch-worktree-service', 'orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset', 'orch-sentinel-preset']) {
+  for (const expected of ['orchestrator', 'orch-sentinel-runtime', 'orch-cabin', 'orch-worktree-service', 'orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset', 'orch-sentinel-preset']) {
     assert.ok(ids.includes(expected), `bundle 组缺少 ${expected}`)
   }
   // worktree 是根服务：宿主的 forge 等 bundle 已经注册时，本行必须跳过，否则重复注册会让
@@ -180,6 +180,20 @@ test('v1 bundle 拓扑：cordis:group 收口 7 个静态 preset 与内核', () =
   assert.ok(teamConfig !== undefined)
   const defaultEnabled = childOf(teamConfig, 'defaultEnabled')
   assert.ok(defaultEnabled !== undefined && defaultEnabled.text.endsWith('true'), 'agent-team.defaultEnabled 必须为 true')
+})
+
+test('独立哨兵运行时行：bundle 内恰一条 orch-sentinel-runtime，直属 bundle 组，加载本包 /sentinel 入口且无默认 config 覆盖', () => {
+  const rows = rowsWhereId('orch-sentinel-runtime')
+  assert.equal(rows.length, 1, '必须且只有一行 orch-sentinel-runtime')
+  const row = rows[0] as YamlRow
+  assert.equal(childOf(row, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/sentinel'", '哨兵运行时入口名不符')
+  assert.equal(childOf(row, 'config'), undefined, '默认不写 config，由独立插件 Config 默认值驱动')
+  const group = rowsWhereId('dsh-orchestrator-bundle')[0] as YamlRow
+  const directRows = childOf(group, 'config')?.children ?? []
+  assert.ok(directRows.some(item => findOwnId(item).includes('orch-sentinel-runtime')), '哨兵运行时必须是 bundle 组的直属行，才能与 orchestrator 行并列被 configForms 发现')
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports?: Record<string, string>; files?: string[] }
+  assert.equal(pkg.exports?.['./sentinel'], './lib/src/sentinel-plugin.js', 'package.json 必须导出哨兵独立插件入口')
+  assert.ok(pkg.files?.includes('lib/'), '编译后的 lib/src/sentinel-plugin.js 随 lib/ 进入发布包')
 })
 
 test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空工具面，不挂任何工具插件，且不在协调者/助理白名单', () => {

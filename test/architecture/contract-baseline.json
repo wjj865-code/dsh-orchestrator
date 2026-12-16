@@ -24,6 +24,7 @@
       "./package.json",
       "./preset-tools",
       "./report-write",
+      "./sentinel",
       "./sentinel-surface"
     ],
     "localeTargets": [
@@ -87,6 +88,12 @@
     ],
     "apply": true
   },
+  "sentinelPlugin": {
+    "name": "dsh-orchestrator-sentinel",
+    "inject": [],
+    "apply": true,
+    "configExport": "function"
+  },
   "cordis": {
     "pluginNames": [
       "@deepseek-ai/dsh-agent-instructions",
@@ -119,6 +126,7 @@
       "@wjj865-code/dsh-orchestrator/cabin",
       "@wjj865-code/dsh-orchestrator/preset-tools",
       "@wjj865-code/dsh-orchestrator/report-write",
+      "@wjj865-code/dsh-orchestrator/sentinel",
       "@wjj865-code/dsh-orchestrator/sentinel-surface",
       "cordis:group"
     ],
@@ -145,6 +153,7 @@
       "orch-planner-preset",
       "orch-sentinel",
       "orch-sentinel-preset",
+      "orch-sentinel-runtime",
       "orch-verifier",
       "orch-verifier-preset",
       "orch-worktree-service",

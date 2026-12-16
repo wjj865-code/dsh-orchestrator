@@ -1,4 +1,4 @@
-// 根插件内的只读审视运行时：周期找到期目标 → 独立无工具哨兵 → 严格校验 → 策略/去重 → 持久化判定 → followup。
+// 独立哨兵插件装配的只读审视运行时：周期找到期目标 → 独立无工具哨兵 → 严格校验 → 策略/去重 → 持久化判定 → followup。
 // 提醒只是给协调者的建议，不改任务状态、证据、代码或 git；所有失败按退避吞掉，不让插件崩溃。
 import { randomBytes, randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
@@ -349,7 +349,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       warnOnce(`heartbeat-missing:${missing.join(',')}`, `orchestrator progress: 进度心跳缺少服务 ${missing.join('、')}（宿主未提供），已降级跳过（不调用模型）`)
       return
     }
-    const sessionReader = serviceOf(ctx, 'sessionQuery') as SessionQueryLike
     const agentRegistry = serviceOf(ctx, 'agents') as AgentsLike
     let store = readSentinelStore(storePath)
     let dirty = pruneStore(store, scanStarted, current.duplicateMs())
@@ -507,7 +506,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       return
     }
     const subagentService = subagents as SubagentsLike
-    const sessionReader = sessionQuery as SessionQueryLike
     const agentRegistry = agents as AgentsLike
 
     let store = readSentinelStore(storePath)

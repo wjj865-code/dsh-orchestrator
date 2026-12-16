@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.0（2026-12-17）—— 哨兵/心跳拆为独立轻量插件与旧配置兼容迁移
+
+**一句话**：在已发布 v2.1.0（派发并发上限 `maxActiveTaskSessions` 与「派发并发」设置组）和 v2.0.0（官方 Team `write_scopes` 单一写域）基础上，把哨兵与进度心跳的装配层从根插件拆成同包独立 apply 插件 `src/sentinel-plugin.ts`（bundle 新行 `orch-sentinel-runtime`、新导出 `./sentinel`、自有 14 键 volatile `Config` 与 zod 校验）；根插件只保留 `protectDefaultBranch`、看门狗 3 键与 `maxActiveTaskSessions`。完整保留 v2.0.0 官方 Team 写域授权、v2.1.0 派发并发、只读报告写盘、消息模板/任务卡与程序工具守卫；向后兼容的新功能，按 SemVer 顺延 minor 2.1.0→2.2.0。
+
+**改了什么**：
+
+- **独立插件入口**：`dsh-orchestrator-sentinel`（`inject: []`）由自己的 `apply` 承载共享运行时生命周期：`sentinel || progressHeartbeat` 才创建唯一 `createSentinel`；两开关都关停表清引用；缺失事件服务/初始化异常只 warn 降级；监听自身 `loader/volatile-update` 即时启停/重建，不重挂 Fiber；14 键 schema 从 `SENTINEL_DEFAULTS`/`PROGRESS_HEARTBEAT_DEFAULTS` 单源生成（默认值、正整数约束与全部 volatile 保持）。
+- **旧配置兼容与迁移**：新行未显式写出的键回退读取旧 `orchestrator.config` 同名键，新行显式键优先；宿主提供 `configEditor.editRow` 时等 Loader 稳定后先写新行（保留未知键）再清旧行 14 键，失败只 warn 且兼容回落继续生效；无 `configEditor` 只告警不写盘。`sentinel-bindings.jsonl`、`sentinel-state.json` v1、`sentinel-*.md`/`heartbeat-*.md` 报告、阈值/退避/去重/限频/心跳锚点均不变。
+- **账本接线解耦**：新增派发侧中性模块 `src/dispatch-ledger.ts`（原 `sentinel-state.ts` 绑定读写迁出）；助理成功投递后写入，哨兵运行时只读；`recordDispatchBinding` 与 v2.1.0 `admitDispatch` 并发准入并存，失败仍不影响派发结果。
+- **客户端两表**：`settings.section`「智能编排」仍显示四组 18 项：根 `orchestrator` 表单管理看门狗 3 键 + 派发并发 `maxActiveTaskSessions`（4 可编辑键，另 `protectDefaultBranch` 手改 YAML）；`orch-sentinel-runtime` 表单管理哨兵 9 键 + 心跳 5 键（14 键）；各自快照/revision/校验/差量保存/unset 恢复默认，互不合并提交。移除 `dirtyOps` 转发别名与无用 props interface。
+- **打包/契约/文档**：`package.json` exports `./sentinel`、YAML 直属行 `orch-sentinel-runtime`；契约新增 `sentinelPlugin` 面并登记迁移；测试新增 `test/kernel/sentinel-plugin.test.ts` 并以两表单模型更新客户端/发布冒烟/探针；README、CONFIG、ARCHITECTURE、DSH-BUILTINS、TOOLS、testing、LIMITATIONS、compat 同步。
+
+**兼容影响**：旧 profile 的 `orchestrator.config` 哨兵/心跳键继续生效并尽力自动迁移；官方 Team 写域、派发并发、工具面、状态/报告格式不变；仍是同包模块，非独立 npm 包。无 `configEditor`/迁移失败时运行时兼容读取但设置页哨兵表只显示新行自身配置（见 LIMITATIONS）。旧 `orchestrator.config` 中若同时存在 `maxActiveTaskSessions` 仍属根配置；迁移只清 14 个哨兵/心跳键，不触碰看门狗/派发并发/保护分支键。
+
+**验证**：合入 origin/main 基线 `b3ed750` 后：`pnpm test` exit 0（pretest typecheck、client build/syntax、server build、metrics、boundaries、contracts、docs、docrefs 全过；node:test 376/376 pass，0 fail/skip）；`pnpm run prepublishOnly` exit 0；`pnpm run probe -- --skip-build` PASS（真实 `dsh web` 确认 `orch-sentinel-runtime` fiberState=2、settingsForms 根 5 键 / 新行 14 键、装卸/四组设置与工作流全部通过）。metrics：src 27 文件 / 代码 4336 行、as 55、?: 331、catch 98、≥120 行函数 3、JSON.parse 8（未校验 0）、死导出 19、assert 2425/2416、测试 9411 行、文档 1202 行（预算 1250）。发布与 desktop 安装结果见 `.dsh-orch/reports/executor-release-install.md`（不入库）。
+
 ## 2.1.0（2026-12-17）—— 派发并发上限与「派发并发」设置组
 
 **一句话**：在已发布 v2.0.0（官方 Team write_scopes 单一写域）基础上，为主会话 `assistant_create_coordinator` 增加可热更新的派发并发上限 `maxActiveTaskSessions`（默认 4、正整数），并在「智能编排」设置页新增第四组「派发并发」。这是向后兼容的新功能，按仓库 SemVer 惯例从 2.0.0 升至 2.1.0；v2.0.0 的官方 Team 写域授权、后检与既有行为不变。

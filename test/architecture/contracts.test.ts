@@ -28,6 +28,14 @@ test('篡改契约会被逐项检出', () => {
       ...current,
       plugin: { ...current.plugin, inject: [...current.plugin.inject, 'unexpected'] },
     }, ['plugin.inject']],
+    ['独立哨兵插件 inject 变化', {
+      ...current,
+      sentinelPlugin: { ...current.sentinelPlugin, inject: ['loader'] },
+    }, ['sentinelPlugin.inject']],
+    ['独立哨兵插件 Config 变化', {
+      ...current,
+      sentinelPlugin: { ...current.sentinelPlugin, configExport: 'missing' },
+    }, ['sentinelPlugin.Config']],
     ['必备资产缺失', {
       ...current,
       files: { ...current.files, entries: current.files.entries.filter(entry => entry !== 'icon.svg') },

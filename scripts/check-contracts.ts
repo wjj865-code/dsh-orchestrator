@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { apply as pluginApply, inject as pluginInject, kernelConfigSchema, name as pluginName } from '../src/index.ts'
 import { apply as presetApply, inject as presetInject, name as presetName } from '../preset-tools.ts'
+import { apply as sentinelApply, Config as sentinelConfig, inject as sentinelInject, name as sentinelName } from '../src/sentinel-plugin.ts'
 import { ROOT, isMainModule } from './lib.ts'
 
 const BASELINE_PATH = join(ROOT, 'test/architecture/contract-baseline.json')
@@ -108,6 +109,7 @@ export const ContractBaselineSchema = z.object({
   files: FilesContract,
   plugin: PluginContract,
   presetTools: PresetContract,
+  sentinelPlugin: PluginContract,
   cordis: CordisContract,
   skills: z.object({ names: z.array(z.string()) }),
   assetsMissing: z.array(z.string()),
@@ -255,6 +257,12 @@ export function collectContract(): ContractBaseline {
       inject: presetInject,
       apply: typeof presetApply === 'function',
     },
+    sentinelPlugin: {
+      name: sentinelName,
+      inject: sentinelInject,
+      apply: typeof sentinelApply === 'function',
+      configExport: sentinelConfig === undefined ? 'missing' : typeof sentinelConfig === 'object' ? 'object' : typeof sentinelConfig === 'function' ? 'function' : 'missing',
+    },
     cordis: { pluginNames, ids, toolMentions },
     skills: { names: bundledSkillNames() },
     assetsMissing: [...assetsMissing].sort(),
@@ -300,6 +308,10 @@ export function compareContracts(baseline: ContractBaseline, current: ContractBa
   same(problems, 'presetTools.name', baseline.presetTools.name, current.presetTools.name)
   sameArray(problems, 'presetTools.inject', baseline.presetTools.inject, current.presetTools.inject)
   same(problems, 'presetTools.apply', baseline.presetTools.apply, current.presetTools.apply)
+  same(problems, 'sentinelPlugin.name', baseline.sentinelPlugin.name, current.sentinelPlugin.name)
+  sameArray(problems, 'sentinelPlugin.inject', baseline.sentinelPlugin.inject, current.sentinelPlugin.inject)
+  same(problems, 'sentinelPlugin.apply', baseline.sentinelPlugin.apply, current.sentinelPlugin.apply)
+  same(problems, 'sentinelPlugin.Config', baseline.sentinelPlugin.configExport, current.sentinelPlugin.configExport)
 
   includesAll(problems, 'cordis 插件名', baseline.cordis.pluginNames, current.cordis.pluginNames)
   includesAll(problems, 'cordis id', baseline.cordis.ids, current.cordis.ids)
@@ -338,7 +350,7 @@ function printSummary(contract: ContractBaseline): void {
   console.log(
     `check-contracts: exports ${contract.exports.keys.length}、files 必备 ${contract.files.requiredAssets.length}、`
     + `plugin ${contract.plugin.name}、cordis ${contract.cordis.pluginNames.length}、`
-    + `技能 ${contract.skills.names.length}、插件入口 ${contract.plugin.name}/${contract.plugin.inject.join('+')}`,
+    + `技能 ${contract.skills.names.length}、插件入口 ${contract.plugin.name}/${contract.plugin.inject.join('+')} 与 ${contract.sentinelPlugin.name}/${contract.sentinelPlugin.inject.join('+') || '无硬依赖'}`,
   )
 }
 
