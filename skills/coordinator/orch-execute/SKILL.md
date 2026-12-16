@@ -1,12 +1,12 @@
 ---
 name: orch-execute
-description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；每个写任务都用 workspace_active_branches 选 base，并在派发消息里写清官方 enter_worktree/create_worktree 的 name/from 与复用规则，由执行者在自己的会话先进入 worktree 再工作；派发 Prompt 含目标、写域、隔离、自测与回报格式，回报只留结论与证据。
+description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；协调者先用 workspace_active_branches 选 base 并进入唯一 worktree，再派发继承同一 W 的子代理（常规无需再 enter/exit；executor 仍保留自己的 worktree 工具）；派发 Prompt 含目标、写域相对 W 根、自测与回报格式，回报只留结论与证据。
 whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，或者一批任务在并发运行中需要协调波次推进、追问纠偏与状态更新时。
 ---
 
-# orch-execute：续派优先、依赖定串并、每个写任务先隔离、回报只给决策
+# orch-execute：续派优先、依赖定串并、协调者先进入一次、回报只给决策
 
-目标：用最少的子代理安全推进任务图：能续派就不新建，有依赖就串行，只有互不依赖且写域不重叠的任务才并行；每个写任务派发前先选好 base 并写清隔离指令，由执行者在自己的会话调用官方 worktree 工具完成隔离；派发时说清验收与回报格式，收回来的报告只留结论与证据。
+目标：用最少的子代理安全推进任务图：能续派就不新建，有依赖就串行，只有互不依赖且写域不重叠的任务才并行；协调者在派发任何写任务前用 `workspace_active_branches` 选好 base、调用官方 `enter_worktree` 进入唯一 worktree W 并开启编排；同一任务图的子代理继承 W，常规无需再 enter/exit（executor 仍保留官方 worktree 工具，兼容直派自行切换）；派发时说清验收与回报格式，收回来的报告只留结论与证据。
 
 确认只有一份交付且没有任务图的小改（单点、可回退、验收清楚）：跳过波次视图，直接按下面「派发 Prompt 必含 5 要素」派一个 `orch-executor`，不要为它补建任务图。
 
@@ -17,7 +17,7 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 ## 每个任务先判「续派」还是「新建」
 
 1. `list_agents` 看已有子代理。
-2. 命中 **同角色 + 上下文覆盖该任务**（同模块或同批文件、基于它的结论或改动继续、追问细节）+ **已结束或空闲** → 用 `send_message` 把任务发给原智能体续做，不调用 `subagent`。它保留了已读文件、已进的 worktree 与已有改动，省掉重复读取。
+2. 命中 **同角色 + 上下文覆盖该任务**（同模块或同批文件、基于它的结论或改动继续、追问细节）+ **已结束或空闲** → 用 `send_message` 把任务发给原智能体续做，不调用 `subagent`。它保留了已读文件、继承的 worktree 与已有改动，省掉重复读取。
 3. 续派失败（找不到、已归档、拒收）或没有可复用的 → `subagent` 新建。
 
 新建时若 `subagent` 支持 `name`，用「角色-主题」（如 `explorer-api`、`executor-ui`、`verifier-auth`），不替代 `agent_preset`。小写字母开头，仅用小写字母、数字和连字符，最长 32 字符，保留名 `lead` 不可用。同级同名时缩短主题并加序号（如 `executor-ui-2`）；不支持或无法构造合法名称就省略。续派不改名，消息和任务 owner 使用宿主返回并由 `list_agents` 核实的实际名称，不猜地址。
@@ -34,35 +34,30 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 
 2. **按角色选择 `agent_preset`**
    - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（默认只读；越界写会事后失败且不回滚）。
-   - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + worktree 工具：0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。
+   - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + 官方 worktree 工具；常规继承协调者的 worktree，无需再 enter/exit；直派任务可用自己的工具自行切换）。
    - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（默认只读，只读文件与跑只读验证命令；越界调用事后失败且不回滚，详见 `orch-verify`）。
    - 如需按复杂度选模型，先用 `list_subagent_models` 查看可用模型，再在 `subagent` 中传入 `provider` + `model`（`reasoning_effort` 可选，且依赖前两者）。
 
-3. **每个写任务各自隔离（先选 base，再写 name/from）**
-   - 写任务（`orch-executor`）一律在派发前定好隔离方案，不靠执行者猜。主分支保护始终对受管子代理生效（除非用户显式关闭 `protectDefaultBranch`），漏进 worktree 直接改 `main`/`master` 会在执行后被写域后检判失败（`ORCH_WRITE_VIOLATION`）且改动不回滚；协调者自己不调用 worktree 工具、不先进入 worktree。
-   - **先选 base**：调用 `workspace_active_branches`（传 `workspace_id` 或 `workspace_path`；`days` 默认 7，可按需调大）看活跃分支。唯一候选可直接采用；多个候选或不确定时先用 `ask_user_question` 让用户选（列出分支名与最近提交时间）；用户明确指定的 base 优先；0 个候选时可基于当前 HEAD 新建（`from` 省略）或先询问用户。官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
-   - **每个写任务写清 name/from/复用**：给每个写任务一个 name，格式 `<type>/<slug>`（`type` 取 feat/fix/docs/refactor/chore/test/perf/build/ci/style/revert，`slug` 小写 ASCII 连字符，如 `fix/login-retry`；`name` 同时是分支名与检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`），并在派发提示的隔离要求里写明：
-     - 基于选定 base 新建：先在自己的会话调用 `enter_worktree({ name: '<name>', from: '<base>' })`（0.2.x 为 `create_worktree`，参数相同）再改文件。`from` 只在新建时生效；同名 worktree 已存在、或分支已存在但 worktree 不在时会报错，由模型换唯一 name 或处理。
-     - 复用已有同名 worktree：省略 `from`，只传 `name` 调 `enter_worktree({ name: '<name>' })`，并在任务里说明是复用；进入后先核实实际分支与路径。
-   - **并行 name 唯一、同一 worktree 不并发**：同波次并行写任务的 name 必须互不相同；同一 worktree 不允许两个写任务同时修改——需要复用同一 worktree 继续改时，先等前一个任务结束，再用 `send_message` 续派给原执行者并在消息里再次写明隔离要求。插件不加锁，正确性靠这里的派发约定。
-   - **失败处理**：官方 worktree 工具报错（同名已存在、分支已存在但 worktree 不在、创建失败等）时，由模型换唯一 name 或回报处理；失败可能保留半成品 worktree 或分支，不要自动清理，也不要假装已进入。实际分支/路径与预期不符时，执行者停下来报告。
-   - 报告不算源码改动：写 `.dsh-orch/reports/` 不需要进 worktree，也不会被主分支保护拦截。
-   - worktree 池目录约定：目标仓库的 `.gitignore` 必须包含 `.dsh-orch/` 与 `.agents/worktrees/`；池目录未被忽略时，在主分支上调 worktree 工具创建的池文件会被后检判 `protected-branch`，且不会自动回滚。
-   - 执行者回报必须是实际结果：分支名、worktree 路径、改动文件列表、实测命令输出。
+3. **默认流程：协调者先进入一次；同一任务图共享 W**
+   - 默认流程由协调者先进入：先用 `workspace_active_branches` 选 base（唯一候选可直接采用；多候选或不确定先问用户，用户指定优先，不猜；0 候选可基于当前 HEAD 或先问），再调用 `enter_worktree({ name, from })`（name 为 `<type>/<slug>`，同时是分支名和目录；复用已有同名 worktree 省略 from、只传 name；0.2.x 为 `create_worktree`）进入唯一 worktree W；协调者已在 linked worktree 时不得再次 enter/create。进入并核实路径/分支后，才 `orch_mode start`、`scope` 并派发。orch_mode 写动作只能在 linked worktree 根执行；主仓/普通目录会被拒，`status` 只读可用，`cancel` 可从任意目录清理旧状态。
+   - 子代理继承 W：协调者进入后 spawn 的子代理（explorer/planner/executor/verifier）工作目录默认都是同一 W；常规任务图不在任务消息里要求它们 enter/exit，executor 仍保留官方 worktree 工具（兼容助理直派自行进入或切换），只是默认流程无需再进一次。写域、报告 `.dsh-orch/reports/` 与状态都相对 W 根；不要写进源码树。
+   - 并发规则：同一任务图内互不依赖且写域不重叠的子代理可并行，重叠或依赖串行（优先 `send_message` 续派原执行者）；不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用同一 W 先等前一个任务结束续派。各 W 的 scope/evidence/violations/state 独立，失败不影响其它 W。
+   - 主分支保护与写域后检始终对受管子代理生效（除非显式关闭 `protectDefaultBranch`）；漏进 main/master 改文件会 `ORCH_WRITE_VIOLATION` 且不回滚。全局 ignore 由插件在 enter/start 前幂等补齐 `.agents/` 与 `.dsh-orch/`（不写 git 配置键）；ensure 失败时进入/start 会被拒，不静默退回本地 `.gitignore`。
+   - **失败处理**：官方 worktree 工具报错（同名已存在、分支已存在但 worktree 不在等）时由模型换唯一 name 或回报，不自动清理半成品；实际分支/路径与预期不符时停下报告。执行者回报必须是实际结果：分支名、worktree 路径、改动文件列表、实测命令输出。
 
 4. **派发 Prompt 必含 5 要素**
    - `subagent` 的 `description` 是必填项：写 3–5 个词的派发标题（如 `修复导出重复`），与 `prompt` 分开。
    - **目标**：要达成什么可观测结果。
    - **写域约束**：允许修改哪些文件/目录（与 `writeScopes` 一致），明确禁止越界修改无关文件。
-   - **隔离要求**：必须先进入 worktree 再改文件（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`），写清具体 `name`（同时作为分支名和检出目录）、`from`（按上面「先选 base」选定的 base 分支）与复用指令（复用已有同名 worktree 时省略 `from`、只传 `name`；新建才带 `from`）；并行写任务的 name 必须唯一。
+   - **隔离要求**：常规任务图写明子代理继承协调者所在 W、写域相对 W 根，**不需要再调用 enter_worktree/create_worktree/exit_worktree**；若确需直派 executor 独立作业，则按 `isolation`/`enter_worktree` 要求让执行者自己进入；需要核对时回报实际分支与 worktree 路径。
    - **自测要求**：完成前必须实际运行的验证命令及需要回报的输出摘要。
    - **回报格式**：`结论 → 改了什么 / 改了哪些文件（含分支与 worktree 路径）→ 怎么验证的（命令、退出码、关键输出）→ 未做/风险/待确认`。只报真堵塞项（验收不可达、需新授权、事实查不到）；进度与能自己判断的事按建议继续。权限/沙箱拒绝、环境阻塞必须写进回报。
 
 ## 报告落点
 
 - 子代理的**结束消息就是最终报告**，默认不落盘；协调者据此更新任务板与汇总。
-- 确需文件（长报告、给用户看的产物）时写 `<仓库根>/.dsh-orch/reports/<slug>.md`：该目录不入库，不受主分支保护与 `writeScopes` 限制，任何分支都能直接写。
-- **不要**把报告写进 `src/`、`docs/`、`reports/` 等源码树，也不要为了写报告先进 worktree 再迁移。
+- 确需文件（长报告、给用户看的产物）时写当前 worktree 根 W 下的 `.dsh-orch/reports/<slug>.md`：该目录不入库，且后检无条件豁免 `.dsh-orch` 路径段。
+- **不要**把报告写进 `src/`、`docs/`、`reports/` 等源码树；协调者与子代理都在同一 W 内，无需二次进入或迁移报告。
 
 ## 收到阻塞回报时
 

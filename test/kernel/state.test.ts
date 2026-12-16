@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  defaultState, findRepoRoot, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema, writeStateAt,
+  defaultState, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
+  writeScopeSchema, writeStateAt,
 } from '../../src/state.ts'
 import { tempDir } from '../helpers.ts'
 
@@ -22,16 +23,32 @@ test('findRepoRoot：从深层目录向上找到 .git；没有 .git 时退回起
   assert.equal(findRepoRoot(bare), bare)
 })
 
-test('findStateRoot：普通仓库就是仓库根；worktree 的 .git 指针解析回主仓根', () => {
+test('findStateRoot：普通仓库与 linked worktree 都返回当前检出根，不折回主仓', () => {
   const repo = makeRepo()
   assert.equal(findStateRoot(repo), repo)
   const wt = join(repo, '.agents', 'worktrees', 'wt-1')
   mkdirSync(join(repo, '.git', 'worktrees', 'wt-1'), { recursive: true })
   mkdirSync(wt, { recursive: true })
   writeFileSync(join(wt, '.git'), 'gitdir: ../../../.git/worktrees/wt-1\n', 'utf8')
-  assert.equal(findStateRoot(wt), repo)
+  assert.notEqual(findStateRoot(wt), repo)
+  assert.equal(findStateRoot(wt), wt)
+  assert.equal(findStateRoot(join(wt, 'src', 'deep')), wt)
   const bare = tempDir('orch-kernel-bare-')
   assert.equal(findStateRoot(bare), bare)
+})
+
+test('isLinkedWorktreeRoot：只认指向 .git/worktrees/<name> 的 .git 文件；主仓、普通目录与畸形指针都不算', () => {
+  const repo = makeRepo()
+  assert.equal(isLinkedWorktreeRoot(repo), false)
+  const wt = join(repo, '.agents', 'worktrees', 'wt-1')
+  mkdirSync(wt, { recursive: true })
+  assert.equal(isLinkedWorktreeRoot(wt), false)
+  writeFileSync(join(wt, '.git'), 'gitdir: ../../../.git/worktrees/wt-1\n', 'utf8')
+  assert.equal(isLinkedWorktreeRoot(wt), true)
+  writeFileSync(join(wt, '.git'), 'not a gitdir pointer\n', 'utf8')
+  assert.equal(isLinkedWorktreeRoot(wt), false)
+  const bare = tempDir('orch-kernel-bare-')
+  assert.equal(isLinkedWorktreeRoot(bare), false)
 })
 
 test('状态读写：缺文件回落默认值，写入后可完整读回', () => {

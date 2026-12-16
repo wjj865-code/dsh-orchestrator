@@ -19,19 +19,20 @@ sequenceDiagram
   SC->>P: 按 preset 挂载 persona + 工具 + Hook（独立 scope）
   SC-->>A: { sessionId }
   A->>SC: prompt({ requestId, sessionId, mode: 'queue', content }, signal)
-  SC->>C: 首条任务入箱（尾部带汇报要求）
+  SC->>C: 首条任务入箱（最前进入 worktree 块、尾部汇报要求）
+  C->>W: enter_worktree({ name, from }) 进入唯一 W（先 ensure 全局 ignore）
   C->>C: orch_mode start / scope；team_task_* 建图
   C->>S: subagent({ description, name?, prompt, agent_preset? })
   S->>P: 子代理按选中 preset 或父 preset 组装
   S-->>C: { kind: 'activation', name }（结果完成后自动回投）
-  Note over E: 当前只有 orch-executor 预设挂 tool-worktree（协调者/只读默认不挂）
-  E->>W: 在自己的会话 enter_worktree({ name, from }) / exit_worktree
+  Note over E: orch-coordinator 与 orch-executor 都挂 tool-worktree；默认协调者先进入，子代理继承 W 常规无需再 enter/exit
+  C->>W: exit_worktree（complete/cancel 后）
   C->>A: session_send_message({ session_id: A, message })
 ```
 
 - **会话创建时选 preset**：preset 决定 agent 的 persona、工具面与 Hook 作用域；一个 preset revision 只挂载一次、由同 preset 的 agent 共享，修改定义只影响之后新建的 agent。
 - **子代理 = 新 session + 选定 preset**：独立上下文、独立 session 日志，结果由 runtime 自动回投父代理；`send_message` 是续派/协调，不是取结果。
-- **worktree 改的是 workingDirectory**：`enter_worktree` 经 `workingDirectory.set` 追加会话的 `workspace-root/change` 事件并注入 `working-directory` 通知（投影随之更新），不改 `session.header.cwd`；父进入 worktree 后新 spawn 的子代理继承父**当前** workingDirectory。因此隔离由任务消息要求**每个写执行者在自己的会话进入自己的 worktree**（D2），不靠父会话先进入。
+- **worktree 改的是 workingDirectory**：`enter_worktree` 经 `workingDirectory.set` 追加会话的 `workspace-root/change` 事件并注入 `working-directory` 通知（投影随之更新），不改 `session.header.cwd`；父进入 worktree 后新 spawn 的子代理继承父**当前** workingDirectory。因此 worktree-first 默认由协调者先进入一次，同一任务图的子代理继承同一 W 常规无需再 enter/exit；executor 仍保留 worktree 工具以支持助理直派时自行进入/切换（不被导航守卫硬禁）。状态卡/后检/状态文件都按 `workingDirectory` 投影定位当前检出根。
 - **Hook 分强弱**：`tools.restrict` 只隐藏工具；`tools.guard` 只能拒绝且同步；`tools/pre-execute` 等 waterfall 可 allow/deny/ask/cancel 或等待，只有 `tools/post-execute`（结果）与 `agent/pre-step`（步进消息）能改写对应数据，且不拥有决定时必须 `return next()`；`tools/result`、`subagent/*`、`worktree/cleanup` 只观察。
 
 ## 预设（Agent Preset）与工具作用域
@@ -49,9 +50,9 @@ sequenceDiagram
 - 坑：`session.header.agentPreset` 只是**创建时**的值；空白会话被复用并切换 preset 时写的是 `agent-preset/selected` 事件，header 不变。当前 preset 以 `agentPreset` 投影或 `ctx.agentPresets.presetForSession(session)` 为准；不要用 header 做角色判定（本插件 `src/guards.ts` 的 `presetOf` 与看门狗目前仍读 header，属已知偏差）。
 - 会话/子代理怎样选中 preset：`sessionController.create({ agentPreset })`；`subagent({ agent_preset })` 或 tool-subagent 的 `config.agentPreset` 默认；未选且未配默认时子代理继承父 agent 当时的 preset。
 - **工具可见性三层**：
-  1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell；执行者才挂 `tool-worktree`）。
+  1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell，挂 `tool-worktree`；executor 也挂 `tool-worktree` 且 `tool-fs` 全开；只读三角色 `tool-fs` 仅 `read: true`）。
   2. 继承与按 Agent 下发：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`workspace_active_branches`、`memory_*`；终端类与插件管理类是否在根注册取决于宿主版本与组合——当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，不能从安装目录存在源码推定当前根注册）；`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 用 `AgentToolRegistry` 按 Agent 下发——根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）根及其后代子代理都可见，preset 的 `deny` 仍可遮掉（助理行就显式 deny 了 `team_task_*`）。`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
-  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库 `preset-tools.ts` 只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补）；实现里另保留 `allow`（兼容旧 profile 与探针）和 `keep`（仅声明与审计，当前没有预设配置它），名单收敛在 `cordis.patch.yml` 的两个 YAML 锚点：`&readOnlyDeny` 只给协调者（原完整遮罩，顺带遮掉同预设 `subagent-control` 的 `wait_agent`）；`&managedRootDeny` 给四个受管子代理共用，只遮根作用域外部工具（`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`），不遮自己挂的文件/Shell 工具。
+  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 的**全部**可见工具——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具。本仓库 `preset-tools.ts` 只用 `deny` 遮挡（名单短、不必抄全平台工具名、0.2.x 也能增量补）；实现里另保留 `allow`（兼容旧 profile 与探针）和 `keep`（仅声明与审计，当前没有预设配置它），名单收敛在 `cordis.patch.yml` 的两个 YAML 锚点：`&readOnlyDeny` 只给协调者（原完整遮罩，顺带遮掉同预设 `subagent-control` 的 `wait_agent`）；`&managedRootDeny` 给四个受管子代理共用，只遮根作用域外部工具（`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`），不遮自己挂的 `read`/Shell/`tool-worktree` 工具，也不含任何写文件工具名；只读三角色写文件工具在挂载层关闭，executor 保留完整写文件和 worktree 能力。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
 - 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、按角色复用对应 deny 锚点（协调者 `&readOnlyDeny`；四个受管子代理 `&managedRootDeny`）、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。
 
@@ -137,8 +138,8 @@ sequenceDiagram
 | `cleanupOf(sessionId, revision)` | 查询归档清理状态 |
 
 - **路径与名字**：新建在 `<当前 checkout 根>/<directory>/<name>`；`name` 同时是新分支名与相对目录。`create` 做相对路径校验（允许 `/`，如 `fix/login-retry`；拒绝 `\`、`:`、空段、`.`/`..`、以 `-` 开头）加 `git check-ref-format refs/heads/<name>`，空串不算省略，不合法报 `WORKTREE_INVALID_ARGUMENT`；`enter` 只做相对路径加「在当前 pool 内且已登记」检查，不跑分支名校验。pool 首次创建时写入内容为 `*` 的 `.gitignore`（之后该目录下的未跟踪文件不算「不干净」）。官方工具描述建议用连字符名（`fix-login-retry`），但本仓库 `<type>/<slug>` 在 0.3.0 上可用。
-- **工具**（`@deepseek-ai/dsh-experimental-tool-worktree`；`src/index.ts:44-85`）：`enter_worktree({ name?, from? })` → `{ path, branch?, baseCommit?, repositoryRoot, created }`。仅给 `name`：先 `worktrees.enter({ name })`，`WORKTREE_NOT_FOUND` 时回退 `create({ name })`（`created: true`）；给了 `from` 或没给 `name`：直接 `create({ name?, from })`（同名已存在则失败，**不会**自动 enter 旧 worktree）。`exit_worktree({})` → `{ path, branch?, baseCommit?, repositoryRoot }`。`from` 在 `0.3.0-rc.1`、`0.3.0-rc.2` 以及 `0.2.2-rc.5` 的 `create_worktree({ name, from })` 中都存在（npm 包核对；0.2.x 无 `exit_worktree`）。工具没有暴露 `fetch`。工具行默认只挂在 `orch-executor` 预设（D5；协调者/只读不挂）；谁要调用就挂到谁的预设。本插件不直接调 `ctx.worktrees`：`workspace_active_branches` 只跑 `git` 只读查询，隔离由执行者按任务消息自己调官方工具（D2 无锁）。
-- **对会话/子代理的影响**：`enter_worktree` / `exit_worktree` 只经 `workingDirectory.set` 改当前会话的目录投影（追加 durable `workspace-root/change` + 注入 `working-directory` 通知），`session.header.cwd` 不变；之后 spawn 的子代理继承父当前 workingDirectory（见 Subagent 节）；已派出的子代理不受影响。写域后检以 `workingDirectory.get(session)` 取当前检出根、以 `findStateRoot` 回主仓共享状态。目标仓库 `.gitignore` 需忽略 `.dsh-orch/` 与 `.agents/worktrees/`，池目录未忽略时在主分支调 worktree 工具会被后检判 `protected-branch`（不回滚）。worktree 内 `git add` / `git commit` 会写共享 git 目录，官方靠 `sandbox-policy-git` 的 linked-worktree grant 放行（Windows 进程忽略该 grant，需要完整权限）。
+- **工具**（`@deepseek-ai/dsh-experimental-tool-worktree`；`src/index.ts:44-85`）：`enter_worktree({ name?, from? })` → `{ path, branch?, baseCommit?, repositoryRoot, created }`。仅给 `name`：先 `worktrees.enter({ name })`，`WORKTREE_NOT_FOUND` 时回退 `create({ name })`（`created: true`）；给了 `from` 或没给 `name`：直接 `create({ name?, from })`（同名已存在则失败，**不会**自动 enter 旧 worktree）。`exit_worktree({})` → `{ path, branch?, baseCommit?, repositoryRoot }`。`from` 在 `0.3.0-rc.1`、`0.3.0-rc.2` 以及 `0.2.2-rc.5` 的 `create_worktree({ name, from })` 中都存在（npm 包核对；0.2.x 无 `exit_worktree`）。工具没有暴露 `fetch`。工具行挂在 `orch-coordinator` 与 `orch-executor` 两个预设（默认流程协调者先进入；执行者保留工具有助于直派自行进入/切换，常规继承 W 无需再进）。本插件不直接调 `ctx.worktrees`：`workspace_active_branches` 只跑 `git` 只读查询，默认由协调者先调官方工具一次（无锁）。
+- **对会话/子代理的影响**：`enter_worktree` / `exit_worktree` 只经 `workingDirectory.set` 改当前会话的目录投影（追加 durable `workspace-root/change` + 注入 `working-directory` 通知），`session.header.cwd` 不变；之后 spawn 的子代理继承父当前 workingDirectory（见 Subagent 节）；已派出的子代理不受影响。写域后检以 `workingDirectory.get(session)` 取当前检出根，`findStateRoot` 就是该 W 根（不再回主仓共享）；状态卡同样按投影定位。任何角色 enter/create 前与 W 内写动作前幂等 ensure 全局 ignore（`.agents/`、`.dsh-orch/`，不改 git 配置键，失败拒绝、不退回本地 `.gitignore`）。导航守卫在 `tools/execute` 只限制协调者：二次 enter/create 与活动编排期间 exit 拒绝（complete/cancel 后可退），不 blanket 拒绝受管子代理，直派执行者可用自己的工具进入/退出。worktree 内 `git add` / `git commit` 会写共享 git 目录，官方靠 `sandbox-policy-git` 的 linked-worktree grant 放行（Windows 进程忽略该 grant，需要完整权限）。
 - **清理与事件**：归档会话且 `retainOnArchive=false` 时，服务只考察该会话**自己创建的第一个**（owned，非 fork 继承）`create` 记录并登记后台清理；`entered` 进来的 worktree 不会因归档被删；仍被未归档会话引用、git 工作区不干净、有子模块、locked、detached HEAD、分支不匹配或池外路径时保留；只非 force `git worktree remove`，不删分支和提交，失败可能留半成品。**「不干净」看不到 ignored 文件与 skip-worktree/assume-unchanged 改动**，归档清理会连同目录一并删除（分支仍在）——别把 ignored 文件当安全。`worktree/cleanup`（emit）载荷 `{ sessionId, path, cleanup: { revision, status: 'scheduled' | 'retained' | 'removed' | 'failed' } }`：有候选时准入发一次 `scheduled`、结算再发最终态（无候选或 `retainOnArchive=true` 不发）。**没有 worktree 开始/进入事件**；要感知目录变化用 `working-directory/access`（`set`/`ensure` 时的 waterfall，但每次 fs/Shell 的 `ensure` 都会触发，别当变更通知或做重活）或 `session/event` 里的 `workspace-root/change`。同名 worktree 并发创建没有按路径的锁，可能一成一败，失败落在 `WORKTREE_ALREADY_EXISTS` 或 `WORKTREE_COMMAND_FAILED`（推断），需要重试或串行。
 
 ## 事件与 Hook 速查
@@ -149,7 +150,7 @@ sequenceDiagram
 |---|---|---|---|---|
 | `tools/pre-execute` | waterfall | `(exec, next) → PreToolDecision` | 可 allow/deny/ask/cancel | 异步策略、询问用户；不拥有决定时 `return next()` |
 | `ctx.tools.guard(fn)` | 同步单调 | `(exec) → string \| { reason, info? } \| undefined` | 拒绝后不可翻案 | 官方前置同步拒绝；本插件未用 |
-| `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 写域后检：按检出根串行、前后 Git 快照、证据与违规提交（`src/guards.ts`） |
+| `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 有序流水线：worktree 导航策略/ensure → parent/preset 直通 → `read`/`glob`/`grep` 白名单直接 `next()` → 其余受管工具按检出根串行、前后 Git 快照、证据与违规提交（`src/guards.ts`） |
 | `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
 | `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 本插件已不订阅 |
 | `tools/change` | emit | 无载荷 | 否 | 工具注册/遮挡变化；0.2.x `preset-tools` 增量补 deny |
@@ -189,10 +190,10 @@ sequenceDiagram
 | `dsh-auto-memory` | 普通模块插件，**没有** Cordis service | 由本包 `dependencies` 装进 profile，本插件 `orch-auto-memory` 行加载薄包装入口 `@wjj865-code/dsh-orchestrator/auto-memory`，经它调用上游 `apply`；任一记忆工具与本行激活时已注册的同名全局工具冲突时，回滚本次已注册工具并跳过整个插件 | 不再挂第二行（上游 `dsh-auto-memory` 行已存在时本插件行让位） | `disabled: !!js '已有同 name 且 id 不是本行 || createRequire(baseUrl).resolve("dsh-auto-memory") 抛错'`（示意，原文见 `cordis.patch.yml`） |
 
 - **为什么用 `ctx.loader.entries()` 而不是 `ctx.get('worktrees')`**：同一 group 的行 `Promise.all` 并发激活，判断时服务可能还没注册完；`loader.entries()` 在组合阶段就能看到同树内已创建的 entry（含 group 子行，也含 disabled/失败行；同一 group 里排在当前行之后、或更晚创建的嵌套组里的宿主行不一定可见）——Desktop 的 forge bundle 排在 orchestrator 之前，所以能看见它的 `worktree` 行（`cordis.patch.yml:26-33` 注释；运行态实测 `include:worktree` 活跃、`include:orch-worktree-service` inactive）。对没有 service 的 `dsh-auto-memory` 更是只能用「已有行 + 模块可解析」判断：Loader 表达式里用 `process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-auto-memory')`，`baseUrl` 是 profile 目录的 file URL，能解析到本包 dependencies。
-- **`disabled` 表达式的边界**：它拿到的是 Loader 级 `ctx`，只能用 `ctx.loader`、`baseUrl`、`process` 等 Loader 可见项，**不能**写 `ctx.tools` / `ctx.worktrees` 这类注入后的服务；表达式抛错会被记为 entry 失败（`disabled expression failed`），不是 disabled，所以应自带 try/catch（本仓库两行都假定 `ctx.loader` 存在，auto-memory 的模块解析项自带 try/catch）。`Entry.disabled` 每次访问都重新求值：行激活后若条件翻为 `true`，会 dispose 已有 fiber（停掉服务）——所以条件行依赖的行顺序与值要稳定，调整 bundle 顺序或宿主行所在的嵌套组后，必须用 `Config.listConfigs` 复验 active/inactive。`disabled: true` 的行仍在 `entries()` 里、不导入不激活。判据是「存在同名宿主行就让位」：若宿主行本身 disabled 或导入失败，本插件也会跳过，最终没有 worktree 服务（执行者预设的 `tool-worktree` 行会 pending、`enter_worktree` 不出现，属可接受取舍——存在即让位）。
+- **`disabled` 表达式的边界**：它拿到的是 Loader 级 `ctx`，只能用 `ctx.loader`、`baseUrl`、`process` 等 Loader 可见项，**不能**写 `ctx.tools` / `ctx.worktrees` 这类注入后的服务；表达式抛错会被记为 entry 失败（`disabled expression failed`），不是 disabled，所以应自带 try/catch（本仓库两行都假定 `ctx.loader` 存在，auto-memory 的模块解析项自带 try/catch）。`Entry.disabled` 每次访问都重新求值：行激活后若条件翻为 `true`，会 dispose 已有 fiber（停掉服务）——所以条件行依赖的行顺序与值要稳定，调整 bundle 顺序或宿主行所在的嵌套组后，必须用 `Config.listConfigs` 复验 active/inactive。`disabled: true` 的行仍在 `entries()` 里、不导入不激活。判据是「存在同名宿主行就让位」：若宿主行本身 disabled 或导入失败，本插件也会跳过，最终没有 worktree 服务（协调者与执行者预设的 `tool-worktree` 行都会 pending、`enter_worktree` 不出现，属可接受取舍——存在即让位）。
 - **运行期再确认**：`src/auto-memory.ts` 的 `autoMemoryLoaded(ctx)` 先 duck-type 读 `ctx.loader?.entries?.()` 找 name（`dsh-auto-memory` 或本包包装入口 `@wjj865-code/dsh-orchestrator/auto-memory` 都算已加载）；拿不到时回退 `createRequire(import.meta.url).resolve('dsh-auto-memory')`；任何异常都算未加载。未加载时只在状态卡附一行提示并 `warn`，插件照常加载（记忆工具由上游 `dsh-auto-memory` 注册，经本包薄包装入口加载；本插件不实现记忆）。上游工具同名冲突时整个 `orch-auto-memory` 插件中止，零工具/零面板路由/零监听，`warn` 点名冲突工具；`dsh-auto-memory` 仍在 `dependencies` 中，宿主已有行时本插件补位行 disabled。
 - **本机 Desktop 实测（2026-12-15）**：`include:worktree` 活跃、`include:orch-worktree-service` inactive（forge bundle 先提供 service）；`include:orch-auto-memory` 活跃、没有其它 `dsh-auto-memory` 行。
-- **工具行与 service 行的分工**：`dsh-experimental-tool-worktree` 只挂在执行者预设行，`inject: ['tools', 'worktrees']`；它依赖根作用域 `worktrees` service（本插件补位或宿主提供）。service 缺失时该 preset 行会 pending（`waiting for worktrees`），`enter_worktree` 不出现——这是配置错误或依赖缺失，不是运行时降级；插件其余部分仍加载。
+- **工具行与 service 行的分工**：`dsh-experimental-tool-worktree` 挂在协调者与执行者预设行，`inject: ['tools', 'worktrees']`；它依赖根作用域 `worktrees` service（本插件补位或宿主提供）。service 缺失时该 preset 行会 pending（`waiting for worktrees`），`enter_worktree` 不出现——这是配置错误或依赖缺失，不是运行时降级；插件其余部分仍加载。
 - **排障与验证边界**：看 Plugins 页该行的 `enabled` / `fiberPhase`，或 `cordis_inspect` 的 `Config.listConfigs`；`pnpm run probe` 覆盖真机装载/卸载、6 个预设、`workspace_active_branches` 六预设可见与真机调用、窄 deny 与执行后写域后检 E2E；`test/platform/cordis-patch-yaml.test.ts` 锁 preset 挂载、deny 名单/锚点复用与依赖行条件；`test/kernel/index.test.ts` 覆盖服务缺失时的 warn 降级；`test/kernel/auto-memory-degrade.test.ts` 用真实 Cordis + `ToolsService` 与真实上游覆盖同名冲突整插件跳过与回滚、正常路径与卸载清理。**已知边界**：两处 `!!js` 条件目前只有 `cordis-patch-yaml` 的结构/正则断言与运行态实测，单测与 probe 并不直接求值「宿主已装」分支（probe 走未装时由本插件补位的正常路径，不制造工具冲突）；改条件行或升级宿主后，用 `Config.listConfigs` 确认实际 active/inactive，并补相应测试。新增依赖行时补对应断言，并在文档里登记。
 
 ## 常用内置插件速查
@@ -203,7 +204,7 @@ sequenceDiagram
 | `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只写角色边界与流程路由，不复制技能正文 |
 | `@deepseek-ai/dsh-agent-instructions` | 读取 `AGENTS.md` 等指令 | `maxBytes: 65536` |
 | `@deepseek-ai/dsh-time-context` | 时间上下文 | 无配置 |
-| `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；四个受管子代理全开，写边界靠执行后后检 |
+| `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；只读三角色只开 `read`，executor 全开；Shell/未知工具仍靠执行后后检 |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob` / `grep` | `sampleOverCapGlobResults: false` |
 | `@deepseek-ai/dsh-tool-bash` / `dsh-tool-pwsh` | Shell | 按平台 `disabled` 二选一（Windows 只有 pwsh） |
 | `@deepseek-ai/dsh-tool-jobs` / `dsh-tool-todo` | 后台任务 `jobs`（本插件不挂）/ 待办 `todo`（仅执行者） | `todo.allowParallelInProgress: true`；受管子代理 Shell 后台与 `promoteOnTimeout` 关闭 |
@@ -215,7 +216,7 @@ sequenceDiagram
 | `@deepseek-ai/dsh-tool-present` | `present` 交付文件 | 协调者/执行者用 |
 | `@deepseek-ai/dsh-tool-schedule` | `schedule_*` | 协调者用 |
 | `@deepseek-ai/dsh-agent-team` + `dsh-tool-agent-team` | 官方 Team 任务板 `team_task_*` | 顶层行 `id: agent-team`（`defaultEnabled: true`、`maxTasks: 256`）；工具由 `dsh-tool-agent-team` 注册；任务图唯一真源 |
-| `@deepseek-ai/dsh-experimental-worktree` + `dsh-experimental-tool-worktree` | worktree 服务与 `enter_worktree` / `exit_worktree` | 根行 `directory: .agents/worktrees`、`namePrefix: orch-`、`retainOnArchive: false`；工具默认只在执行者预设；任务消息（`isolation`/兜底）要求每个执行者在自己的会话调用 `enter_worktree`，协调者与只读角色不挂 |
+| `@deepseek-ai/dsh-experimental-worktree` + `dsh-experimental-tool-worktree` | worktree 服务与 `enter_worktree` / `exit_worktree` | 根行 `directory: .agents/worktrees`、`namePrefix: orch-`、`retainOnArchive: false`；工具挂在协调者与执行者预设（其余角色不挂）；协调者任务消息最前（`isolation`/兜底）要求其先调用 `enter_worktree` 一次，常规执行者继承 W 无需再进入；直派执行者可用 isolation 要求其自行进入/切换 |
 | `@deepseek-ai/dsh-compaction-basic` + `dsh-command-compact` + `dsh-compaction-tool-result-pruner` | 压缩组 | 预设内 `cordis:group` + `isolate: { compaction: true, toolResultPruner: true }`；`thresholdChars: 8192`、`headChars: 4096`、`tailChars: 1024` |
 | `dsh-auto-memory` | 跨会话记忆（`memory_*` 工具） | 随包依赖；本包薄包装入口补位调用上游 `apply`，只探测是否加载并在状态卡提示；任一记忆工具同名被其他插件占用时回滚已注册工具并跳过整个插件安装（不注册任何记忆工具/面板接口），`warn` 点名冲突工具（#36） |
 
