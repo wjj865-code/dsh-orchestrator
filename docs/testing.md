@@ -11,11 +11,13 @@
 | `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、断言数量下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
-| `pnpm run check:docs` | 文档总行数 ≤ 1,200、README 首屏四要素、内链可达 | exit 0 |
+| `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达 | exit 0 |
 | `pnpm run check:docrefs` | 文档中反引号/链接里的 `.js` / `.mjs` 文件路径仍存在（不检查 `.ts` 与符号，跳过 `docs/superpowers/**`） | exit 0 |
 | `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
 | `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |
 | `pnpm run prepublishOnly` | typecheck + test + version + docs | exit 0 |
+
+文档预算增长规则：1,250 是硬上限，只在发布评审时显式上调，每个 minor 至多 +25 行（major 同按一档，patch 不提）；提额须写明新增了什么、为何不能删并或下沉到 `docs/superpowers/`，经评审后改 `scripts/check-docs.ts` 的 `DOC_LINE_BUDGET` 并记入该版本 CHANGELOG。未用额度不结转、不累积；不随提交次数、tag、日期或环境变量自动上涨，也不为过门禁临时提额。
 
 `pnpm install` 必须先跑；`node_modules/` 不入库。Windows 上 `workspace-write` 会拒绝 tsgo 命名管道与管道 stdio；`pnpm test` 需在 `danger-full-access` 或本地终端运行，`Access is denied` / `EPERM` 是环境阻塞，不是测试失败。
 

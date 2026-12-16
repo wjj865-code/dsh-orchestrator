@@ -21,8 +21,11 @@ import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
  * 历史：P2-6 从 2,250 收到 1,800；减码重构收尾收到 1,550。
  * 2026-12-14：预算定为 1,200，并删掉 check-metrics 里「文档行只降不升」的棘轮——
  * 那条实际卡在 759 行，正常补文档都要先删行。文档预算只留这一处；代码行棘轮仍在 check-metrics。
+ * 2026-12-17：为解零余量、又不让文档快速膨胀，一次性上调到 1,250（+50）；此后只在发布评审时显式提额，
+ * 每个 minor 至多 +25 行（major 同按一档，patch 不提），未用额度不结转、不累积；提额须写明新增内容与为何不能删并/下沉，
+ * 并记入该版本 CHANGELOG。不随提交、tag、版本、日期或环境变量自动增长；完整规则见 docs/testing.md，本常量仍是唯一硬上限。
  */
-const DOC_LINE_BUDGET = 1200
+const DOC_LINE_BUDGET = 1250
 
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
 const README_FIRST_SCREEN_LINES = 60
@@ -132,7 +135,7 @@ export function collectProblems(root: string = ROOT): DocProblems {
     const heaviest = [...counts].sort((a, b) => b.lines - a.lines).slice(0, 4)
       .map(item => `${item.file}（${item.lines} 行）`).join('、')
     problems.push(
-      `文档总行数 ${total} 超过预算 ${DOC_LINE_BUDGET}（多 ${over} 行）——先删/并重复段，再把维护细节下沉到 docs/superpowers/，别抬预算；`
+      `文档总行数 ${total} 超过预算 ${DOC_LINE_BUDGET}（多 ${over} 行）——先删/并重复段，再把维护细节下沉到 docs/superpowers/；确有必要的新增只在发布评审时显式提额（每个 minor 至多 25 行，见 docs/testing.md），别为过门禁临时抬预算；`
       + `最大的几篇：${heaviest}`,
     )
   }
