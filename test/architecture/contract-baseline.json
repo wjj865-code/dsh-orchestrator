@@ -22,7 +22,8 @@
       "./icon",
       "./locale/*.json",
       "./package.json",
-      "./preset-tools"
+      "./preset-tools",
+      "./sentinel-surface"
     ],
     "localeTargets": [
       "zh.json",
@@ -116,6 +117,7 @@
       "@wjj865-code/dsh-orchestrator/auto-memory",
       "@wjj865-code/dsh-orchestrator/cabin",
       "@wjj865-code/dsh-orchestrator/preset-tools",
+      "@wjj865-code/dsh-orchestrator/sentinel-surface",
       "cordis:group"
     ],
     "ids": [
@@ -139,6 +141,8 @@
       "orch-explorer-preset",
       "orch-planner",
       "orch-planner-preset",
+      "orch-sentinel",
+      "orch-sentinel-preset",
       "orch-verifier",
       "orch-verifier-preset",
       "orch-worktree-service",
@@ -146,6 +150,7 @@
       "persona",
       "present",
       "preset-tools",
+      "sentinel-surface",
       "skill-filesystem",
       "time-context",
       "tool-ask-user",

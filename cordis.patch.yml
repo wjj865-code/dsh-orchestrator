@@ -1,6 +1,6 @@
 # DSH Orchestrator v1 轻量化编排 Bundle 补丁（Cordis Group + 官方内置底座 + 静态 Presets）
 #
-# 单次安装/启停/卸载：全部编排服务与 6 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
+# 单次安装/启停/卸载：全部编排服务与 7 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
 # 注意：不要在顶层 group 上 isolate 共享宿主服务（tools / agents / subagents / systemPrompt / worktrees / agentTeams）。
 
 # 开启官方 dsh-agent-team 的新会话默认启用，使 orch-coordinator 与子代理出生即可使用 team_task_* 任务板。
@@ -529,3 +529,24 @@
                       thresholdChars: 8192
                       headChars: 4096
                       tailChars: 1024
+
+        # 9) 独立哨兵 Preset：零工具临时审视者，仅依据运行时数据包按三把尺输出严格 JSON 发现。
+        #    不进入协调者/助理白名单，不挂 preset-tools（其空名单会报错），改用专用空工具面。
+        - id: orch-sentinel-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-sentinel
+            name: 独立哨兵
+            description: 零工具临时审视者：仅依据运行时数据包按 instruction/route/drift 三把尺输出严格 JSON 发现。
+            order: 85
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
+                config:
+                  prefix: 你是 orch-sentinel，独立零工具审视者：不调用任何工具，只依据随消息下发的运行时数据包判断，不臆测包外事实。每次按三把尺逐项审视：instruction（是否偏离用户或协调者的明确指令与约束）、route（路线是否偏离目标、绕路或方向错误）、drift（是否漂移、停滞、重复空转或遗忘目标）。只报数据包内有可核对证据的发现，逐条引用来源（会话、消息标识、时间戳或原文摘录），证据不足就不报；发现只是给协调者的建议，不替它做决定。只输出数据包所约定 schema 的单个严格 JSON 对象：不加 Markdown 代码围栏、前后说明或多余字段；字段、类别取值、阈值与证据格式一律以数据包内的输出协议为准。
+              # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
+              - id: tool-registry-native
+                name: '@deepseek-ai/dsh-tool-registry-native'
+                disabled: !!js '(() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''@deepseek-ai/dsh-tool-registry-native''); return false } catch { return true } })()'
+              - id: sentinel-surface
+                name: '@wjj865-code/dsh-orchestrator/sentinel-surface'

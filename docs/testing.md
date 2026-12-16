@@ -25,6 +25,7 @@
 test/kernel/        state / write-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
 test/assistant/     assistant 工具、cabin
 test/client/        状态 chip 与设置页
+test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
 test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
 test/release/       tarball 冒烟（打包后加载入口）
@@ -55,15 +56,20 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 `scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证：
 
-- 六个静态预设加载，且六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。
+- 七个静态预设加载：第七个 `orch-sentinel` 工具表为空且无 `run_code`、无自有工具、不在协调者/助理白名单；除哨兵外六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。`--ptc-root --skip-build` overlay 同样验证六受限预设（含零工具哨兵）无 `run_code`、executor 保留 `run_code` 读写绑定、内置 `ptc` 正控制可见。
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
 - 协调者 A/B 各自进入唯一 worktree、各自 start/scope；用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：B 写入与 `node --test` 只改 W B；A 写入与验证只改 W A；A 越界写 → `ORCH_WRITE_VIOLATION` 不回滚、A 证据全 stale、A `complete` 拒绝而 B 状态逐字节不变；A 复验后 `complete` 通过并保留违规历史、`exit_worktree` 退回主仓；B 仍保留自己的 scope/证据/零违规，随后以自己的新鲜证据 `complete` 通过；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree` 证明其工具保留且可用（含 `directExecutorWorktree` 报告项）。
 
 探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。
 
-输出 `checks.activeBranches` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
+输出 `checks.activeBranches` / `checks.sentinel` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
 
-## 5. 发布包冒烟
+## 5. web-test profile 验证哨兵与心跳
+- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 的 `orchestrator.config` 做下列临时覆盖并恢复。
+- 哨兵（默认关闭）：临时设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
+- 心跳（默认开启）：保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
+
+## 6. 发布包冒烟
 
 `pnpm pack` 后用 `test/release/tarball-smoke.test.ts` 的同一口径检查：
 

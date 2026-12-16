@@ -7,31 +7,92 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 13,
-    "totalLines": 1938,
-    "codeLines": 1688,
-    "commentLines": 68,
-    "blankLines": 182,
-    "astStatements": 1357
+    "files": 19,
+    "totalLines": 4364,
+    "codeLines": 3861,
+    "commentLines": 138,
+    "blankLines": 365,
+    "astStatements": 3313
   },
   "type": {
-    "asExpressions": 8,
-    "asConst": 3,
-    "questionTokens": 127,
-    "conditionalExpressions": 99,
-    "catchClauses": 40,
+    "asExpressions": 52,
+    "asConst": 9,
+    "questionTokens": 301,
+    "conditionalExpressions": 198,
+    "catchClauses": 85,
     "anyKeywords": 0,
     "tsIgnore": 0,
-    "longFunctionCount": 0,
-    "longFunctions": []
+    "longFunctionCount": 3,
+    "longFunctions": [
+      {
+        "file": "src/sentinel.ts",
+        "name": "createSentinel",
+        "line": 181,
+        "lines": 679
+      },
+      {
+        "file": "src/sentinel.ts",
+        "name": "runHeartbeatScan",
+        "line": 344,
+        "lines": 150
+      },
+      {
+        "file": "src/sentinel.ts",
+        "name": "runScan",
+        "line": 495,
+        "lines": 317
+      }
+    ]
   },
   "jsonParse": {
     "sites": [
+      {
+        "file": "src/progress-watch.ts",
+        "line": 87,
+        "classification": "best-effort",
+        "reason": "解析工具调用参数字符串仅用于提取 session_id；解析失败按非匹配处理，不信任结构"
+      },
+      {
+        "file": "src/sentinel-protocol.ts",
+        "line": 53,
+        "classification": "validated",
+        "reason": "哨兵输出 JSON.parse 后立即经 zod outputSchema.safeParse 严格校验字段与引用"
+      },
+      {
+        "file": "src/sentinel-protocol.ts",
+        "line": 179,
+        "classification": "best-effort",
+        "reason": "仅从工具参数摘要挑选短字段展示，解析失败降级为截断原文，不进入判定"
+      },
+      {
+        "file": "src/sentinel-protocol.ts",
+        "line": 437,
+        "classification": "best-effort",
+        "reason": "仅从工具调用参数提取 command 生成遥测重复计数，失败忽略，不进入提醒判定"
+      },
+      {
+        "file": "src/sentinel-state.ts",
+        "line": 111,
+        "classification": "validated",
+        "reason": "账本逐行 JSON.parse 后经 zod bindingSchema.safeParse，坏行跳过"
+      },
+      {
+        "file": "src/sentinel-state.ts",
+        "line": 211,
+        "classification": "validated",
+        "reason": "私有状态 JSON.parse 后经 zod storeSchema.safeParse，坏内容回落空状态"
+      },
       {
         "file": "src/state.ts",
         "line": 111,
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
+      },
+      {
+        "file": "src/state.ts",
+        "line": 126,
+        "classification": "validated",
+        "reason": "peekStateAt 由 zod stateSchema.safeParse 校验，失败返回 undefined 且不改名不写盘"
       }
     ],
     "unvalidatedCount": 0
@@ -46,8 +107,8 @@
       "calls": 0
     },
     "errorText": {
-      "declarations": 0,
-      "calls": 0
+      "declarations": 1,
+      "calls": 19
     },
     "errorTextOf": {
       "declarations": 0,
@@ -66,13 +127,139 @@
     {
       "file": "src/assistant.ts",
       "name": "name",
-      "line": 11,
+      "line": 12,
+      "kind": "value"
+    },
+    {
+      "file": "src/progress-watch.ts",
+      "name": "HEARTBEAT_KIND_LABEL",
+      "line": 15,
+      "kind": "value"
+    },
+    {
+      "file": "src/progress-watch.ts",
+      "name": "describeRunningEvidence",
+      "line": 282,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-policy.ts",
+      "name": "ROLLING_HOUR_MS",
+      "line": 18,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-policy.ts",
+      "name": "SENTINEL_FAILURE_BASE_MS",
+      "line": 19,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-policy.ts",
+      "name": "SENTINEL_FAILURE_MAX_MS",
+      "line": 20,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-policy.ts",
+      "name": "severityRank",
+      "line": 28,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "SENTINEL_CATEGORIES",
+      "line": 7,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "SENTINEL_SEVERITIES",
+      "line": 9,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "MAX_FINDINGS",
+      "line": 12,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "MAX_EVIDENCE",
+      "line": 13,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "MAX_SUMMARY_CHARS",
+      "line": 14,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "MAX_SUGGESTION_CHARS",
+      "line": 15,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "MIN_NOTICE_CONFIDENCE",
+      "line": 16,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-protocol.ts",
+      "name": "SENTINEL_PROMPT_HEADER",
+      "line": 509,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-state.ts",
+      "name": "SENTINEL_BINDINGS_FILE",
+      "line": 9,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-state.ts",
+      "name": "SENTINEL_STATE_FILE",
+      "line": 10,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-state.ts",
+      "name": "orchestratorStateDir",
+      "line": 12,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-state.ts",
+      "name": "emptySentinelStore",
+      "line": 100,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel-state.ts",
+      "name": "sentinelRelativeReportPath",
+      "line": 257,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel.ts",
+      "name": "DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS",
+      "line": 26,
+      "kind": "value"
+    },
+    {
+      "file": "src/sentinel.ts",
+      "name": "DEFAULT_SENTINEL_MONITOR_MS",
+      "line": 27,
       "kind": "value"
     }
   ],
   "assertions": {
-    "raw": 1192,
-    "adjusted": 1183,
+    "raw": 1816,
+    "adjusted": 1807,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -80,11 +267,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 25,
-    "lines": 4984
+    "files": 31,
+    "lines": 7175
   },
   "docs": {
     "files": 11,
-    "lines": 1119
+    "lines": 1196
   }
 }

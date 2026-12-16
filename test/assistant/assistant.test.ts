@@ -1,7 +1,17 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../../src/assistant.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { readSentinelBindings, sentinelBindingsPath } from '../../src/sentinel-state.ts'
+import { tempDir } from '../helpers.ts'
+
+const previousAssistantDshHome = process.env.DSH_HOME
+const assistantDshHome = tempDir('orch-assistant-dsh-')
+process.env.DSH_HOME = assistantDshHome
+after(() => {
+  if (previousAssistantDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousAssistantDshHome
+})
 
 type AssistantCtx = Parameters<typeof apply>[0]
 type AssistantTool = Parameters<AssistantCtx['tools']['register']>[0]
@@ -25,6 +35,7 @@ interface SetupOptions {
   promptFailures?: number
   permissionError?: Error
   withoutPermissionService?: boolean
+  sessionQuery?: unknown
   onCreate?: (request: { workspaceId?: string; agentPreset?: string }, index: number) => Promise<void> | void
 }
 
@@ -79,6 +90,7 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
     get: (name: string) => {
       serviceReads.push(name)
       if (name === 'agents' || name === 'worktrees') throw new Error(`不应读取宿主 ${name} 服务`)
+      if (name === 'sessionQuery') return options.sessionQuery
       return name === 'permissionPresets' && options.withoutPermissionService !== true ? permissionPresets : undefined
     },
   } as unknown as AssistantCtx
@@ -593,4 +605,63 @@ test('并发派发不串行：第一个 create 未返回时第二个已投递；
   assert.ok(promptText(prompts, 1).includes('任务一'))
   assert.equal(serviceReads.includes('worktrees'), false)
   assert.equal(serviceReads.includes('agents'), false)
+})
+
+test('哨兵关联：新建协调者投递成功后追加账本，边界取派发 inbox splice 的下一序号', async () => {
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  const { call } = setup(workspaceRows, {
+    sessionQuery: {
+      async readSession() {
+        return { events: [
+          { seq: 0, type: 'user/message', time: 1, data: {} },
+          { seq: 1, type: 'agent/inbox/spliced', time: 2, data: {} },
+        ] }
+      },
+    },
+  })
+  const raw = await call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' })
+  assert.equal((JSON.parse(raw) as { sessionId: string }).sessionId, 'coordinator-1')
+  const bindings = readSentinelBindings(ledger)
+  assert.equal(bindings.length, before + 1)
+  const binding = bindings[bindings.length - 1]
+  assert.ok(binding)
+  assert.equal(binding.sourceSessionId, 'assistant-1')
+  assert.equal(binding.targetSessionId, 'coordinator-1')
+  assert.equal(binding.targetSeqAtDispatch, 2)
+  assert.ok(binding.bindingId.length > 0)
+  assert.ok(binding.dispatchedAt > 0)
+})
+
+test('哨兵关联：reuse 成功也记录新关联；投递失败不记录', async () => {
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  const ok = setup()
+  await ok.call('assistant_create_coordinator', { task: '续派', reuse_session_id: 'coordinator-existing' })
+  const afterReuse = readSentinelBindings(ledger)
+  assert.equal(afterReuse.length, before + 1)
+  assert.equal(afterReuse[afterReuse.length - 1]?.targetSessionId, 'coordinator-existing')
+  assert.equal(afterReuse[afterReuse.length - 1]?.sourceSessionId, 'assistant-1')
+  const failed = setup(workspaceRows, { promptError: new Error('boom') })
+  const result = await failed.call('assistant_create_coordinator', { task: '失败', workspace_id: 'ws-orch' })
+  assert.match(result, /投递任务失败/)
+  assert.equal(readSentinelBindings(ledger).length, before + 1)
+})
+
+test('哨兵关联：账本写入失败不影响成功派发的返回值', async () => {
+  const saved = process.env.DSH_HOME
+  const blocker = tempDir('orch-assistant-blocker-')
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  writeFileSync(join(blocker, 'state'), 'not a directory', 'utf8')
+  process.env.DSH_HOME = blocker
+  try {
+    const { call } = setup()
+    const raw = await call('assistant_create_coordinator', { task: '仍应成功', workspace_id: 'ws-orch' })
+    const result = JSON.parse(raw) as { sessionId: string; reused: boolean }
+    assert.equal(result.sessionId, 'coordinator-1')
+    assert.equal(result.reused, false)
+  } finally {
+    process.env.DSH_HOME = saved
+  }
 })

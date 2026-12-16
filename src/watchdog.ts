@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { agentById, parentSessionIdOf } from './agents.ts'
 import { agentsOf } from './context.ts'
 import type { Context } from './context.ts'
-import { COORDINATOR_PRESET, presetOf } from './guards.ts'
+import { COORDINATOR_PRESET, SENTINEL_PRESET, presetOf } from './guards.ts'
 import type { GuardAgent } from './guards.ts'
 
 export const DEFAULT_WATCHDOG_TIMEOUT_MS = 15 * 60_000
@@ -133,7 +133,9 @@ export function createWatchdog(ctx: Context, {
     const parent = asAgent(agentById(service, parentSessionId))
     const target = parentOf(parent)
     if (target === undefined || presetOf(parent) !== COORDINATOR_PRESET) return
-    children.set(id, { id, preset: presetOfChild(service, id, info), activatedAt: now(), alerted: false, parent: target })
+    const preset = presetOfChild(service, id, info)
+    if (preset === SENTINEL_PRESET) return
+    children.set(id, { id, preset, activatedAt: now(), alerted: false, parent: target })
   })
   ctx.on('subagent/end', info => {
     const id = idOf(info)
