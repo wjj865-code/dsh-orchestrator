@@ -1,4 +1,4 @@
-// 设置页「智能编排」：看门狗、独立哨兵、进度心跳共 17 键；读写全部走宿主 configForms，不直接碰 profile patch。
+// 设置页「智能编排」：看门狗、独立哨兵、进度心跳、派发并发共 18 键；读写全部走宿主 configForms，不直接碰 profile patch。
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '../types.ts'
 import { DEFAULT_FIELDS } from './defaults.ts'
@@ -164,6 +164,17 @@ const GROUPS: readonly GroupMeta[] = [
       {
         kind: 'switch', key: 'progressSourceNotice', label: '向源主会话发送知情提示',
         hint: '默认关闭；仅在催办成功入箱后，向仍绑定且在线的源主会话追加只读知情提示，不代表协调者已汇报。',
+      },
+    ],
+  },
+  {
+    id: 'dispatch',
+    title: '派发并发',
+    description: '限制宿主内同时运行的顶层任务会话数；满额只拒绝新增，不自动排队，也不取消已有任务。',
+    fields: [
+      {
+        kind: 'integer', key: 'maxActiveTaskSessions', label: '并行任务会话上限', unit: '个',
+        hint: '宿主内其他正在运行的顶层普通会话（含手动打开的）都计入；不含当前主会话与子代理。新建或唤醒空闲会话占名额，向运行中会话续派不占；满额只拒绝新增。',
       },
     ],
   },

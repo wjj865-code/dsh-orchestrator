@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
+import { bindDispatchLimit, DEFAULT_MAX_ACTIVE_TASK_SESSIONS } from './dispatch-limit.ts'
 import { ensureGlobalIgnore } from './gitignore.ts'
 import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, effectiveScopes, evidenceGate, isManagedPreset, presetOf, writablePathsOf,
@@ -43,6 +44,7 @@ export const kernelConfigSchema = z.object({
   progressStallMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressStallMinutes),
   progressCooldownMinutes: z.number().positive().default(PROGRESS_HEARTBEAT_DEFAULTS.progressCooldownMinutes),
   progressSourceNotice: z.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressSourceNotice),
+  maxActiveTaskSessions: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_ACTIVE_TASK_SESSIONS),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
 
@@ -66,6 +68,7 @@ export const Config = Schema.object({
   progressStallMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressStallMinutes).volatile(),
   progressCooldownMinutes: Schema.number().default(PROGRESS_HEARTBEAT_DEFAULTS.progressCooldownMinutes).volatile(),
   progressSourceNotice: Schema.boolean().default(PROGRESS_HEARTBEAT_DEFAULTS.progressSourceNotice).volatile(),
+  maxActiveTaskSessions: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_ACTIVE_TASK_SESSIONS).volatile(),
 }).loose()
 
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
@@ -244,6 +247,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
     config = parseConfig(rawConfig, warn)
     return config
   }
+  ctx.effect(() => bindDispatchLimit(ctx, () => getConfig().maxActiveTaskSessions))
   let sentinelRuntime: SentinelRuntime | undefined
   const syncSentinel = (): void => {
     const current = getConfig()

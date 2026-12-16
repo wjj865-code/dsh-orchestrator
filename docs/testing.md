@@ -23,7 +23,7 @@
 
 ```text
 test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
-test/assistant/     assistant 工具、cabin
+test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
@@ -68,6 +68,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 - 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 的 `orchestrator.config` 做下列临时覆盖并恢复。
 - 哨兵（默认关闭）：临时设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
 - 心跳（默认开启）：保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
+- 派发并发（可选真机，尚未纳入自动 probe）：行为用例在 `test/assistant/assistant.test.ts` 覆盖默认 4 满额拒第 5 个新建、空闲/冷复用满额拒绝、running 续派放行、排除 caller/idle/subagent 而 `side`/`rewind` 计入、并发新建与唤醒不超卖、create/prompt 失败释放、成功不双占、`agents` 不可用 fail-closed、绑定 getter 热更新（降低不取消已有任务、恢复默认即时放行）；`test/client/watchdog-settings.test.ts` 与 `test/kernel/index.test.ts` 覆盖 18 项设置/19 键 Config、正整数校验、draft/dirty/unset 与非法配置回落。真机可在隔离 profile 临时设 `maxActiveTaskSessions: 2`，由主会话并发发起 3 个新派发，应仅 2 个 running 顶层会话、第 3 个返回满额普通文本且零新建/投递；向其中一个 running 续派应成功且不新建，等其真正 idle 后新建恢复；设置页热改上限后下一次派发按新值，降低不取消已有任务，「恢复默认」保存发 `unset`。
 
 ## 6. 发布包冒烟
 

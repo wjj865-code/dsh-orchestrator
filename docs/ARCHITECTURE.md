@@ -59,30 +59,31 @@ dsh-orchestrator-bundle (cordis:group)
 `orch-assistant` 是主会话，不参与编排状态卡。它只有两个工具：
 
 - `assistant_list_workspaces`：把 `workspaceRegistry.list()` 的 `{ id, title, path }` 摊平给模型（最多 100 条），不做标题/路径匹配。
-- `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 仅可选 `orch-coordinator`（默认）/ `orch-explorer`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）；新建协调者可传 transport-only 的 `isolation?: { name, from? }`。工具描述与 persona 只引导纯只读任务传 `orch-explorer`，可能写文件的任务交协调者进入 W、授权后派执行者。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。
+- `assistant_create_coordinator`：`task` + `workspace_id` 新建会话，`agent_preset` 仅可选 `orch-coordinator`（默认）/ `orch-explorer`；`task` + `reuse_session_id` 向已有会话投递（与 `agent_preset` 互斥）；新建协调者可传 transport-only 的 `isolation?: { name, from? }`。工具描述与 persona 只引导纯只读任务传 `orch-explorer`，可能写文件的任务交协调者进入 W、授权后派执行者。`workspace_id` 必须是 `assistant_list_workspaces` 返回的 id，不合法时返回可选路径。新建/复用投递前先经并发准入（`src/dispatch-limit.ts`）：根配置 `maxActiveTaskSessions` 默认 4，每次派发热读；只读官方 `agents.list()`/`get()` 的 `status` 与 `session.header.origin`，统计除当前 caller 外宿主内所有 `running` 顶层普通会话（手动会话、`side`/`rewind` 计入，`origin='subagent'` 与 idle 不计），再加本插件启动窗口内的瞬时 token 得 `used`。新建、唤醒 idle 或冷复用取 token，满额或运行态不可读 fail-closed 在 create/prompt/权限/改名/账本前返回普通文本，不排队；向已 running 目标续派不取 token，仍只有一条 `mode:'queue'` prompt。token 与计数比较同步完成、无 await，`finally` 覆盖创建、权限切换、改名与 prompt 等待，在 prompt 结算后立即释放，之后才 best-effort 写哨兵关联账本；成功由宿主 running 接管，失败/抛错释放，不持久化、不设 TTL、不镜像 running 集合。
 
 工作区归属、独立任务还是延续、何时问用户，全部由 persona 策略与模型判断；服务端没有启发式路由、没有会话映射表、没有完成监听。协调者、探索者与执行者用官方 `session_send_message` 按各自回报模板（探索回报/执行回报/交付汇报等）发回助理会话。掉这条汇报的风险见 [LIMITATIONS](LIMITATIONS.md)。新建协调者任务消息最前是进入 worktree 前置块：带 `isolation.from` 时给准确的 `enter_worktree({ name, from })` 调用，省略 `from` 只传 `name` 表示复用；未传 `isolation` 时给通用兜底（先 `workspace_active_branches` 选 base，base 以任务正文或用户确认为准，不猜，再 `enter_worktree` 一次）；进入成功后先 `orch_mode start`、再任何工作，子代理继承同一 W 不再 enter/exit。随后才是任务正文，最后按目标 preset 动态附对应回报模板要求（coordinator→交付汇报、explorer→探索回报、executor→执行回报；reuse/未知→通用回报；见[消息模板与团队任务卡](#消息模板与团队任务卡)）。explorer 不追加进入块；`reuse_session_id` 不注入 enter 块；reuse/explorer/executor 或其它 preset 传 `isolation` 报参数错误；投递失败的重试文案不承诺自动带隔离。
 
 根工具 `workspace_active_branches`（`src/worktree.ts`，`createActiveBranchesTool`）只读查询近 N 日活跃本地分支：入参 `workspace_id?` / `workspace_path?` / `days?`（1–365，默认 7），`workspace_path` 支持绝对路径或相对当前会话有效 cwd（都不传用有效 cwd），两者都传按规范化绝对路径严格相等；只列本地 `refs/heads`，窗口 `lastCommit >= now - days*86400000` 含边界，按提交时间降序、并列按名升序，主检出分支不带 `worktreePath`、linked worktree 分支带路径且不排除，超过 50 条截断并带 `truncated`；`workspaceRegistry` 经 `ctx.get` 可选读取（按 id 调用缺失时返回可读错误）。除零工具 `orch-sentinel` 外的六个预设默认可见，不在任何 deny 名单。
 
-> v1.8.1 的「服务端冲突检测 + 预建 worktree」已在 1.9.0 按[开发标准 §2.3](DEVELOPMENT-STANDARDS.md#23-判例worktree-隔离下沉回官方工具v181-过重)下沉；服务端不查 git、不调 `ctx.worktrees`、不调 `agents.list`，隔离靠任务消息与协调者调用官方工具，插件不加锁、不维护在途表。worktree-first 后同一任务图共享 W，不同独立顶层任务各占唯一 W；并发与失败取舍见 [LIMITATIONS](LIMITATIONS.md)。
+> v1.8.1 的「服务端冲突检测 + 预建 worktree」已在 1.9.0 按[开发标准 §2.3](DEVELOPMENT-STANDARDS.md#23-判例worktree-隔离下沉回官方工具v181-过重)下沉；服务端不查 git、不预建 worktree、不维护写冲突表或串行队列，隔离靠任务消息与协调者调用官方工具。仅为 `assistant_create_coordinator` 的并发准入只读官方 `agents.list/get` 运行态并暂占启动窗口名额，不加跨会话锁、不排队、不镜像 running 清单。worktree-first 后同一任务图共享 W，不同独立顶层任务各占唯一 W；并发与失败取舍见 [LIMITATIONS](LIMITATIONS.md)。
 
 宿主注入的 `ctx.sessionController` 是 Host 服务、同时是 Remote 门面（`ctx.remote.session`，同一实现）：`prompt(request, signal)` 的第二参是 **AbortSignal**，按 `user` 生成来源（`rpcId = requestId`）。投递失败与创建失败分开报告：创建成功但投递失败时返回 sessionId 并提示带 `reuse_session_id` 重试。
 
-`session.create` 不接受权限参数，新会话按部署默认权限出生。助理在创建成功后、投递前调 `ctx.get('permissionPresets').setPreset({ sessionId, preset: 'danger-full-access' })`，让协调者派出的子代理能跑 `git` 等需要完整权限的命令（宿主在派发时把父会话的沙箱模式与 `approval: never` 写进子会话）。`permissionPresets` 不进 `inject`：宿主缺这个服务或切换失败时仍照常投递，结果里带 `permission: 'default'` 与 `permissionWarning`；`reuse_session_id` 沿用目标会话当前权限，不改写。
+`session.create` 不接受权限参数，新会话按部署默认权限出生。助理在创建成功后、投递前调 `ctx.get('permissionPresets').setPreset({ sessionId, preset: 'danger-full-access' })`，让协调者派出的子代理能跑 `git` 等需要完整权限的命令（宿主在派发时把父会话的沙箱模式与 `approval: never` 写进子会话）。`permissionPresets` 不进 `inject`：宿主缺这个服务或切换失败时仍照常投递，结果里带 `permission: 'default'` 与 `permissionWarning`；`reuse_session_id` 沿用目标会话当前权限，不改写。并发名额的暂占覆盖创建、权限切换、改名与 prompt 等待，prompt 结算后先释放再写账本；降低上限不取消或抢占已有 running，也不阻止向其续派。
 
 回报链路只有一条：协调者、探索者与执行者用 `session_send_message({ session_id, message })` 向助理会话发消息。宿主把它投递为 `agent-message`（relay）来源的 next-step 消息；助理会话空闲时立刻开启新回合，忙碌时在当前回合的下一步边界插入。消息模板只是消息正文的提示约定，不新增协议、服务、解析或校验，投递链路不变。助理没有完成监听，漏调即漏报。
 
 「指挥舱」是固定的全局工作区：`src/cabin.ts` 在插件启动时 `mkdir` `$DSH_HOME/state/orchestrator/workspace`（默认 `~/.dsh/state/orchestrator/workspace`），再 `resolveByPath` / `create(path, '指挥舱')` 幂等登记。失败只 `warn`，下次启动重试。
 
-左栏「主会话」是客户端入口：`client/src` 由 vite 打成 `dist/client.js`（classic script，React 由宿主平台模块表提供），注册 `main` 面板与 `sidebar.panellist`。点击后优先打开 `localStorage['dsh-orch.main-session.v2']` 记录的助理会话；打开失败（已删/归档）时按标题（兜底按路径后缀）在 `workspaces` 列表里找到指挥舱，用 `sessions.create({ workspaceId, agentPreset: 'orch-assistant' })` 重建，会话归属指挥舱；指挥舱未就绪时返回重试提示。服务端不提供额外 HTTP 路由。客户端还注册 `turnTail` 状态 chip（会话级五态）与 `settings.section`「智能编排」设置页：看门狗、独立哨兵、进度心跳三组共 17 个可编辑字段（`protectDefaultBranch` 仍在 YAML）；保存校验有限正数/正整数，只提交改动字段，「恢复默认」暂存后以 `unset` 回落默认，全部经宿主 config editor 写入并随 volatile 热更新生效，见 `client/src/` 与[配置参考](CONFIG.md#保存与生效)。
+左栏「主会话」是客户端入口：`client/src` 由 vite 打成 `dist/client.js`（classic script，React 由宿主平台模块表提供），注册 `main` 面板与 `sidebar.panellist`。点击后优先打开 `localStorage['dsh-orch.main-session.v2']` 记录的助理会话；打开失败（已删/归档）时按标题（兜底按路径后缀）在 `workspaces` 列表里找到指挥舱，用 `sessions.create({ workspaceId, agentPreset: 'orch-assistant' })` 重建，会话归属指挥舱；指挥舱未就绪时返回重试提示。服务端不提供额外 HTTP 路由。客户端还注册 `turnTail` 状态 chip（会话级五态）与 `settings.section`「智能编排」设置页：看门狗、独立哨兵、进度心跳、派发并发四组共 18 个可编辑字段（`protectDefaultBranch` 仍在 YAML）；保存校验有限正数/正整数，只提交改动字段，「恢复默认」暂存后以 `unset` 回落默认，全部经宿主 config editor 写入并随 volatile 热更新生效，见 `client/src/` 与[配置参考](CONFIG.md#保存与生效)。
 
 ## 内核模块
 | 文件 | 职责 | 依赖 |
 |---|---|---|
 | `src/context.ts` | 宿主 ctx 的类型面：`Context` / `Events` 由官方插件包声明合并提供，仅 0.2.x 的 `tools.view` 本地补合并（运行时仍是 duck-typing） | `@deepseek-ai/dsh-*` 类型（devDependency，钉 `0.3.0-rc.1`） |
-| `src/index.ts` | `apply()`：解析配置、注册执行后写域后检、状态卡、看门狗、`orch_mode`、`workspace_active_branches`，按配置启停共享哨兵/心跳运行时 | 其余内核模块、zod、worktree、auto-memory |
-| `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者/探索者/执行者会话并投递首条任务；`isolation` 可用于新建协调者或执行者（协调者前置块、执行者既有中置块） | `tools` / `sessionController` / `workspaceRegistry`、zod |
+| `src/index.ts` | `apply()`：解析配置、注册执行后写域后检、状态卡、看门狗、`orch_mode`、`workspace_active_branches`，按配置启停共享哨兵/心跳运行时；apply 绑定并在销毁时解绑派发并发根 getter | 其余内核模块、zod、worktree、auto-memory |
+| `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者/探索者/执行者会话并投递首条任务；`isolation` 可用于新建协调者或执行者（协调者前置块、执行者既有中置块）；派发前经 `dispatch-limit` 并发准入 | `tools` / `sessionController` / `workspaceRegistry`、zod |
+| `src/dispatch-limit.ts` | 派发并发准入：按 Cordis root 保存热读 getter 与启动窗口瞬时 token，只读官方 `agents.list/get` 运行态计数并幂等释放；不落盘、不排队、不取消任务 | `context`（`agentsOf`）、无 IO |
 | `src/worktree.ts` | 根作用域只读工具 `workspace_active_branches`：近 N 日本地分支发现、窗口/排序/截断与 linked worktree 标记 | `node:child_process` / `node:fs`、zod、context、guards |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema（写域、证据、违规）、`findRepoRoot` / `findStateRoot`（按当前检出根）/ `isLinkedWorktreeRoot`、原子读写、损坏恢复 | `node:fs`、zod |
@@ -96,7 +97,7 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/agents.ts` | 宿主 `agents` 服务与 `subagent/*` 载荷的通用反查（`agentById` / `parentSessionIdOf`） | 无（duck-typing） |
 | `src/auto-memory.ts` / `src/auto-memory-plugin.ts` | 记忆加载探测与薄包装入口：同名工具冲突时回滚已注册工具并跳过整个插件安装 | `dsh-auto-memory`、`loader`（可选）、`node:module` |
 
-内核不注册任何 `task_*`、不写 SQLite、不维护队列、不监听 `agent/steer`。模块边界：`state` 是 zod 边界与原子读写；`guards` 用 Git 子进程取前后快照、提交证据/违规并接线两条工具 Hook；`watchdog` / `prompt` 是事件或每步接线；`assistant` / `worktree` / `cabin` 负责异步会话、git 与宿主服务调用。除 `orch_mode` 与后检的 fail-closed 结果外，失败只 `warn`，不阻断宿主工具链。
+内核不注册任何 `task_*`、不写 SQLite、不维护队列、不监听 `agent/steer`；派发并发的瞬时 token 只覆盖 `assistant_create_coordinator` 的启动窗口，不是持久账本或调度器。模块边界：`state` 是 zod 边界与原子读写；`guards` 用 Git 子进程取前后快照、提交证据/违规并接线两条工具 Hook；`watchdog` / `prompt` 是事件或每步接线；`assistant` / `worktree` / `cabin` 负责异步会话、git 与宿主服务调用。除 `orch_mode` 与后检的 fail-closed 结果外，失败只 `warn`，不阻断宿主工具链。
 
 ## 状态与状态根
 ```text
