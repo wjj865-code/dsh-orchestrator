@@ -28,7 +28,7 @@ interface Unpacked {
 
 /** `files` 白名单下必须真实出现在 tarball 里的路径（`.dsh-package-root` 是 workspace 源码态根标记）。 */
 const REQUIRED_PACKED = [
-  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/cabin.js', 'lib/preset-tools.js',
+  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js',
   'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
   'skills/coordinator/orch-plan/SKILL.md', 'skills/coordinator/orch-memory/SKILL.md', 'skills/planner/plan-protocol/SKILL.md',
   'skills/worker/executor-protocol/SKILL.md', 'skills/worker/refactor/SKILL.md',

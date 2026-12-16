@@ -9,13 +9,14 @@ import {
 } from './guards.ts'
 import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState } from './state.ts'
+import { selectMessageTemplate } from './communication.ts'
 
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, ...MANAGED_PRESETS])
 
 const ROLE_HINT: Record<string, string> = {
-  [COORDINATOR_PRESET]: '禁止写文件/Shell；开工先用 workspace_active_branches 选 base、enter_worktree 进入唯一 worktree，再 orch_mode start/scope；常规子代理继承你的 worktree 无需再进入/退出（直派 executor 保留 worktree 工具）；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；派任务用结论/改动/验证/风险四字段约定（目标/写域或只读/通过标准与必跑验收/隔离与约束），续派与回报要求同用四字段、正文尽量≤200字；回报、向用户总结只留改变决策的信息，长细节由执行者写 .dsh-orch/reports/<slug>.md，你只引用相对路径并按需 present，自己不写盘；验收先看证据，高风险或自证不足才派 orch-verifier。',
-  [EXECUTOR_PRESET]: '协调者已进入的工作目录由你继承时直接在其中工作（常规无需再 enter/exit；直派任务按 isolation 要求用官方 worktree 工具切换）；只改分配的 writeScopes；结算与所有回报按结论、改动、验证、风险四字段，正文尽量≤200字；改动写实际改动、关键文件及分支与 worktree 路径，验证写实际命令、退出码与关键输出，有验证动作必须写，无风险省略风险行；超长时你先把详细版写到当前 worktree 根下 .dsh-orch/reports/<slug>.md，消息只给四字段短结论并引用该相对路径。',
-  [VERIFIER_PRESET]: '只读复查改动面与直接依赖，不写盘；验证必须发生在最后一次写入之后；回报按结论、改动、验证、风险四字段，结论写 VERDICT: PASS、FAIL 或 ENV-BLOCKED 并给一句话判断，证据放验证，阻塞项带 file:line、未覆盖项放风险，无风险省略风险行；正文尽量≤200字，但完整独立验收报告是交付物例外可超出、保留完整证据；纯只读可省改动。',
+  [COORDINATOR_PRESET]: '禁止写文件/Shell；开工先用 workspace_active_branches 选 base、enter_worktree 进入唯一 worktree，再 orch_mode start/scope；常规子代理继承你的 worktree 无需再进入/退出（直派 executor 保留 worktree 工具）；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；向子代理/任务板下发用〈任务单〉目标/范围/验收/边界（任务板 description 持久详版可长），可按任务指定回报模板（id 或中文名，如通用回报；默认 explorer→探索回报、planner→计划摘要、executor→执行回报、verifier→验收回报），进行中按需用〈进度心跳〉阶段/进度/阻塞，向助理与用户最终总结用〈交付汇报〉交付/验证/风险/后续；正文尽量≤200字，长细节由执行者写 .dsh-orch/reports/<slug>.md，你只引用相对路径并按需 present，自己不写盘；验收先看证据，高风险或自证不足才派 orch-verifier。',
+  [EXECUTOR_PRESET]: '协调者已进入的工作目录由你继承时直接在其中工作（常规无需再 enter/exit；直派任务按 isolation 要求用官方 worktree 工具切换）；只改分配的 writeScopes；默认用〈执行回报〉改动/验证/风险：改动写实际改动、关键文件及分支与 worktree 路径（无改动或阻塞写明），验证写实际命令、退出码与关键输出（有验证动作必须写），风险写未决/阻塞/待确认（无则省略）；任务指定其他模板以任务为准，正文尽量≤200字；超长时你先把详细版写到当前 worktree 根下 .dsh-orch/reports/<slug>.md，消息只给短字段结论并引用该相对路径。',
+  [VERIFIER_PRESET]: '只读复查改动面与直接依赖，不写盘；验证必须发生在最后一次写入之后；默认用〈验收回报〉结论/证据/复现：结论写 VERDICT: PASS、FAIL 或 ENV-BLOCKED 并给一句话判断/阻塞，证据写 diff 范围、阻塞 file:line 与未覆盖项，复现写命令、退出码与关键输出；任务指定其他模板以任务为准，正文尽量≤200字，但完整独立验收报告是交付物例外可超出、保留完整证据；沙箱拒绝记 ENV-BLOCKED，建议切 danger-full-access 或本地终端复验。',
 }
 
 export function renderStatusCard(state: OrchState, preset: string | undefined, agentId?: string): string {
@@ -23,11 +24,13 @@ export function renderStatusCard(state: OrchState, preset: string | undefined, a
   const fresh = state.evidence.filter(item => !item.stale && (state.lastWriteAt === undefined || item.at >= state.lastWriteAt))
   const stale = state.evidence.filter(item => item.stale).length
   const managed = isManagedPreset(preset)
+  const template = selectMessageTemplate({ preset })
   const lines = [
     '## 编排状态（v1 Hook）',
     `- 阶段：${state.phase}`,
     `- 写域：${state.writeScopes.length} 条`,
     `- 验证证据：${fresh.length} 条新鲜 / ${stale} 条失效${state.lastWriteAt === undefined ? '' : '（最后一次写入后需重新验证）'}`,
+    `- 当前回报模板：${template.name}（${template.fields.join(' / ')}）`,
   ]
   if (managed) {
     const paths = writablePathsOf(effectiveScopes(state, preset, agentId))

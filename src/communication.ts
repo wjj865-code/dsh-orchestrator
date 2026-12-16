@@ -1,0 +1,91 @@
+// 轻量结构化消息模板目录：纯选择与提示渲染，不解析消息、不校验、不截断、不提供新服务。
+export type MessageTemplateId =
+  | 'task-brief'
+  | 'exploration-report'
+  | 'plan-summary'
+  | 'execution-report'
+  | 'verification-report'
+  | 'progress-heartbeat'
+  | 'delivery-report'
+  | 'general-report'
+
+export type MessageStage = 'task' | 'progress' | 'plan' | 'execute' | 'verify' | 'delivery'
+
+export interface MessageTemplate {
+  readonly id: MessageTemplateId
+  readonly name: string
+  readonly fields: readonly string[]
+  readonly optionalFields: readonly string[]
+}
+
+export interface MessageTemplateSelection {
+  readonly explicit?: string | undefined
+  readonly stage?: MessageStage | undefined
+  readonly preset?: string | undefined
+}
+
+export const MESSAGE_TEMPLATES = [
+  { id: 'task-brief', name: '任务单', fields: ['目标', '范围', '验收', '边界'], optionalFields: [] },
+  { id: 'exploration-report', name: '探索回报', fields: ['发现', '证据', '建议'], optionalFields: ['建议'] },
+  { id: 'plan-summary', name: '计划摘要', fields: ['判断', '依据', '方案', '待定'], optionalFields: ['待定'] },
+  { id: 'execution-report', name: '执行回报', fields: ['改动', '验证', '风险'], optionalFields: ['风险'] },
+  { id: 'verification-report', name: '验收回报', fields: ['结论', '证据', '复现'], optionalFields: [] },
+  { id: 'progress-heartbeat', name: '进度心跳', fields: ['阶段', '进度', '阻塞'], optionalFields: ['阻塞'] },
+  { id: 'delivery-report', name: '交付汇报', fields: ['交付', '验证', '风险', '后续'], optionalFields: ['风险', '后续'] },
+  { id: 'general-report', name: '通用回报', fields: ['结论', '改动', '验证', '风险'], optionalFields: ['改动', '风险'] },
+] as const satisfies readonly MessageTemplate[]
+
+const STAGE_TEMPLATES: Readonly<Record<MessageStage, MessageTemplateId>> = {
+  task: 'task-brief',
+  progress: 'progress-heartbeat',
+  plan: 'plan-summary',
+  execute: 'execution-report',
+  verify: 'verification-report',
+  delivery: 'delivery-report',
+}
+
+const PRESET_TEMPLATES: Readonly<Record<string, MessageTemplateId>> = {
+  'orch-assistant': 'delivery-report',
+  'orch-coordinator': 'delivery-report',
+  'orch-explorer': 'exploration-report',
+  'orch-planner': 'plan-summary',
+  'orch-executor': 'execution-report',
+  'orch-verifier': 'verification-report',
+}
+
+const GENERAL_REPORT: MessageTemplateId = 'general-report'
+
+function templateById(id: MessageTemplateId): MessageTemplate {
+  const found = MESSAGE_TEMPLATES.find(template => template.id === id)
+  if (found === undefined) throw new Error(`unknown message template: ${id}`)
+  return found
+}
+
+/** 纯选择器：有效显式指定（id 或中文名）> 阶段覆盖 > 预设默认 > general-report。 */
+export function selectMessageTemplate(selection: MessageTemplateSelection = {}): MessageTemplate {
+  const explicit = selection.explicit?.trim()
+  if (explicit !== undefined && explicit !== '') {
+    const byName = MESSAGE_TEMPLATES.find(template => template.id === explicit || template.name === explicit)
+    if (byName !== undefined) return byName
+  }
+  const stageId = selection.stage !== undefined && Object.hasOwn(STAGE_TEMPLATES, selection.stage)
+    ? STAGE_TEMPLATES[selection.stage]
+    : undefined
+  if (stageId !== undefined) return templateById(stageId)
+  const presetId = selection.preset !== undefined && Object.hasOwn(PRESET_TEMPLATES, selection.preset)
+    ? PRESET_TEMPLATES[selection.preset]
+    : undefined
+  if (presetId !== undefined) return templateById(presetId)
+  return templateById(GENERAL_REPORT)
+}
+
+/** 生成单条 session_send_message 汇报要求；正文只含模板名、有序字段样例与统一软约束。 */
+export function renderReportInstruction(sessionId: string, selection: MessageTemplateSelection = {}): string {
+  const template = selectMessageTemplate(selection)
+  const fields = template.fields.map(field => `${field}：…`).join('；')
+  const optional = template.optionalFields.length > 0
+    ? `没有内容的可选项（${template.optionalFields.join('、')}）整项省略，不写空话。`
+    : '没有内容的空话不写。'
+  const message = `【${template.name}】${fields}。正文尽量≤200字；这是软约束，不校验、不截断，命令、路径、退出码与必要证据按原样保留，证据需要可略超。${optional}若任务明确指定其他回报模板，以任务指定为准。超长详细版由有写权限的 orch-executor 写当前 worktree 根下 .dsh-orch/reports/<slug>.md，消息只留模板短字段并引用该相对路径。`
+  return `【回报要求】完成后必须调用 session_send_message({ session_id: "${sessionId}", message: "${message}" }) 向主会话汇报。`
+}

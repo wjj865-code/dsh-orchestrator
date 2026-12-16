@@ -7,6 +7,7 @@ import {
   type Context, type HostToolOutput, type HostWorkspace, type SessionId, type SessionRequestId,
 } from './context.ts'
 import type { GuardExecution } from './guards.ts'
+import { renderReportInstruction } from './communication.ts'
 import { recordDispatchBinding } from './sentinel-state.ts'
 
 export const name = 'dsh-orchestrator-assistant'
@@ -17,9 +18,6 @@ const ASSISTANT_EXECUTOR_PRESET = 'orch-executor'
 const ASSISTANT_AGENT_PRESETS = ['orch-coordinator', 'orch-explorer', 'orch-executor'] as const
 const FULL_ACCESS_PRESET = 'danger-full-access'
 const MAX_WORKSPACES = 100
-
-const REPORT_INSTRUCTION = (assistantSessionId: string): string =>
-  `【汇报要求】完成后必须调用 session_send_message({ session_id: "${assistantSessionId}", message: "结论：…；改动：…；验证：…；风险：…。正文尽量≤200字；命令/路径/退出码按原样保留，证据需要可略超；无风险省略风险行。超长详细版由有写权限的 orch-executor 写当前 worktree 根下 .dsh-orch/reports/<slug>.md，消息只留四字段短结论并引用该相对路径。" }) 向主会话汇报。`
 
 const WORKTREE_RULES = '并行写任务 name 必须唯一，同一 worktree 不得并发写，复用已有 worktree 先等前一任务结束；失败时换唯一 name 或停下报告，不清理半成品。'
 
@@ -69,8 +67,8 @@ const isolationInstruction = (agentPreset: string, isolation: IsolationChoice | 
   return undefined
 }
 
-const taskMessage = (task: string, isolationBlock: string | undefined, assistantSessionId: string, position: 'before' | 'after'): string => {
-  const report = REPORT_INSTRUCTION(assistantSessionId)
+const taskMessage = (task: string, isolationBlock: string | undefined, assistantSessionId: string, position: 'before' | 'after', preset: string | undefined): string => {
+  const report = renderReportInstruction(assistantSessionId, { preset })
   if (isolationBlock === undefined) return `${task}\n\n${report}`
   return position === 'before' ? `${isolationBlock}\n\n${task}\n\n${report}` : `${task}\n\n${isolationBlock}\n\n${report}`
 }
@@ -96,13 +94,13 @@ const listParameters: Record<string, unknown> = {
 const createParameters: Record<string, unknown> = {
   type: 'object',
   properties: {
-    task: { type: 'string', description: '交给目标会话的完整任务描述；下发用四字段约定（结论写可观测结果，改动写允许写入的路径/写域或只读，验证写通过标准与必跑命令/输出摘要，风险写隔离要求、边界与已知风险），可附回报要求（同四字段、正文尽量≤200字，超长由有写权限的 orch-executor 落 .dsh-orch/reports/ 并引用相对路径）' },
+    task: { type: 'string', description: '交给目标会话的完整任务描述；下发用〈任务单〉模板：目标写可观测结果，范围写允许写入的路径/写域或交付物（只读写只读），验收写通过标准与必跑命令/输出摘要，边界写隔离要求、禁止事项、依赖与已知风险；可在任务中指定其他回报模板（id 或中文名，如通用回报），未指定时工具按目标 preset 动态追加对应回报模板要求。正文尽量≤200字，超长由有写权限的 orch-executor 落当前 W 下 .dsh-orch/reports/ 并引用相对路径' },
     workspace_id: { type: 'string', description: '从 assistant_list_workspaces 结果里选中的工作区 id；新建会话必填。先列工作区按标题/路径判断，判断不了就用 ask_user_question 问用户，不猜' },
     title: { type: 'string', description: '会话标题（可选）' },
-    reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；复用不注入隔离块，沿用该会话当前权限；投递重试需把同样的 worktree 隔离要求写进 task 正文' },
+    reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；复用不注入隔离块，沿用该会话当前权限；投递重试需把同样的 worktree 隔离要求写进 task 正文；复用无法得知目标 preset，尾部回报要求回退〈通用回报〉（结论/改动/验证/风险），任务显式指定其他模板以任务为准' },
     agent_preset: {
       type: 'string',
-      description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略本参数交给协调者，由协调者进入 worktree、start/scope 授权后派执行者；也可按 main 既有能力直派 orch-executor（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入）。与 reuse_session_id 互斥；仅 orch-coordinator 或 orch-executor 可配 isolation，explorer、planner、verifier 或复用传 isolation 报参数错误',
+      description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略本参数交给协调者，由协调者进入 worktree、start/scope 授权后派执行者；也可按 main 既有能力直派 orch-executor（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入）。与 reuse_session_id 互斥；仅 orch-coordinator 或 orch-executor 可配 isolation，explorer、planner、verifier 或复用传 isolation 报参数错误。目标 preset 决定工具动态追加的回报模板：orch-coordinator→〈交付汇报〉、orch-explorer→〈探索回报〉、orch-executor→〈执行回报〉',
     },
     isolation: {
       type: 'object',
@@ -195,7 +193,7 @@ const reuseSession = async (
   signal: AbortSignal,
 ): Promise<string> => {
   try {
-    const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId, 'after'), signal)
+    const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId, 'after', undefined), signal)
     if (error !== undefined) return error
     await recordDispatchSafely(ctx, assistantSessionId, sessionId)
     return JSON.stringify({ sessionId, reused: true })
@@ -325,7 +323,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
       // 标题只是展示信息，改名失败不影响派发。
     }
   }
-  const content = taskMessage(args.task, isolationInstruction(agentPreset, isolation), assistantSessionId, agentPreset === ASSISTANT_COORDINATOR_PRESET ? 'before' : 'after')
+  const content = taskMessage(args.task, isolationInstruction(agentPreset, isolation), assistantSessionId, agentPreset === ASSISTANT_COORDINATOR_PRESET ? 'before' : 'after', agentPreset)
   const retry = retrySuffix(agentPreset, isolation)
   try {
     const error = await prompted(controller, sessionId, content, signal)
@@ -358,7 +356,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。先判级：无需工作区访问或一句话能答的直接回答，不派会话；仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略 agent_preset 交给协调者，由协调者进入 worktree、start/scope 授权后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入任务指定的 worktree）。派会话前先调 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问用户，不猜。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id，延续不能与 agent_preset 或 isolation 同用，独立任务新建。隔离仅用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 见 schema，from 为选定 base；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree，复用前先等前一任务结束）；先按 isolation 参数说明用 workspace_active_branches 选 base。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start/scope，再任何工作；未传 isolation 给 workspace_active_branches 通用兜底，base 以任务正文或用户确认为准，不猜），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己的会话调用 enter_worktree({ name, from }) 新建，省略 from 只传 name 复用；未传给 workspace_active_branches 兜底），汇报最后；复用会话不注入 enter 或隔离块。explorer、planner、verifier 或复用传 isolation 报参数错误。每个独立顶层写任务使用唯一 name/worktree，并行写任务 name 必须唯一，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 worktree 无需再 enter/exit，直派 executor 可自行切换 worktree；官方工具失败由模型换唯一 name 或停下报告，不自动清理半成品。服务端不查 git、不预建 worktree、不校验分支存在性、不检测同工作区写冲突、不自动重试。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，等会话汇报；收到汇报后按四字段向用户总结（长细节引用执行者已落盘的 .dsh-orch/reports/<slug>.md 相对路径，自己不写盘），不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。先判级：无需工作区访问或一句话能答的直接回答，不派会话；仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略 agent_preset 交给协调者，由协调者进入 worktree、start/scope 授权后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入任务指定的 worktree）。派会话前先调 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问用户，不猜。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id，延续不能与 agent_preset 或 isolation 同用，独立任务新建。隔离仅用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 见 schema，from 为选定 base；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree，复用前先等前一任务结束）；先按 isolation 参数说明用 workspace_active_branches 选 base。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start/scope，再任何工作；未传 isolation 给 workspace_active_branches 通用兜底，base 以任务正文或用户确认为准，不猜），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己的会话调用 enter_worktree({ name, from }) 新建，省略 from 只传 name 复用；未传给 workspace_active_branches 兜底），汇报最后；复用会话不注入 enter 或隔离块。explorer、planner、verifier 或复用传 isolation 报参数错误。每个独立顶层写任务使用唯一 name/worktree，并行写任务 name 必须唯一，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 worktree 无需再 enter/exit，直派 executor 可自行切换 worktree；官方工具失败由模型换唯一 name 或停下报告，不自动清理半成品。服务端不查 git、不预建 worktree、不校验分支存在性、不检测同工作区写冲突、不自动重试。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。创建后结束回合，等会话汇报；收到汇报后按〈交付汇报〉模板向用户总结（交付/验证/风险/后续；长细节引用执行者已落盘的 .dsh-orch/reports/<slug>.md 相对路径，自己不写盘），不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

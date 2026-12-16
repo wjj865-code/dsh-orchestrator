@@ -31,7 +31,7 @@
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `assistant_list_workspaces` | — | 返回已登记工作区的 `{ id, title, path }`，最多 100 条 |
-| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`；另有纯只读 `orch-explorer` 与保留的直派 `orch-executor`）；`isolation?`（仅新建 `orch-coordinator` 或 `orch-executor`：`{ name, from? }`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；新建协调者时把准确的 `enter_worktree({ name, from? })` 前置块放最前（先进入、再 `orch_mode start`、再任何工作）、正文随后；新建执行者时正文开头、隔离要求居中；最后固定附向助理会话按四字段（结论/改动/验证/风险）回报的要求，正文尽量≤200字，超长详细版由执行者落盘并只引用相对路径（见[四字段沟通约定](ARCHITECTURE.md#四字段沟通约定)） |
+| `assistant_create_coordinator` | `task`；`workspace_id`（新建必填）；`title?`；`reuse_session_id?`；`agent_preset?`（默认 `orch-coordinator`；另有纯只读 `orch-explorer` 与保留的直派 `orch-executor`）；`isolation?`（仅新建 `orch-coordinator` 或 `orch-executor`：`{ name, from? }`） | 新建指定 preset 的会话、切到完整权限并投递任务，或向已有会话投递；新建协调者时把准确的 `enter_worktree({ name, from? })` 前置块放最前（先进入、再 `orch_mode start`、再任何工作）、正文随后；新建执行者时正文开头、隔离要求居中；最后按目标 preset 动态追加向助理会话的回报模板要求：新建 `orch-coordinator`→〈交付汇报〉交付/验证/风险/后续、`orch-explorer`→〈探索回报〉发现/证据/建议、`orch-executor`→〈执行回报〉改动/验证/风险；`reuse_session_id`/未知 preset 回退〈通用回报〉结论/改动/验证/风险。任务正文传什么仍逐字投递，正文尽量≤200字，超长详细版由执行者落盘并只引用相对路径（见[消息模板与结构化沟通](ARCHITECTURE.md#消息模板与结构化沟通)） |
 
 新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`，不再有 `worktree` 字段。宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。入参用 zod 可辨识联合校验：复用、新建写会话、新建只读会话三种形态互斥，`agent_preset` 只能是白名单值，互斥参数、未知字段（含旧 `worktree_branch` / `base_branch`）直接由 zod 报错并列出允许值。
 
@@ -39,7 +39,7 @@
 
 `workspace_id` 必须是 `assistant_list_workspaces` 返回的列表里的原样 id；非法时返回可选路径，不创建会话；`workspace_active_branches` 不在任何 deny 名单，除零工具哨兵外六个预设都可见。工作区选择、复用/新建、preset 分级与是否追问都由模型决定，工具不做启发式匹配。助理预设的 `preset-tools` deny 名单原样保留：写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`wait_agent`、`orch_mode` 与 `team_task_*`；协调者的 `&readOnlyDeny` 名单也原样保留（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`），协调者与执行者都挂官方 `tool-worktree`。四个受管子代理共用窄名单 `&managedRootDeny`，只遮根作用域里的 `exec_command` / `write_stdin` / `terminal_*` / `user_terminal_*` / `cua_run_code` / `wait_agent` / `working_directory` / `plugin_manager`，不遮 `read` / `bash` / `pwsh`，也不遮执行者自己挂载的 worktree 工具；`run_code` 是平台保留传输，不能 deny。只读三角色在挂载层关闭 `write`/`edit`/`apply_patch`（见下表），executor 保留写工具与 `tool-fs` 全开及 worktree 工具；`orch-sentinel` 不挂 `preset-tools`，改用专用 `sentinel-surface` 的 `restrict({ allow: [] })` 空工具面。工具数量与名单由 `test/platform/cordis-patch-yaml.test.ts` 锁定，真机由 `pnpm run probe` 复核。
 
-协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 按四字段（结论/改动/验证/风险）向发起任务的助理会话回报：结论一句话结果或判断，改动写实际改动、关键文件及分支/worktree 路径，验证写实际命令、退出码与关键输出，风险写未覆盖/未决项（没有则省略整行），不复述过程。正文尽量≤200字，命令/路径/退出码/短证据按原样保留、证据需要可略超；这只是提示约定，不校验、不截断、不新增协议或服务，投递链路不变。超长详细版由有写权限的 executor 写成当前 W 根下 `.dsh-orch/reports/<slug>.md`，消息只留短结论与相对路径；详见[四字段沟通约定](ARCHITECTURE.md#四字段沟通约定)。
+协调者、探索者与执行者因此都挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报。模板目录与选择在纯模块 `src/communication.ts`：`task-brief` 任务单（目标/范围/验收/边界，下发与任务板）、`exploration-report` 探索回报（发现/证据/建议，explorer 默认）、`plan-summary` 计划摘要（判断/依据/方案/待定，planner 默认）、`execution-report` 执行回报（改动/验证/风险，executor 默认）、`verification-report` 验收回报（结论/证据/复现，verifier 默认，结论首含 `VERDICT`）、`progress-heartbeat` 进度心跳（阶段/进度/阻塞，协调者按需）、`delivery-report` 交付汇报（交付/验证/风险/后续，协调者→助理、助理→用户最终总结）、`general-report` 通用回报（结论/改动/验证/风险，默认回退/任务显式指定）。选择优先级：有效显式指定（id 或中文名）> 阶段覆盖 > 预设默认 > 通用回报；无效显式指定忽略回退，不抛错。空的可选项整项省略、不复述过程；正文尽量≤200字，命令/路径/退出码/短证据按原样保留、证据需要可略超；这只是提示约定，不校验、不截断、不新增协议或服务，投递链路不变。超长详细版由有写权限的 executor 写成当前 W 根下 `.dsh-orch/reports/<slug>.md`，消息只留短字段结论与相对路径；详见[消息模板与结构化沟通](ARCHITECTURE.md#消息模板与结构化沟通)。
 
 ## 各角色工具面
 
@@ -75,7 +75,7 @@
 
 | 工具 | 用途 |
 |---|---|
-| `team_task_create` | 建任务：`subject` / `description` / `blockedBy` / `writeScopes` 等；`description` 是持久任务说明，用结论/改动/验证/风险四字段组织（结论=交付结果/目标；改动=写域、涉及文件/交付物/约束；验证=验收标准与必须实际运行的命令；风险=依赖/前置阻塞/边界禁止/已知风险），可保留必要验收与写域细节、可较长，不丢约束；派发消息仍遵守正文尽量≤200字软约束 |
+| `team_task_create` | 建任务：`subject` / `description` / `blockedBy` / `writeScopes` 等；`description` 是持久任务说明，用〈任务单〉模板组织——目标=交付结果/目标；范围=写域、涉及文件/交付物与约束；验收=验收标准与必须实际运行的命令；边界=依赖/前置阻塞/隔离/禁止事项/已知风险。可保留必要验收与写域细节、可较长，不丢约束；派发消息仍遵守正文尽量≤200字软约束 |
 | `team_task_update` | 改状态、认领、完成；带 `expectedRevision` 时做 CAS |
 | `team_task_list` / `team_task_get` | 读任务板与单任务 |
 
@@ -85,9 +85,9 @@
 
 | 预设 | 技能目录 | 技能 |
 |---|---|---|
-| 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-memory`（记忆查询、写入与清理）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、派发硬规则、任务 description 与回报格式）、`orch-verify`（按需复核）、`plan-protocol` |
+| 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-memory`（记忆查询、写入与清理）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、派发硬规则、〈任务单〉与回报模板路由）、`orch-verify`（按需复核与交付汇报）、`plan-protocol` |
 | 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
-| 执行者 | `skills/worker` | `executor-protocol`（写域、隔离、真实自测、四字段结算与长报告落盘）、`karpathy-guidelines`、`refactor` |
+| 执行者 | `skills/worker` | `executor-protocol`（写域、隔离、真实自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines`、`refactor` |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 

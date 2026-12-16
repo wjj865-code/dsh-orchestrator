@@ -1,6 +1,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../../src/assistant.ts'
+import { selectMessageTemplate } from '../../src/communication.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { readSentinelBindings, sentinelBindingsPath } from '../../src/sentinel-state.ts'
 import { tempDir } from '../helpers.ts'
@@ -132,13 +133,27 @@ const oneToolCall = (text: string, name: string): ToolCall => {
   return call
 }
 
+const assertReportTemplate = (text: string, preset: string | undefined): { args: Record<string, unknown>; index: number } => {
+  const template = selectMessageTemplate(preset === undefined ? {} : { preset })
+  const report = oneToolCall(text, 'session_send_message')
+  const message = String(report.args.message)
+  assert.ok(message.includes(template.name), `缺少回报模板名 ${template.name}`)
+  let last = -1
+  for (const field of template.fields) {
+    const at = message.indexOf(`${field}：`, last + 1)
+    assert.ok(at > last, `模板 ${template.name} 字段 ${field} 缺失或顺序错误：${message}`)
+    last = at
+  }
+  return report
+}
+
 test('assistant_list_workspaces 返回 id/标题/路径，不猜测工作区', async () => {
   const { call } = setup()
   const rows = JSON.parse(await call('assistant_list_workspaces')) as unknown
   assert.deepEqual(rows, workspaceRows)
 })
 
-test('assistant_create_coordinator 按 workspace_id 新建协调者并投递汇报要求', async () => {
+test('assistant_create_coordinator 按 workspace_id 新建协调者并动态追加〈交付汇报〉要求', async () => {
   const { call, created, renamed, prompts, permissionCalls, order } = setup()
   const task = '修复构建失败'
   const raw = await call('assistant_create_coordinator', {
@@ -156,7 +171,7 @@ test('assistant_create_coordinator 按 workspace_id 新建协调者并投递汇�
   assert.equal(prompts[0]?.request.mode, 'queue')
   const text = promptText(prompts)
   assert.ok(text.includes(task))
-  const report = oneToolCall(text, 'session_send_message')
+  const report = assertReportTemplate(text, 'orch-coordinator')
   assert.equal(report.args.session_id, 'assistant-1')
   assert.ok(text.indexOf(task) < report.index)
   assert.ok(prompts[0]?.signal instanceof AbortSignal)
@@ -211,7 +226,7 @@ test('宿主没有 permissionPresets 时仍投递任务', async () => {
   assert.match(result.permissionWarning ?? '', /permissionPresets 不可用/)
 })
 
-test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不改其权限也不追加隔离块', async () => {
+test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不改其权限、不追加隔离块并回退〈通用回报〉', async () => {
   const { call, created, prompts, permissionCalls } = setup()
   const result = JSON.parse(await call('assistant_create_coordinator', {
     task: '继续修',
@@ -222,7 +237,7 @@ test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不
   assert.equal(prompts[0]?.request.sessionId, 'coordinator-old')
   const text = promptText(prompts)
   assert.ok(text.startsWith('继续修'))
-  const report = oneToolCall(text, 'session_send_message')
+  const report = assertReportTemplate(text, undefined)
   assert.equal(report.args.session_id, 'assistant-1')
   assert.ok(text.indexOf('继续修') < report.index)
   assert.equal(toolCalls(text, 'enter_worktree').length, 0)
@@ -231,14 +246,17 @@ test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不
   assert.deepEqual(result, { sessionId: 'coordinator-old', reused: true })
 })
 
-test('agent_preset 指定 explorer / executor 时按该 preset 创建会话（保留直派执行者入口）', async () => {
-  const { call, created } = setup()
+test('agent_preset 指定 explorer / executor 时按该 preset 创建会话并按目标模板追加〈探索回报〉/〈执行回报〉', async () => {
+  const { call, created, prompts } = setup()
   await call('assistant_create_coordinator', { task: '查 package.json 版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer' })
   await call('assistant_create_coordinator', { task: '改一个函数名', workspace_id: 'ws-orch', agent_preset: 'orch-executor' })
   assert.deepEqual(created, [
     { workspaceId: 'ws-orch', agentPreset: 'orch-explorer' },
     { workspaceId: 'ws-orch', agentPreset: 'orch-executor' },
   ])
+  assert.equal(prompts.length, 2)
+  assertReportTemplate(promptText(prompts, 0), 'orch-explorer')
+  assertReportTemplate(promptText(prompts, 1), 'orch-executor')
 })
 
 test('非法 agent_preset 在创建会话前报错并列出允许值', async () => {
