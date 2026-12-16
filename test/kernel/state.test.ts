@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   defaultState, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
-  writeScopeSchema, writeStateAt,
+  writeStateAt,
 } from '../../src/state.ts'
 import { tempDir } from '../helpers.ts'
 
@@ -59,11 +59,13 @@ test('状态读写：缺文件回落默认值，写入后可完整读回', () =>
   assert.equal(missing.active, false)
   assert.equal(missing.phase, 'idle')
   assert.deepEqual(missing.violations, [])
+  assert.equal('writeScopes' in missing, false, '默认状态不得保留第二份写域')
 
   const state = { ...defaultState(1), active: true, phase: 'execute' as const }
   writeStateAt(path, state)
   assert.deepEqual(readStateAt(path), state)
   assert.match(readFileSync(path, 'utf8'), /"phase": "execute"/)
+  assert.equal(readFileSync(path, 'utf8').includes('writeScopes'), false)
 })
 
 test('旧状态文件缺少 violations 时按默认空列表读取，违规记录可往返', () => {
@@ -103,10 +105,25 @@ test('损坏状态：改名留证并回落默认值，不抛错', () => {
   assert.ok(files.some(file => file.startsWith('state.json.corrupt-99')), files.join(','))
 })
 
-test('zod 边界：缺 agent 归属的写域、非法阶段与错误字段类型都被拒绝', () => {
-  assert.equal(writeScopeSchema.safeParse({ paths: ['src'] }).success, false)
-  assert.equal(writeScopeSchema.safeParse({ agentPreset: 'orch-executor', paths: [] }).success, true)
-  assert.equal(writeScopeSchema.safeParse({ agentId: 'a-1', paths: ['src'] }).success, true)
+test('旧状态残留 writeScopes 可读但被忽略，不回写、不迁移为第二份状态', () => {
+  const repo = makeRepo()
+  const path = stateFileForRoot(repo)
+  mkdirSync(join(repo, '.dsh-orch'), { recursive: true })
+  const legacy = {
+    ...defaultState(1), active: true, phase: 'execute',
+    writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }],
+  }
+  writeFileSync(path, JSON.stringify(legacy), 'utf8')
+  const state = readStateAt(path)
+  assert.equal(state.active, true)
+  assert.equal('writeScopes' in state, false)
+  assert.equal(readFileSync(path, 'utf8').includes('writeScopes'), true, '只读窥视不迁移旧文件')
+  updateStateAt(path, current => ({ ...current, phase: 'verify' }), 9)
+  assert.equal(readFileSync(path, 'utf8').includes('writeScopes'), false, '下次写入自然丢弃残留')
+  assert.equal(readStateAt(path).phase, 'verify')
+})
+
+test('zod 边界：非法阶段与错误字段类型回落默认值', () => {
   const poisoned = { ...defaultState(1), active: 'yes' }
   assert.equal(readStateAt((() => {
     const repo = makeRepo()

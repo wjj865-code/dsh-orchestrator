@@ -8,9 +8,9 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文
 
 ## 权限与写域
 
-- 默认只读，只在被授权的写域内写入；越界调用事后失败且不回滚。
-- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报；写域路径相对当前 worktree 根。
-- 严守指派的写域，不顺手改无关文件；给出真实命令的验证结果，不编造或省略失败。
+- 默认只读，只在被授权的写域内写入；越界调用事后失败且不回滚。唯一写域数据源是官方 Team 任务的 `write_scopes`：必须同时满足插件 `orch_mode` 已开启、官方 Team 可用、任务 `ownerId` 是你本人且 `status === 'in_progress'`；多个符合条件的任务取并集，其他任务/pending/completed/未开启/Team disabled 或不可读一律只读。
+- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报；写域是相对当前 worktree 根 W 的官方规范化路径前缀（无绝对路径、盘符、`..`、`.`、空段或反斜杠），按路径组件而非字符串前缀匹配，畸形项不授权。只改 Lead 通过官方 `team_task_update` 的 `reassign`/`edit` 分配给自己的范围，不要用 `orch_mode scope`（已删除）；受管非 Lead 的 `claim` 或携带 `write_scopes` 的 `edit` 会在工具执行前被拒（`ORCH_TEAM_WRITE_SCOPE_DENIED`），应由 Lead 分配。
+- 严守指派的写域，不顺手改无关文件；给出真实命令的验证结果，不编造或省略失败。任务 `complete`/`release`、owner 变更或编排关闭后授权即时撤销；需要继续写先请 Lead 重新分配。官方 `write_scopes` 只是 advisory 非锁，`writeScopeWarnings` 仅对 pending/in_progress 对照其他 in_progress 动态提示、不阻断/不主动推送/不持久化，pending-pending、大小写差异等可能漏报，不能把没有警告当作授权；重启后官方 Lead 任务与插件 `state.active` 缺一即只读，Shell/未知工具写入仍由插件执行后 Git 后检判失败且不回滚。
 
 ## 隔离与 worktree
 

@@ -202,7 +202,6 @@ test('只写报告：不触碰源码/配置/state/evidence，经真实 write-gua
   const beforeState = {
     ...defaultState(100),
     active: true,
-    writeScopes: [],
     evidence: [{ command: 'pnpm test', at: 100, exitCode: 0, stale: false }],
     lastWriteAt: 100,
     violations: [],

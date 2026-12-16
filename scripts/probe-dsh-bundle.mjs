@@ -21,10 +21,12 @@
 //      - 主仓里协调者 orch_mode start 被拒、status 只读可读，且不产生 .dsh-orch/state.json 或全局 ignore 副作用；受管子角色调 orch_mode 写动作被拒
 //      - 运行期使用隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG_CONFIG_HOME：协调者首次 enter_worktree 前幂等补齐临时全局 ignore（.agents/、.dsh-orch/），
 //        目标仓本地 .gitignore 不含这些规则且 git check-ignore 生效；不触碰真实 ~ 或用户 git 配置键
-//      - 协调者 A/B 各自进入唯一 worktree（二次 enter 被导航守卫拒绝），各自 orch_mode start/scope；state/scope/evidence/violations 按检出根隔离
+//      - 写域唯一来源是官方 Team 任务 write_scopes，插件 state 不再含 writeScopes、orch_mode 无 scope：协调者 A 的 Team 有 in_progress 遗留任务时 start 被拒，complete 该任务后才可开启；B 独立开启
 //      - 确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 tools.execute（不宣称完整多会话模型调度已实跑）：
+//        执行者作为自己 root 的 Team Lead 调真实官方 team_task_create(write_scopes)→reassign 给具名 lead 获得 in_progress 任务；
 //        B 写入/验证只改 W B；A 写入/验证只改 W A；A 越界写 → ORCH_WRITE_VIOLATION 且不回滚、A 证据全 stale、A complete 被拒，B 状态逐字节不变；
-//        A 复验后 complete 通过并保留违规历史、exit_worktree 退回主仓；B 仍保持自己的 scope/evidence，随后以自己的新鲜证据 complete 通过
+//        A 复验后官方 release 即时撤权、再次 reassign 恢复、官方 complete 再撤权，均用真实写入与 status 验证；最终复验后 orch_mode complete 通过并保留违规历史、exit_worktree 退回主仓；B 仍保持自己的官方任务/evidence，随后以自己的新鲜证据 complete 通过
+//      - 真实非 Lead 子代理无法在无模型 probe 中自动创建（子代理需创建真实 continuable child）：该来源拒绝由 test/kernel/team-authorization-source.test.ts 的真实 Cordis ToolsService 测试覆盖，probe 不伪称真机覆盖
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
 // 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build] [--ptc-root]
@@ -936,7 +938,7 @@ export function apply(ctx) {
         if (names.length > 0) report.errors.push(role + ' exposes fixture global tools: ' + names.join(', '))
       }
 
-      // F. 工作树先行：主仓 start 被拒且零副作用；协调者 enter 一次后才可 start/scope
+      // F. 工作树先行：主仓 start 被拒且零副作用；协调者 enter 一次后才可 start（写域来自官方 Team 任务）
       step('F1: coordinator cannot start orchestration in main checkout')
       const mainStateFile = join(targetRepo, '.dsh-orch', 'state.json')
       const mainStartRes = await execOne(coord.agent, 'orch_mode', 'probe-main-start', { action: 'start' })
@@ -1001,24 +1003,44 @@ export function apply(ctx) {
       if (!worktreeA.ignoredState || !worktreeA.ignoredPool) report.errors.push('temp global ignore not effective in target repo: ' + JSON.stringify({ ignoredState: worktreeA.ignoredState, ignoredPool: worktreeA.ignoredPool }))
       if (!worktreeA.localGitignoreClean) report.errors.push('probe assumed local .gitignore clean but found state/worktree rules')
 
-      step('G2: coordinator A starts orchestration and scope in W A')
+      step('G2: coordinator A start gate via real official Team create/reassign/complete')
+      const coordTaskCreate = await execOne(coord.agent, 'team_task_create', 'probe-coord-task-create', {
+        subject: 'probe leftover task', description: 'probe coordinator-owned in_progress gate fixture', write_scopes: ['ARTIFACT-A.txt'],
+      })
+      const coordTask = coordTaskCreate?.value
+      const coordTaskId = typeof coordTask?.id === 'string' ? coordTask.id : 'task-1'
+      const coordTaskCreatedOk = coordTaskCreate?.isError === false && typeof coordTask?.id === 'string'
+        && coordTask.status === 'pending' && JSON.stringify(coordTask.writeScopes) === JSON.stringify(['ARTIFACT-A.txt'])
+      const coordReassign = await execOne(coord.agent, 'team_task_update', 'probe-coord-task-reassign', {
+        task_id: coordTaskId, expected_revision: typeof coordTask?.revision === 'number' ? coordTask.revision : 1, action: 'reassign', owner: 'lead',
+      })
+      const coordAssigned = coordReassign?.value
+      const coordReassignOk = coordReassign?.isError === false && coordAssigned?.status === 'in_progress' && coordAssigned?.owner === 'lead'
+      const startBlockedARes = await execOne(coord.agent, 'orch_mode', 'probe-start-a-blocked', { action: 'start' })
+      const startBlockedAText = outputOf(startBlockedARes)
+      const startBlockedAOk = startBlockedAText.includes('拒绝 orch_mode start') && startBlockedAText.includes('in_progress') && !existsSync(stateFileA)
+      const coordTaskComplete = await execOne(coord.agent, 'team_task_update', 'probe-coord-task-complete', {
+        task_id: coordTaskId, expected_revision: typeof coordAssigned?.revision === 'number' ? coordAssigned.revision : 2, action: 'complete',
+      })
+      const coordTaskCompletedOk = coordTaskComplete?.isError === false && coordTaskComplete?.value?.status === 'completed'
+      report.checks.teamStartGate = {
+        created: coordTaskCreatedOk, createdStatus: coordTask?.status ?? null, writeScopes: coordTask?.writeScopes ?? null,
+        reassignOk: coordReassignOk, assignedStatus: coordAssigned?.status ?? null, assignedOwner: coordAssigned?.owner ?? null,
+        blockedByInProgress: startBlockedAOk, blockedText: startBlockedAText.slice(0, 400), stateCreatedWhileBlocked: existsSync(stateFileA),
+        completed: coordTaskCompletedOk, completedStatus: coordTaskComplete?.value?.status ?? null,
+      }
+      if (!coordTaskCreatedOk) report.errors.push('official coordinator task create/write_scopes failed: ' + textOf(coordTaskCreate).slice(0, 1000))
+      if (!coordReassignOk) report.errors.push('official coordinator reassign failed: ' + textOf(coordReassign).slice(0, 1000))
+      if (!startBlockedAOk) report.errors.push('orch_mode start was not refused with in_progress leftovers: ' + textOf(startBlockedARes).slice(0, 1000))
+      if (!coordTaskCompletedOk) report.errors.push('official coordinator task complete failed: ' + textOf(coordTaskComplete).slice(0, 1000))
       const startARes = await execOne(coord.agent, 'orch_mode', 'probe-start-a', { action: 'start' })
       const startAOk = startARes?.isError === false && outputOf(startARes).includes('编排模式已开启')
-      report.checks.kernel = { hasOrchMode: coord.toolNames.includes('orch_mode'), startOk: startAOk, startText: outputOf(startARes).slice(0, 300), stateRoot: wtDirA }
+      report.checks.kernel = { hasOrchMode: coord.toolNames.includes('orch_mode'), startOk: startAOk, startText: outputOf(startARes).slice(0, 300), stateRoot: wtDirA, teamStartGate: report.checks.teamStartGate }
       if (!report.checks.kernel.hasOrchMode) report.errors.push('kernel orch_mode tool missing')
       if (!startAOk) report.errors.push('orch_mode start in W A failed: ' + textOf(startARes).slice(0, 800))
       if (existsSync(mainStateFile)) report.errors.push('orch_mode start in W A wrote main checkout state')
-      const scopeARes = await execOne(coord.agent, 'orch_mode', 'probe-scope-a', {
-        action: 'scope',
-        writeScopes: [
-          { agentPreset: 'orch-executor', paths: ['ARTIFACT-A.txt', 'e2e-a.test.mjs'] },
-          { agentPreset: 'orch-verifier', paths: [] },
-        ],
-      })
-      const scopeAOk = scopeARes?.isError === false && outputOf(scopeARes).includes('已登记 2 条写域')
-      if (!scopeAOk) report.errors.push('scope A registration failed: ' + textOf(scopeARes).slice(0, 800))
 
-      step('G3: coordinator B enters its own worktree B, enters only once, starts and scopes independently')
+      step('G3: coordinator B enters its own worktree B, enters only once, starts independently')
       const coordB = await inspectPreset('orch-coordinator')
       const enterBRes = await execOne(coordB.agent, worktreeTool, 'probe-enter-b', { name: 'probe-e2e-b', from: 'main' })
       const wtDirB = ctx.workingDirectory.get(coordB.agent.session)
@@ -1042,15 +1064,6 @@ export function apply(ctx) {
       const stateFileB = join(wtDirB, '.dsh-orch', 'state.json')
       const startBRes = await execOne(coordB.agent, 'orch_mode', 'probe-start-b', { action: 'start' })
       if (startBRes?.isError !== false || !outputOf(startBRes).includes('编排模式已开启')) report.errors.push('orch_mode start in W B failed: ' + textOf(startBRes).slice(0, 800))
-      const scopeBRes = await execOne(coordB.agent, 'orch_mode', 'probe-scope-b', {
-        action: 'scope',
-        writeScopes: [
-          { agentPreset: 'orch-executor', paths: ['ARTIFACT-B.txt', 'e2e-b.test.mjs'] },
-          { agentPreset: 'orch-verifier', paths: [] },
-        ],
-      })
-      const scopeBOk = scopeBRes?.isError === false && outputOf(scopeBRes).includes('已登记 2 条写域')
-      if (!scopeBOk) report.errors.push('scope B registration failed: ' + textOf(scopeBRes).slice(0, 800))
       const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
       const raw = (path) => readFileSync(path, 'utf8')
       const stateBAfterSetup = raw(stateFileB)
@@ -1060,13 +1073,12 @@ export function apply(ctx) {
         b: stateFileB,
         mainExists: existsSync(mainStateFile),
         distinct: stateFileA !== stateFileB,
-        aIsolation: JSON.stringify(readJson(stateFileA).writeScopes),
-        bIsolation: JSON.stringify(readJson(stateFileB).writeScopes),
+        aHasLegacyWriteScopes: Object.hasOwn(readJson(stateFileA), 'writeScopes'),
+        bHasLegacyWriteScopes: Object.hasOwn(readJson(stateFileB), 'writeScopes'),
       }
       if (!existsSync(stateFileA) || !existsSync(stateFileB)) report.errors.push('per-worktree state file missing: ' + JSON.stringify(report.checks.stateFiles))
       if (existsSync(mainStateFile)) report.errors.push('main checkout state file exists after worktree starts')
-      if (!report.checks.stateFiles.aIsolation.includes('ARTIFACT-A.txt') || report.checks.stateFiles.aIsolation.includes('ARTIFACT-B.txt')) report.errors.push('W A scope not isolated: ' + report.checks.stateFiles.aIsolation)
-      if (!report.checks.stateFiles.bIsolation.includes('ARTIFACT-B.txt') || report.checks.stateFiles.bIsolation.includes('ARTIFACT-A.txt')) report.errors.push('W B scope not isolated: ' + report.checks.stateFiles.bIsolation)
+      if (report.checks.stateFiles.aHasLegacyWriteScopes || report.checks.stateFiles.bHasLegacyWriteScopes) report.errors.push('plugin state still persisted a second writeScopes source: ' + JSON.stringify(report.checks.stateFiles))
 
       step('G4: deterministic fixture sessions inside each worktree (host tools.execute)')
       const execA = await inspectPreset('orch-executor', wtDirA)
@@ -1085,6 +1097,43 @@ export function apply(ctx) {
       const testFileA = join(wtDirA, 'e2e-a.test.mjs')
       const artifactB = join(wtDirB, 'ARTIFACT-B.txt')
       const testFileB = join(wtDirB, 'e2e-b.test.mjs')
+      const assignProbeTask = async (runner, letter, scopes) => {
+        const created = await execOne(runner.agent, 'team_task_create', 'probe-task-create-' + letter, {
+          subject: 'probe artifact ' + letter, description: 'probe official task ' + letter, write_scopes: scopes,
+        })
+        const view = created?.value
+        const taskId = typeof view?.id === 'string' ? view.id : 'task-1'
+        const assigned = await execOne(runner.agent, 'team_task_update', 'probe-task-assign-' + letter, {
+          task_id: taskId, expected_revision: typeof view?.revision === 'number' ? view.revision : 1, action: 'reassign', owner: 'lead',
+        })
+        return { created, assigned, taskId, createdView: view, assignedView: assigned?.value }
+      }
+      const scopesA = ['ARTIFACT-A.txt', 'e2e-a.test.mjs', 'A-REVOKE.txt']
+      const scopesB = ['ARTIFACT-B.txt', 'e2e-b.test.mjs']
+      const taskA = await assignProbeTask(execA, 'a', scopesA)
+      const taskB = await assignProbeTask(execB, 'b', scopesB)
+      const teamService = ctx.get('agentTeams')
+      const taskView = (runner, taskId) => teamService.listTasks(runner.agent).find(task => task.id === taskId)
+      const teamTaskA = taskView(execA, taskA.taskId)
+      const teamTaskB = taskView(execB, taskB.taskId)
+      const taskCreatedOk = (task, scopes) => task.created?.isError === false && task.createdView?.status === 'pending'
+        && task.createdView?.owner === undefined && JSON.stringify(task.createdView?.writeScopes) === JSON.stringify(scopes)
+      const taskAssignedOk = (task, runner, scopes) => task.assigned?.isError === false && task.assignedView?.status === 'in_progress'
+        && task.assignedView?.owner === 'lead' && taskView(runner, task.taskId)?.ownerId === runner.agent.id
+        && taskView(runner, task.taskId)?.status === 'in_progress' && JSON.stringify(taskView(runner, task.taskId)?.writeScopes) === JSON.stringify(scopes)
+      const taskAOk = taskCreatedOk(taskA, scopesA) && taskAssignedOk(taskA, execA, scopesA)
+      const taskBOk = taskCreatedOk(taskB, scopesB) && taskAssignedOk(taskB, execB, scopesB)
+      report.checks.teamTasks = {
+        executorTeamEnabled: { a: execA.teamEnabled, b: execB.teamEnabled },
+        a: { createOk: taskCreatedOk(taskA, scopesA), assignOk: taskAssignedOk(taskA, execA, scopesA), id: taskA.taskId, status: teamTaskA?.status ?? null, ownerIdMatches: teamTaskA?.ownerId === execA.agent.id, writeScopes: teamTaskA?.writeScopes ?? null },
+        b: { createOk: taskCreatedOk(taskB, scopesB), assignOk: taskAssignedOk(taskB, execB, scopesB), id: taskB.taskId, status: teamTaskB?.status ?? null, ownerIdMatches: teamTaskB?.ownerId === execB.agent.id, writeScopes: teamTaskB?.writeScopes ?? null },
+        stateAHasLegacyScopes: Object.hasOwn(readJson(stateFileA), 'writeScopes'),
+        stateBHasLegacyScopes: Object.hasOwn(readJson(stateFileB), 'writeScopes'),
+      }
+      if (taskA.created?.isError !== false || taskB.created?.isError !== false) report.errors.push('official executor team_task_create failed: ' + JSON.stringify([textOf(taskA.created).slice(0, 800), textOf(taskB.created).slice(0, 800)]))
+      if (taskA.assigned?.isError !== false || taskB.assigned?.isError !== false) report.errors.push('official executor reassign failed: ' + JSON.stringify([textOf(taskA.assigned).slice(0, 800), textOf(taskB.assigned).slice(0, 800)]))
+      if (!taskAOk || !taskBOk) report.errors.push('official Team create/reassign did not yield expected owned in_progress write_scopes: ' + JSON.stringify(report.checks.teamTasks))
+      if (JSON.stringify(teamTaskA?.writeScopes) === JSON.stringify(teamTaskB?.writeScopes)) report.errors.push('probe task scopes are not isolated across roots')
 
       step('G5: B writes in W B; A state untouched')
       const writeB1 = await execOne(execB.agent, 'write', 'probe-write-b-artifact', { file_path: artifactB, content: 'B\\n' })
@@ -1169,8 +1218,38 @@ export function apply(ctx) {
       if (outStateA.violations.length !== 1) report.errors.push('A violations count expected 1, got ' + outStateA.violations.length)
       if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A violation or refused complete changed W B state/evidence')
 
-      step('G10: A re-verifies, completes, exits; B scope/evidence/violations/state untouched')
+      step('G10: A re-verifies; official release revokes, reassign restores, official complete revokes again; then orch_mode complete/exit')
+      const parseOrchStatus = (r) => JSON.parse(typeof r?.value === 'string' ? r.value : outputOf(r))
+      const revokeFileA = join(wtDirA, 'A-REVOKE.txt')
       const reverifyA = await execOne(verA.agent, shellName, 'probe-reverify-a', { command: verifyACommand, description: '复验 W A 产物' })
+      const releaseA = await execOne(execA.agent, 'team_task_update', 'probe-task-release-a', {
+        task_id: taskA.taskId, expected_revision: typeof taskA.assignedView?.revision === 'number' ? taskA.assignedView.revision : 2, action: 'release',
+      })
+      const releasedView = releaseA?.value
+      const deniedAfterRelease = await execOne(execA.agent, 'write', 'probe-denied-after-release', { file_path: revokeFileA, content: 'released\\n' })
+      const stateAfterRelease = readJson(stateFileA)
+      const releaseViolation = stateAfterRelease.violations[stateAfterRelease.violations.length - 1]
+      let statusAfterRelease
+      try { statusAfterRelease = parseOrchStatus(await execOne(execA.agent, 'orch_mode', 'probe-status-a-released', { action: 'status' })) } catch { statusAfterRelease = undefined }
+      const readOnlyAfterRelease = statusAfterRelease?.teamAvailable === true && statusAfterRelease?.readOnly === true && Array.isArray(statusAfterRelease?.writablePaths) && statusAfterRelease.writablePaths.length === 0
+      const reassignA = await execOne(execA.agent, 'team_task_update', 'probe-task-reassign-a', {
+        task_id: taskA.taskId, expected_revision: typeof releasedView?.revision === 'number' ? releasedView.revision : 3, action: 'reassign', owner: 'lead',
+      })
+      const reassignedView = reassignA?.value
+      const restoredWrite = await execOne(execA.agent, 'write', 'probe-write-after-reassign', { file_path: revokeFileA, content: 'restored\\n' })
+      const restoredOk = restoredWrite?.isError === false && existsSync(revokeFileA) && readFileSync(revokeFileA, 'utf8').trim() === 'restored'
+      const reverifyA2 = await execOne(verA.agent, shellName, 'probe-reverify-a-2', { command: verifyACommand, description: '重新验证恢复授权后的 W A' })
+      const completedTaskA = await execOne(execA.agent, 'team_task_update', 'probe-task-complete-a', {
+        task_id: taskA.taskId, expected_revision: typeof reassignedView?.revision === 'number' ? reassignedView.revision : 4, action: 'complete',
+      })
+      const completedTaskAView = completedTaskA?.value
+      const deniedAfterComplete = await execOne(execA.agent, 'write', 'probe-denied-after-complete-task', { file_path: revokeFileA, content: 'task-completed\\n' })
+      const stateAfterTaskComplete = readJson(stateFileA)
+      const completeTaskViolation = stateAfterTaskComplete.violations[stateAfterTaskComplete.violations.length - 1]
+      let statusAfterTaskComplete
+      try { statusAfterTaskComplete = parseOrchStatus(await execOne(execA.agent, 'orch_mode', 'probe-status-a-task-completed', { action: 'status' })) } catch { statusAfterTaskComplete = undefined }
+      const readOnlyAfterTaskComplete = statusAfterTaskComplete?.teamAvailable === true && statusAfterTaskComplete?.readOnly === true && Array.isArray(statusAfterTaskComplete?.writablePaths) && statusAfterTaskComplete.writablePaths.length === 0
+      const finalReverifyA = await execOne(verA.agent, shellName, 'probe-reverify-a-final', { command: verifyACommand, description: '最终复验 W A 产物' })
       const completeA = await execOne(coord.agent, 'orch_mode', 'probe-complete-a', { action: 'complete' })
       const completeAText = outputOf(completeA)
       const deliveredA = readJson(stateFileA)
@@ -1178,8 +1257,35 @@ export function apply(ctx) {
       const afterExitADir = ctx.workingDirectory.get(coord.agent.session)
       const stateBUnchangedThroughA = raw(stateFileB) === stateBAfterVerify
       const stateBParsedAfterA = readJson(stateFileB)
+      report.checks.taskRevocation = {
+        reverifyA: reverifyA?.value?.exitCode ?? null,
+        releasedStatus: releasedView?.status ?? null,
+        deniedAfterRelease: isViolation(deniedAfterRelease), deniedAfterReleaseText: outputOf(deniedAfterRelease).slice(0, 500),
+        releaseViolationReason: releaseViolation?.reason ?? null, releaseViolationCount: stateAfterRelease.violations.length,
+        readOnlyAfterRelease, statusAfterRelease,
+        reassignStatus: reassignedView?.status ?? null, reassignOwner: reassignedView?.owner ?? null, restoredWriteOk: restoredOk,
+        reverifyAfterReassign: reverifyA2?.value?.exitCode ?? null,
+        completedTaskStatus: completedTaskAView?.status ?? null,
+        deniedAfterTaskComplete: isViolation(deniedAfterComplete), deniedAfterTaskCompleteText: outputOf(deniedAfterComplete).slice(0, 500),
+        completeViolationReason: completeTaskViolation?.reason ?? null, completeViolationCount: stateAfterTaskComplete.violations.length,
+        readOnlyAfterTaskComplete, statusAfterTaskComplete,
+        finalReverifyExit: finalReverifyA?.value?.exitCode ?? null,
+      }
+      if (reverifyA?.isError !== false || reverifyA?.value?.exitCode !== 0) report.errors.push('A re-verification failed: ' + textOf(reverifyA).slice(0, 1200))
+      if (releaseA?.isError !== false || releasedView?.status !== 'pending') report.errors.push('A official release failed: ' + textOf(releaseA).slice(0, 1000))
+      if (!isViolation(deniedAfterRelease) || !existsSync(revokeFileA)) report.errors.push('A write remained authorized after official release: ' + textOf(deniedAfterRelease).slice(0, 1000))
+      if (releaseViolation?.reason !== 'outside-scope' || stateAfterRelease.violations.length !== 2) report.errors.push('A release revocation violation not recorded as expected: ' + JSON.stringify(releaseViolation ?? null))
+      if (!readOnlyAfterRelease) report.errors.push('A orch_mode status not read-only after official release: ' + JSON.stringify(statusAfterRelease ?? null))
+      if (reassignA?.isError !== false || reassignedView?.status !== 'in_progress' || reassignedView?.owner !== 'lead') report.errors.push('A official reassign after release failed: ' + textOf(reassignA).slice(0, 1000))
+      if (!restoredOk) report.errors.push('A write was not restored after official reassign: ' + textOf(restoredWrite).slice(0, 1000))
+      if (reverifyA2?.isError !== false || reverifyA2?.value?.exitCode !== 0) report.errors.push('A re-verification after reassign failed: ' + textOf(reverifyA2).slice(0, 1000))
+      if (completedTaskA?.isError !== false || completedTaskAView?.status !== 'completed') report.errors.push('A official task complete failed: ' + textOf(completedTaskA).slice(0, 1000))
+      if (!isViolation(deniedAfterComplete) || !existsSync(revokeFileA)) report.errors.push('A write remained authorized after official task complete: ' + textOf(deniedAfterComplete).slice(0, 1000))
+      if (completeTaskViolation?.reason !== 'outside-scope' || stateAfterTaskComplete.violations.length !== 3) report.errors.push('A task-complete revocation violation not recorded as expected: ' + JSON.stringify(completeTaskViolation ?? null))
+      if (!readOnlyAfterTaskComplete) report.errors.push('A orch_mode status not read-only after official task complete: ' + JSON.stringify(statusAfterTaskComplete ?? null))
+      if (finalReverifyA?.isError !== false || finalReverifyA?.value?.exitCode !== 0) report.errors.push('A final re-verification failed: ' + textOf(finalReverifyA).slice(0, 1000))
       report.checks.aLifecycle = {
-        reverifyExit: reverifyA?.value?.exitCode ?? null,
+        reverifyExit: finalReverifyA?.value?.exitCode ?? null,
         reverifiedEvidence: deliveredA.evidence[deliveredA.evidence.length - 1] ?? null,
         completeOk: completeAText.includes('结单通过'),
         completeText: completeAText.slice(0, 500),
@@ -1191,14 +1297,16 @@ export function apply(ctx) {
         dirAfterExit: afterExitADir ?? null,
         stateBUnchangedThroughA,
       }
-      if (reverifyA?.isError !== false || reverifyA?.value?.exitCode !== 0) report.errors.push('A re-verification failed: ' + textOf(reverifyA).slice(0, 1200))
-      if (!report.checks.aLifecycle.reverifiedEvidence || report.checks.aLifecycle.reverifiedEvidence.stale !== false) report.errors.push('A re-verification did not publish fresh evidence')
+      if (!report.checks.aLifecycle.reverifiedEvidence || report.checks.aLifecycle.reverifiedEvidence.stale !== false) report.errors.push('A final re-verification did not publish fresh evidence')
       if (!report.checks.aLifecycle.completeOk) report.errors.push('A complete blocked after fresh evidence: ' + completeAText.slice(0, 800))
       if (deliveredA.active !== false || deliveredA.phase !== 'deliver') report.errors.push('A complete did not close orchestration: ' + JSON.stringify({ active: deliveredA.active, phase: deliveredA.phase }))
-      if (deliveredA.violations.length !== 1) report.errors.push('A violations history not retained: ' + JSON.stringify(deliveredA.violations))
+      if (deliveredA.violations.length !== 3) report.errors.push('A violations history not retained: ' + JSON.stringify(deliveredA.violations))
       if (!report.checks.aLifecycle.exitOk) report.errors.push('coordinator A exit after complete failed: ' + textOf(exitARes).slice(0, 800))
       if (!stateBUnchangedThroughA) report.errors.push('A lifecycle changed W B state/evidence/violations')
-      if (JSON.stringify(stateBParsedAfterA.writeScopes) !== report.checks.stateFiles.bIsolation) report.errors.push('W B scope changed by A lifecycle: ' + JSON.stringify(stateBParsedAfterA.writeScopes))
+      const bTaskAfterA = taskView(execB, taskB.taskId)
+      report.checks.teamTasks.bAfterA = { status: bTaskAfterA?.status ?? null, ownerIdMatches: bTaskAfterA?.ownerId === execB.agent.id, writeScopes: bTaskAfterA?.writeScopes ?? null }
+      if (bTaskAfterA?.status !== 'in_progress' || bTaskAfterA?.ownerId !== execB.agent.id || JSON.stringify(bTaskAfterA?.writeScopes) !== JSON.stringify(scopesB)) report.errors.push('W B official task ownership/scopes changed by A lifecycle: ' + JSON.stringify(report.checks.teamTasks.bAfterA))
+      if (Object.hasOwn(stateBParsedAfterA, 'writeScopes')) report.errors.push('W B plugin state unexpectedly contains writeScopes')
       if (stateBParsedAfterA.violations.length !== 0) report.errors.push('W B violations changed by A lifecycle: ' + JSON.stringify(stateBParsedAfterA.violations))
       if (stateBParsedAfterA.active !== true || stateBParsedAfterA.phase !== 'plan') report.errors.push('W B active/phase changed by A lifecycle: ' + JSON.stringify({ active: stateBParsedAfterA.active, phase: stateBParsedAfterA.phase }))
       const evidenceBAfterA = stateBParsedAfterA.evidence[stateBParsedAfterA.evidence.length - 1]
@@ -1208,6 +1316,9 @@ export function apply(ctx) {
       const completeB = await execOne(coordB.agent, 'orch_mode', 'probe-complete-b', { action: 'complete' })
       const completeBText = outputOf(completeB)
       const deliveredB = readJson(stateFileB)
+      let statusBAfterComplete
+      try { statusBAfterComplete = parseOrchStatus(await execOne(execB.agent, 'orch_mode', 'probe-status-b-after-complete', { action: 'status' })) } catch { statusBAfterComplete = undefined }
+      const readOnlyBAfterComplete = statusBAfterComplete?.teamAvailable === true && statusBAfterComplete?.readOnly === true && Array.isArray(statusBAfterComplete?.writablePaths) && statusBAfterComplete.writablePaths.length === 0
       report.checks.bLifecycle = {
         completeOk: completeBText.includes('结单通过'),
         completeText: completeBText.slice(0, 500),
@@ -1215,10 +1326,13 @@ export function apply(ctx) {
         phaseAfterComplete: deliveredB.phase,
         violations: deliveredB.violations.length,
         evidenceCount: deliveredB.evidence.length,
+        readOnlyAfterOrchestrationComplete: readOnlyBAfterComplete,
+        statusAfterComplete: statusBAfterComplete,
       }
       if (!report.checks.bLifecycle.completeOk) report.errors.push('B complete blocked despite own fresh evidence: ' + completeBText.slice(0, 800))
       if (deliveredB.active !== false || deliveredB.phase !== 'deliver') report.errors.push('B complete did not close its own orchestration: ' + JSON.stringify({ active: deliveredB.active, phase: deliveredB.phase }))
       if (deliveredB.violations.length !== 0) report.errors.push('B inherited violations unexpectedly: ' + JSON.stringify(deliveredB.violations))
+      if (!readOnlyBAfterComplete) report.errors.push('B status not read-only after orchestration complete despite in_progress official task: ' + JSON.stringify(statusBAfterComplete ?? null))
 
       step('G12: directly dispatched executor still has and can use worktree tools')
       const execDirect = await inspectPreset('orch-executor')
