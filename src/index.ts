@@ -5,18 +5,20 @@ import { z } from 'zod'
 import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
+import { bindDispatchLimit, DEFAULT_MAX_ACTIVE_TASK_SESSIONS } from './dispatch-limit.ts'
 import { ensureGlobalIgnore } from './gitignore.ts'
 import {
-  COORDINATOR_PRESET, createWriteGuard, cwdOf, effectiveScopes, evidenceGate, isManagedPreset, presetOf, writablePathsOf,
+  COORDINATOR_PRESET, createWriteGuard, cwdOf, evidenceGate, isManagedPreset, presetOf,
 } from './guards.ts'
 import { registerPrompt } from './prompt.ts'
 import {
-  defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
+  defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
 } from './state.ts'
 import type { OrchState } from './state.ts'
 import { parseVolatileConfig } from './volatile-config.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 import { createActiveBranchesTool } from './worktree.ts'
+import { inProgressTaskIds, invoke, teamBoardOf, writableScopesOf } from './team.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
@@ -26,6 +28,7 @@ export const kernelConfigSchema = z.object({
   idleWatchdog: z.boolean().default(true),
   idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000),
   idleWatchdogIntervalMinutes: z.number().positive().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000),
+  maxActiveTaskSessions: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_ACTIVE_TASK_SESSIONS),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
 
@@ -35,34 +38,20 @@ export const Config = Schema.object({
   idleWatchdog: Schema.boolean().default(true).volatile(),
   idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000).volatile(),
   idleWatchdogIntervalMinutes: Schema.number().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000).volatile(),
+  maxActiveTaskSessions: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_ACTIVE_TASK_SESSIONS).volatile(),
 }).loose()
 
 const toolArgsSchema = z.object({
-  action: z.enum(['status', 'start', 'phase', 'scope', 'complete', 'cancel']),
+  action: z.enum(['status', 'start', 'phase', 'complete', 'cancel']),
   phase: z.enum(['plan', 'execute', 'verify', 'deliver']).optional(),
-  writeScopes: z.array(writeScopeSchema).optional(),
-})
+}).strict()
 type ToolArgs = z.infer<typeof toolArgsSchema>
 
 const parameters: Record<string, unknown> = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['status', 'start', 'phase', 'scope', 'complete', 'cancel'], description: '要执行的编排动作；写动作仅 orch-coordinator 可用' },
+    action: { type: 'string', enum: ['status', 'start', 'phase', 'complete', 'cancel'], description: '要执行的编排动作；写动作仅 orch-coordinator 可用' },
     phase: { type: 'string', enum: ['plan', 'execute', 'verify', 'deliver'], description: 'action=phase 时的目标阶段' },
-    writeScopes: {
-      type: 'array',
-      description: 'action=scope 时的写域登记；paths 相对目标检出根或为绝对路径，空数组表示只读',
-      items: {
-        type: 'object',
-        properties: {
-          agentPreset: { type: 'string', description: '按角色预设生效（agentId 缺省时的默认写域）' },
-          agentId: { type: 'string', description: '精确 agentId（session id）；与 preset 默认取并集' },
-          paths: { type: 'array', items: { type: 'string' }, description: '允许写入的相对/绝对路径；空数组=只读' },
-        },
-        required: ['paths'],
-        additionalProperties: false,
-      },
-    },
   },
   required: ['action'],
   additionalProperties: false,
@@ -77,23 +66,22 @@ const output: HostToolOutput = {
 const summaryOf = (state: OrchState): string => JSON.stringify({
   active: state.active,
   phase: state.phase,
-  writeScopes: state.writeScopes,
   evidence: state.evidence.map(item => ({ command: item.command, at: item.at, stale: item.stale })),
   violations: state.violations.length,
   lastWriteAt: state.lastWriteAt,
 }, null, 2)
 
-const managedStatusOf = (state: OrchState, preset: string, agentId: string | undefined): string => {
-  const scopes = effectiveScopes(state, preset, agentId)
-  const writablePaths = writablePathsOf(scopes)
+const managedStatusOf = (ctx: Context, state: OrchState, preset: string, agent: Agent | undefined): string => {
+  const writablePaths = writableScopesOf(ctx, state, agent)
   return JSON.stringify({
     active: state.active,
     phase: state.phase,
     preset,
-    agentId,
-    writeScopes: scopes,
+    agentId: typeof agent?.id === 'string' && agent.id !== '' ? agent.id : undefined,
+    writeScopes: writablePaths,
     writablePaths,
     readOnly: writablePaths.length === 0,
+    teamAvailable: teamBoardOf(ctx, agent).available,
     violations: { total: state.violations.length, recent: state.violations.slice(-5) },
   }, null, 2)
 }
@@ -110,21 +98,18 @@ const errorMessageOf = (error: unknown): string => error instanceof Error ? erro
 function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTool {
   return {
     name: 'orch_mode',
-    description: '查询/切换编排状态、登记写域与结单门禁。写动作（start/phase/scope/complete/cancel）仅 orch-coordinator 可执行；start/phase/scope/complete 只能在协调者已进入的 linked worktree 根执行，status 在任意目录只读可用，cancel 是任意目录可用的清理逃生口；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。',
+    description: '查询/切换编排状态与结单门禁。写域不在此登记: 唯一来源是官方 Team 任务板的 team_task_update(write_scopes)，只有 state.active 且归属本人的 in_progress 任务才授权。写动作（start/phase/complete/cancel）仅 orch-coordinator 可执行；start/phase/complete 只能在协调者已进入的 linked worktree 根执行，start 还要求官方 Team 可用且本 Team 无 in_progress 遗留任务；status 在任意目录只读可用，cancel 是任意目录可用的清理逃生口；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。',
     parameters,
     output,
     async execute(rawArgs, exec): Promise<string> {
-      const target = stateTarget(ctx, exec?.agent)
-      const parsed = toolArgsSchema.safeParse(rawArgs ?? {})
+      const target = stateTarget(ctx, exec?.agent), parsed = toolArgsSchema.safeParse(rawArgs ?? {})
       if (!parsed.success) {
         return `orch_mode 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
       }
-      const args: ToolArgs = parsed.data
-      const preset = presetOf(exec?.agent)
+      const args: ToolArgs = parsed.data, preset = presetOf(exec?.agent)
       if (preset !== COORDINATOR_PRESET) {
         if (args.action === 'status' && isManagedPreset(preset)) {
-          const id = exec?.agent?.id
-          return managedStatusOf(readStateAt(target.path), preset, typeof id === 'string' && id !== '' ? id : undefined)
+          return managedStatusOf(ctx, readStateAt(target.path), preset, exec?.agent)
         }
         return 'orch_mode 写动作仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。'
       }
@@ -137,7 +122,7 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
         return '编排模式已取消，状态已重置（历史违规记录保留）。'
       }
       if (!isLinkedWorktreeRoot(target.root)) {
-        return `拒绝 orch_mode ${args.action}：写动作 start/phase/scope/complete 只能在独立的 linked worktree 根执行，当前 ${target.root} 是主检出或普通目录。${WORKTREE_WRITE_HINT}`
+        return `拒绝 orch_mode ${args.action}：写动作 start/phase/complete 只能在独立的 linked worktree 根执行，当前 ${target.root} 是主检出或普通目录。${WORKTREE_WRITE_HINT}`
       }
       try {
         await ensureGlobalIgnore({ baseDir: target.root })
@@ -146,15 +131,18 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       }
       switch (args.action) {
         case 'start': {
+          const board = teamBoardOf(ctx, exec?.agent)
+          const leftovers = inProgressTaskIds(board.tasks)
+          if (!board.available) return '拒绝 orch_mode start：官方 Team 不可用（需要在同一 root 开启 Agent Teams 且本 Team 任务板可读），未开启编排。'
+          if (leftovers.length > 0) return `拒绝 orch_mode start：本 Team 仍有 ${leftovers.length} 个 in_progress 遗留任务（${leftovers.join('、')}），请先由 Team Lead 通过 team_task_update complete 或 release 处理，避免旧任务写域在重启后复活；未开启编排。`
           const next = updateStateAt(target.path, state => ({
             ...state,
             active: true,
             phase: 'plan',
-            writeScopes: [],
             evidence: [],
             lastWriteAt: undefined,
           }))
-          return `编排模式已开启（阶段 ${next.phase}，旧写域与旧证据已清空，历史违规保留 ${next.violations.length} 条）。用 team_task_* 建 DAG，subagent 派角色子代理；写域用 orch_mode({ action: "scope" }) 一次登记全部任务。`
+          return `编排模式已开启（阶段 ${next.phase}，旧证据已清空，历史违规保留 ${next.violations.length} 条）。用 team_task_create 建 DAG，把写域写在官方任务 write_scopes 上并由 Lead 分配给负责人；受管子代理只对本人 in_progress 任务的写域有授权，越界改动执行后判失败且不回滚。`
         }
         case 'phase': {
           const phase = args.phase
@@ -162,20 +150,11 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
           const next = updateStateAt(target.path, state => state.active ? { ...state, phase } : state)
           return next.active ? `阶段已切换到 ${next.phase}。` : '编排模式未开启，先 action=start。'
         }
-        case 'scope': {
-          const scopes = args.writeScopes
-          const state = readStateAt(target.path)
-          return scopes === undefined
-            ? 'action=scope 需要 writeScopes 数组。'
-            : !state.active
-              ? '编排模式未开启，先 action=start 再登记写域。'
-              : `已登记 ${updateStateAt(target.path, current => ({ ...current, writeScopes: scopes })).writeScopes.length} 条写域（整表覆盖，空 paths 表示只读）；越界改动会在执行后被判失败且不回滚。`
-        }
         case 'complete': {
           const state = readStateAt(target.path)
           const gate = evidenceGate(state)
           if (!gate.ok) return `拒绝结单：${gate.reason}`
-          updateStateAt(target.path, current => ({ ...current, active: false, phase: 'deliver', writeScopes: [] }))
+          updateStateAt(target.path, current => ({ ...current, active: false, phase: 'deliver' }))
           const note = state.violations.length > 0 ? ` 注意：历史违规记录 ${state.violations.length} 条仍保留（不会自动清除）。` : ''
           return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。${note}`
         }
@@ -185,9 +164,10 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
 }
 
 export function apply(ctx: Context, rawConfig: unknown = {}): void {
-  const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
+  const warn = (message: string): void => { invoke(ctx.logger, 'warn', message) }
   const getConfig = (): KernelConfig => parseVolatileConfig(kernelConfigSchema, rawConfig, 'orchestrator: 内核配置非法，已回落默认值', warn)
   getConfig()
+  ctx.effect(() => bindDispatchLimit(ctx, () => getConfig().maxActiveTaskSessions))
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，写域后检未注册（受管子代理的工具调用不会被拦截）')
   } else {

@@ -5,6 +5,7 @@ export const DEFAULT_WATCHDOG_FIELDS: WatchdogFields = {
   idleWatchdog: true,
   idleWatchdogMinutes: 15,
   idleWatchdogIntervalMinutes: 5,
+  maxActiveTaskSessions: 4,
 }
 
 export const DEFAULT_SENTINEL_FIELDS: SentinelFields = {

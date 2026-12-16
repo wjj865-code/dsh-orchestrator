@@ -5,6 +5,7 @@ export type WatchdogFields = {
   readonly idleWatchdog: boolean
   readonly idleWatchdogMinutes: number
   readonly idleWatchdogIntervalMinutes: number
+  readonly maxActiveTaskSessions: number
 }
 
 export type SentinelFields = {
@@ -147,15 +148,15 @@ const defineForm = <F extends Record<string, FieldValue>>(spec: FormSpec<F>): Fo
 }
 
 export const WATCHDOG_MODEL = defineForm<WatchdogFields>({
-  keys: ['idleWatchdog', 'idleWatchdogMinutes', 'idleWatchdogIntervalMinutes'],
+  keys: ['idleWatchdog', 'idleWatchdogMinutes', 'idleWatchdogIntervalMinutes', 'maxActiveTaskSessions'],
   booleanKeys: ['idleWatchdog'],
   decimalKeys: ['idleWatchdogMinutes', 'idleWatchdogIntervalMinutes'],
-  integerKeys: [],
+  integerKeys: ['maxActiveTaskSessions'],
   decimalLabels: {
     idleWatchdogMinutes: '空闲阈值',
     idleWatchdogIntervalMinutes: '巡检间隔',
   },
-  integerLabels: {},
+  integerLabels: { maxActiveTaskSessions: '并行任务会话上限' },
 })
 
 export const SENTINEL_MODEL = defineForm<SentinelFields>({

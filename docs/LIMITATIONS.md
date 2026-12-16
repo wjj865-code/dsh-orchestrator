@@ -4,24 +4,25 @@
 
 ## 单仓同根
 
-- 编排状态落在**当前检出根**的 `.dsh-orch/`：主仓与每个 linked worktree 各自一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态、写域与证据。不同独立顶层任务各占唯一 W，并行互不影响；同一 W 被两个独立协调者并发占用不在支持范围内（约定 + 二次 enter 守卫拒绝）。
+- 编排状态落在**当前检出根**的 `.dsh-orch/`：主仓与每个 linked worktree 各自一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态与证据。写域不存这里，唯一来源是官方 Team 任务板（每个 root 自有任务图，不随 W 状态文件复制）。不同独立顶层任务各占唯一 W，并行互不影响；同一 W 被两个独立协调者并发占用不在支持范围内（约定 + 二次 enter 守卫拒绝）。
 - 状态根从有效 cwd（`workingDirectory` 投影优先于 `header.cwd`）向上找 `.git`，命中 linked worktree 根就是该 W，不折回主仓。子目录会话能找到根；不在任何 git 仓库内的目录会退回起始目录，状态就落在那里（只能 `status`/`cancel`，写动作被拒）。
 - 非 Git 目录（或 Git 不可用）：受管子代理的非白名单根调用在 before 快照就失败，工具不执行并返回 `ORCH_POSTCHECK_UNAVAILABLE`（fail-closed）；`read`/`glob`/`grep` 白名单不取快照，空写域也成功。普通目录/主仓不能作为 orch_mode 写动作的状态根，也不降级回共享主仓状态。
 - 裸仓库（`.git` 是目录但没有 `HEAD` 或是 bare 布局）只做到不抛错，不保证 worktree/分支判定可用。
 
 ## 后检不是沙箱
 
-- 写域与主分支保护是**执行后 Git 净变化后检**，不是前置拦截、不撤改：越界或只读时调用已经执行，文件、提交与其它副作用都保留，只是调用结果被改成失败（`ORCH_WRITE_VIOLATION`）。真正的安全边界仍是宿主权限与沙箱；本插件只保证“事后能发现并在结果里判失败”。
+- 写域与主分支保护是**执行后 Git 净变化后检**，不是前置拦截、不撤改：越界或只读时调用已经执行，文件、提交与其它副作用都保留，只是调用结果被改成失败（`ORCH_WRITE_VIOLATION`）。真正的安全边界仍是宿主权限与沙箱；本插件只保证“事后能发现并在结果里判失败”。官方 `write_scopes` 本身仅是 advisory，官方 `writeScopeWarnings` 不授权也不阻断，强制来自本插件后检。
 - 只覆盖**本 Git 仓库内可见的净变化**：被跟踪/未跟踪且未忽略的路径内容、HEAD、index、本地 `main` / `master` tip。不覆盖仓外文件、网络、`git push` 或远端、包管理器全局安装、派生后台进程/守护进程、其它分支引用的单独变化、子模块内部改动、`.git` 内部秘密/配置，以及调用返回后才落的异步副作用。四个受管子代理关闭了 Shell 后台与 `tool-jobs`，但 `node -e` 等脚本自行派生的进程仍可能在调用返回后改仓库，后检只看到调用当时的快照。
 - **`.gitignore` 忽略的文件一律豁免**（对 status 条目 `check-ignore --no-index`）：这包括已跟踪但匹配 ignore 规则的文件——按用户口径，只要匹配 ignore 就不计受管写入，即使它曾被 force-add 或属于源码/测试。不要用 ignore 规则来“保护”必须受管的文件。
 - 路径段含 `.dsh-orch` 的文件**永远豁免**（不论仓库是否忽略该目录）：插件状态、证据、违规日志与子代理报告都不进写域、不使证据失效；每个 W 的 `state.json` 只影响该 W。`read`/`glob`/`grep` 白名单直接 `next()`，不取状态、不加锁、不快照、不检查变化；其余工具（Shell/写/未知）仍前后快照后检。
-- **全局 git ignore**：插件在**任何角色** `enter_worktree`/`create_worktree` 与 W 内 `orch_mode start/phase/scope/complete` 前幂等 ensure 全局 ignore 含 `.agents/` 与 `.dsh-orch/`，不改用户 git 配置键、不改仓库本地 `.gitignore`：优先用 `git config --global --includes --type=path --get-all core.excludesfile` 的最后非空值（相对路径按目标检出根解析），未设置则回落 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则，保留 BOM/CRLF/无尾换行/注释/负向规则，同进程单飞。ensure 失败时进入/start 被拒，不静默退回本地 ignore；`status`/`cancel`/只读工具不 ensure。
+- **全局 git ignore**：插件在**任何角色** `enter_worktree`/`create_worktree` 与 W 内 `orch_mode start/phase/complete` 前幂等 ensure 全局 ignore 含 `.agents/` 与 `.dsh-orch/`，不改用户 git 配置键、不改仓库本地 `.gitignore`：优先用 `git config --global --includes --type=path --get-all core.excludesfile` 的最后非空值（相对路径按目标检出根解析），未设置则回落 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则，保留 BOM/CRLF/无尾换行/注释/负向规则，同进程单飞。ensure 失败时进入/start 被拒，不静默退回本地 ignore；`status`/`cancel`/只读工具不 ensure。
 - 写域比较按字面路径，不解析符号链接、bind mount、Windows junction；指向同一实体的两个路径会被当成不同目标。
 - 只在根调用结束后比较：一次调用期间的中间状态不回放，看不到的副作用（见上）不抓；快照指纹只覆盖 `git status` 列出的路径与内容。
-- `preset-tools` 的 deny 是**预设层名称过滤**，不是权限锁。四个受管角色与协调者只遮住已知根作用域外部工具（`&managedRootDeny` 不含任何写文件工具名，也不含执行者自己挂载的 worktree 工具；executor 保留 `tool-worktree`，协调者也挂一行，其余角色不挂）。只读三角色在 `tool-fs` 挂载层关闭 `write`/`edit`/`apply_patch`（静态不可见），但仍保留平台 Shell（`pwsh`/`bash`，探索与验证必需）；Shell 写入、未知/新工具仍只靠执行后 Git 后检发现，它不是前置阻止。executor 保留写文件工具，由 `active`+`scope` 动态授权，空写域/未 active 不能靠静态 deny 表达。
+- `preset-tools` 的 deny 是**预设层名称过滤**，不是权限锁。四个受管角色与协调者只遮住已知根作用域外部工具（`&managedRootDeny` 不含任何写文件工具名，也不含执行者自己挂载的 worktree 工具；executor 保留 `tool-worktree`，协调者也挂一行，其余角色不挂）。只读三角色在 `tool-fs` 挂载层关闭 `write`/`edit`/`apply_patch`（静态不可见），但仍保留平台 Shell（`pwsh`/`bash`，探索与验证必需）；Shell 写入、未知/新工具仍只靠执行后 Git 后检发现，它不是前置阻止。executor 保留写文件工具，由 `state.active` + 官方 Team 任务即时授权，空写域/未 active/Team 不可用不能靠静态 deny 表达。
 - PTC 与程序工具执行边界：原生 PTC 程序入口 `run_code` 属官方 `@deepseek-ai/dsh-tool-registry-ptc`；Desktop 上真实可见的 `cua_run_code` 则来自 dsh-cua 私有 PTC runtime，经 agent-own scope include 注册，不是根作用域继承工具。平台 `restrict` 不能命名或 deny `run_code`，也遮不住 agent-own 注册的 `cua_run_code`。assistant/coordinator/explorer/planner/verifier/sentinel 六个受限预设各条件挂官方 `@deepseek-ai/dsh-tool-registry-native`，启用条件改为探测 Loader 可观测的宿主 native 行（顶层宿主行 `@deepseek-ai/dsh-tool-registry-native`），避免依赖条件处模块解析；有该行的 0.3+ 宿主以自身 scope 的最近 native 根隐藏原生 `run_code`（默认 native 与隔离 PTC overlay 实测），缺该宿主行时条件禁用、保留 0.2.x 兼容，不宣称修复该层。executor 有意保留宿主根：默认 native 宿主下直接写/Shell，真实桌面 request/header 与其他五受限一样无原生 `run_code`；外层 unscoped PTC overlay 时才继承原生 `run_code`，保留脚本执行能力。dsh-cua 的 `cua_run_code` 不受预设 `deny`/`restrict` 影响，五个受限助手预设的模型仍可见其 schema（真实桌面会话 request/header 与大量调用实测）；插件没有宿主过滤 agent-own 工具的 API，所以模型可见不等于可执行：`tools/execute` 最前层的程序工具守卫对六个受限预设直接调用 `run_code` 或 `cua_run_code` 返回失败（错误码 `ORCH_PROGRAM_TOOL_DENIED`，文案说明受限预设不得直接调用程序执行工具；不执行 `next()`、无副作用），executor/非编排预设放行。它是 native 根之外的额外执行层防线，不改变可见工具面。只读三角色仍保留平台 Shell，禁的是 PTC/程序执行入口而非移除 Shell；Shell 写入仍靠后检发现而非前置阻止。`orch-sentinel` 用条件 native 根加 `sentinel-surface` 的 `restrict({ allow: [] })` 隐藏全部继承工具、工具表为空，程序工具守卫同样覆盖它。
 - `block` 会用 `ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE` 覆盖原工具错误的结构化 `info`（反馈正文仍保留原结果状态与输出）；依赖原错误码的分支拿不到原码。程序工具守卫不依赖宿主 `post-execute`，直接返回 `ORCH_PROGRAM_TOOL_DENIED`。
-- 有效写域沿用旧并集语义：命中预设的默认 `agentPreset` 条目与精确 `agentId` 条目同时生效，任一条授权即可；不会因更精确的条目收窄。`paths: []` 是只读。没有按任务或单次调用隔离写域。
+- 有效写域只取官方 Team 任务板：仅 `state.active` 且服务可用时，取 `ownerId === 调用者 id && status === 'in_progress'` 的多个任务 `write_scopes` 并集；pending/completed/他人任务不授权，`[]` 只读。仅接受官方已规范化的相对 W 根前缀，畸形、绝对、盘符、`..`、空段、反斜杠或非字符串项不授权。授权按调用者 Session id，不按 preset 默认；同一调用者多个 in_progress 任务取并集。
+- **官方 advisory 告警的盲区**：`writeScopeWarnings` 只对 pending/in_progress 任务对照其他 `in_progress` 任务动态派生，不比较 pending-pending、completed，也不比较未来才会并行的声明；`scopesOverlap` 按字符串前缀/路径组件做 ASCII 字面比较，大小写不同、`a/../b` 类语义等价、符号链接/Windows 别名、未规范化历史数据等可能不告警。官方仅 advisory：不阻断保存/认领、不主动推送、不持久化 warning，插件不复制也不把 warning 当授权；重叠是否并行仍由 Lead/执行者按提示自行串行，真正越界由插件后检发现。`release`/`complete`/owner 变更后授权即时撤销；服务缺失、disabled、isEnabled/listTasks 抛错、未建板或无本人 in_progress 一律只读。重启需同时恢复官方 Lead 日志中的任务与插件 `state.active`，缺一只读；`start` 仅在本 Team 无遗留 in_progress 且 Team 可用时允许，避免旧任务写域复活。
 - 角色判定（`src/guards.ts` 的 `presetOf`、看门狗）读 `session.header.agentPreset` 这一创建时值；若空白会话被复用并切换了 preset（写 `agent-preset/selected` 事件），后检与看门狗可能仍按旧 preset 判定。当前助理新建会话后立即投递，不触发空白切换路径；改用 `agentPreset` 投影 / `presetForSession` 前需补行为测试。
 
 ## 证据门禁
@@ -39,16 +40,16 @@
 
 ## 编排边界
 
-- 状态只有 `active`、`phase`、写域、证据与违规记录，没有任务队列、自动派发、重试或看板；任务图归官方 Team 板，进度仍靠协调者自己读板与子代理结果。本地进度心跳与可选哨兵提醒只是日志驱动的只读催办/建议，不写入任务状态，也不能替代协调者汇报。
+- 插件状态只有 `active`、`phase`、证据与违规记录（`state.writeScopes` 已删除，旧文件残留只读忽略、不迁移），没有任务队列、自动派发、重试或看板；任务图与写域归官方 Team 板，进度仍靠协调者自己读板与子代理结果。本地进度心跳与可选哨兵提醒只是日志驱动的只读催办/建议，不写入任务状态，也不能替代协调者汇报。
 - `phase` 是提示与状态卡字段，不产生额外拦截；忘记切换阶段不会阻止工具调用。
-- `start` 会清空旧证据、`lastWriteAt` 与写域；`complete` 置 `active=false`、`phase=deliver` 并清空写域；`cancel` 重置其余状态；三者都保留 `violations` 历史（`state.violations` 与 `.dsh-orch/violations.jsonl` 追加，上限 50，超过丢最旧）。没有历史状态回放或自动清理审计。
-- 每个检出根一个编排状态：同一 W 内的并行子代理共享写域与证据（不按任务再分）；不同 W 各自独立。没有按任务的更细粒度状态隔离。
+- `start` 会清空旧证据与 `lastWriteAt`，并要求官方 Team 可用且无遗留 in_progress 任务；`complete` 置 `active=false`、`phase=deliver`；`cancel` 重置其余插件状态；三者都保留 `violations` 历史（`state.violations` 与 `.dsh-orch/violations.jsonl` 追加，上限 50，超过丢最旧）。三者都不维护写域。没有历史状态回放或自动清理审计。
+- 每个检出根一个编排状态：同一 W 内的并行子代理共享 `active` 与证据（不按任务再分）；不同 W 各自独立。写域由官方 Team 任务归属即时决定，可按任务并存但相邻/重叠任务会影响同一仓库；没有按任务的插件状态隔离。
 - 没有自动合并：worktree 里的改动不在用户工作树，是否合并、何时合并由人和协调者决定。官方 worktree 插件不提供合并工具。
 
 ## 官方插件依赖
 
 - 子代理、任务板、worktree、技能、文件与 Shell 工具全部来自官方插件。某个官方插件被裁掉或版本不兼容时，对应能力直接消失；本插件没有替代实现。
-- `team_task_*` 需要官方 `dsh-agent-team`。Team 未启用时协调者没有任务板，只能靠 `subagent` 直接派活。
+- `team_task_*` 需要官方 `dsh-agent-team`。Team 未启用时协调者没有任务板，只能靠 `subagent` 直接派活；此时 `orch_mode start` 拒绝，受管子代理即使 `state.active=true` 也一律只读（fail-closed）。官方 Team 工具结果里的 owner 名仅是 `ownerId` 的展示映射，插件授权比较原始 `ownerId`。
 - worktree 工具挂载在协调者与执行者预设（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`）；默认流程协调者先进入一次、常规派发的 executor 继承 W 无需再 enter/exit，但 executor 仍保留工具以支持助理直派自行进入/切换，导航守卫不 blanket 拒绝受管子代理。协调者已在 linked worktree 时二次 enter/create 被拒，活动编排期间 exit 被拒（complete/cancel 后可退出），该守卫仅作用于协调者 preset，不误伤直派 executor。任何角色 enter/create 前都先 ensure 全局 ignore；本包配置目录 `<repo>/.agents/worktrees`（宿主可改），由全局 ignore ensure 保护。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
 - 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。
 
@@ -56,9 +57,9 @@
 
 - 完成回报完全依赖模型遵守首条任务里的固定要求：协调者必须调用 `session_send_message`。漏调时助理会话不会自动收到结论；服务端没有完成监听、看门狗或重试桥。助理会话已归档时宿主直接拒收。
 - 完整权限只在**新建**协调者会话时设置，复用已有会话沿用其当前权限；手动新建的协调者会话也是默认权限，需要在会话权限里自行切到 `danger-full-access`。
-- 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。只读三角色挂载层没有写文件工具但保留 Shell；executor 保留写文件工具，主分支保护始终生效（仅 `protectDefaultBranch: false` 关闭），写域按 `orch_mode scope` 授权并在执行后判定，不是权限隔离。
+- 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。只读三角色挂载层没有写文件工具但保留 Shell；executor 保留写文件工具，主分支保护始终生效（仅 `protectDefaultBranch: false` 关闭），写域按 `state.active` 与本人 in_progress 官方任务即时授权并在执行后判定，不是权限隔离。
 - 助理只判断「哪个工作区、复用还是新建、要不要问用户」，不做任务拆解；任务图仍归协调者与官方 Team 板。
-- 服务端不检测同工作区写冲突、不排队也不预建 worktree：`isolation?: { name, from? }` 可用于新建协调者或执行者且是 transport-only（不查 git、不校验分支存在性）。新建协调者的任务消息最前是前置 `enter_worktree` 块（先进入、再 `orch_mode start`、再任何工作），正文随后、汇报最后；新建执行者沿用既有格式（正文开头、隔离要求居中、汇报最后），要求执行者用自己的 worktree 工具进入。协调者先行进入一次是默认编排流程；同一任务图内子代理继承同一 W，常规无需也不应再 enter/exit，但 executor 工具保留、不被硬禁。互不依赖且写域不重叠可并行，重叠或依赖串行。不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用先等前一任务结束。官方工具失败由模型换唯一 name 或报告，失败可能留下半成品，不自动清理。投递失败的重试文案不承诺自动带隔离。
+- 服务端不检测同工作区写冲突、不排队也不预建 worktree：`isolation?: { name, from? }` 可用于新建协调者或执行者且是 transport-only（不查 git、不校验分支存在性）。新建协调者的任务消息最前是前置 `enter_worktree` 块（先进入、再 `orch_mode start`，并在官方 Team 任务 `write_scopes` 记录写域、再任何工作），正文随后、汇报最后；新建执行者沿用既有格式（正文开头、隔离要求居中、汇报最后），要求执行者用自己的 worktree 工具进入。协调者先行进入一次是默认编排流程；同一任务图内子代理继承同一 W，常规无需也不应再 enter/exit，但 executor 工具保留、不被硬禁。互不依赖且写域不重叠可并行，重叠或依赖串行。不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用先等前一任务结束。官方工具失败由模型换唯一 name 或报告，失败可能留下半成品，不自动清理。投递失败的重试文案不承诺自动带隔离。派发并发上限只是 `assistant_create_coordinator` 的准入，不是安全或成本硬隔离：只约束本宿主进程经该工具的派发，其他工具、直接创建、手动操作与其他 host/进程都可超过上限；按宿主全局运行态计数，用户或其他助理手动打开、唤醒、`side`/`rewind` 的普通顶层 running 会话也占名额（只排除当前 caller 与 `origin='subagent'`）。只读官方 `Agent.status`，完成回报可能先于宿主转 idle 到达，名额要等会话真正空闲才释放；调低上限不终止、不抢占已有任务，但会阻止新建与唤醒空闲/冷复用，向 running 目标续派仍放行。`agents` 缺失、方法不可用、抛错或返回畸形时 fail-closed 拒绝，不退回账本计数或默认放行。瞬时 token 只在进程内、不持久化、无 TTL、不排队也无公平承诺，启动窗口极短时可能保守多计而暂时误拒；重启清空，不跨进程聚合。不约束官方每树 `maxActiveSubagents`，也不做同工作区写冲突锁。
 - 左栏「主会话」只在浏览器 `localStorage` 记一个会话 id。换浏览器、清缓存或另一端打开时，会查找「指挥舱」工作区并重建助理会话；记录失效但对应会话仍在时，旧会话不会被识别。
 - 「指挥舱」是全局固定目录（`~/.dsh/state/orchestrator/workspace`），所有主会话共用；服务端启动时登记，登记失败只 `warn`，此时左栏显示重试提示，不会回落到当前会话 cwd。
 - 投递走宿主远程门面 `prompt(request, AbortSignal)`，来源显示为 `user`，不是 agent relay；候选更重的 `resolveAgent` + `agent.steer` 需要自行构造消息，本版不采用。
@@ -68,7 +69,7 @@
 
 - 协调者没有 `read` / `glob` / `grep`，也没有写工具、Shell 与终端类工具；它挂 worktree 导航工具并默认先进入 W 再 `orch_mode` 写动作；执行者也保留 worktree 工具以支持直派自行切换。要看代码必须派 `orch-explorer`；要独立复核才派 `orch-verifier`，执行者自证充分的验证证据可直接采信。
 - `working_directory` 被 `preset-tools` 遮掉（协调者与四个受管子代理），避免会话 cwd 漂移。
-- 助理、探索者、计划者、执行者、验收者与零工具哨兵的工具面由静态预设决定；`preset-tools` 挂在除哨兵外的六个静态预设上：助理与协调者保留原完整遮罩，四个受管子代理共用窄名单（只挡根作用域外部工具，不遮执行者实挂的 worktree 导航工具）；哨兵用专用 `sentinel-surface` 的 `restrict({ allow: [] })`，无自有工具。只读三角色静态不挂 `write`/`edit`/`apply_patch`，保留 `read`/`glob`/`grep` 与 Shell；executor 全开写文件工具，写权限由 `active`+`orch_mode scope` 授权并在执行后判定。空写域/未 active 是动态状态，不改变工具可见性。改预设需要改 `cordis.patch.yml` 并重启。
+- 助理、探索者、计划者、执行者、验收者与零工具哨兵的工具面由静态预设决定；`preset-tools` 挂在除哨兵外的六个静态预设上：助理与协调者保留原完整遮罩，四个受管子代理共用窄名单（只挡根作用域外部工具，不遮执行者实挂的 worktree 导航工具）；哨兵用专用 `sentinel-surface` 的 `restrict({ allow: [] })`，无自有工具。只读三角色静态不挂 `write`/`edit`/`apply_patch`，保留 `read`/`glob`/`grep` 与 Shell；executor 全开写文件工具，写权限由 `state.active` + 官方 Team 任务即时派生并在执行后判定；受管 non-Lead 的 `team_task_update` 自授权 `claim`/携带 `write_scopes` 的 `edit` 在 `next()` 前返回 `ORCH_TEAM_WRITE_SCOPE_DENIED`（官方任务工具与 schema 不变）。空写域/未 active/Team 不可用是动态状态，不改变工具可见性。改预设需要改 `cordis.patch.yml` 并重启。
 
 ## 哨兵审视与进度心跳
 - 进度心跳默认开启但纯本地：共享 tick（默认 5 分钟，由 `sentinelIntervalMinutes` 控制）读取已绑定协调者的原始日志，只在协调者由助理派发、仍精确在线且编排 active 时催办；不调用模型、不取消/阻塞任务、不写任务状态、证据或代码。
@@ -90,4 +91,4 @@
 - 旧 `$DSH_HOME/state/orchestrator`（SQLite、日志、交接 JSONL、能力包）不读取、不迁移、不删除。继续用 `0.55.x` 才能访问旧数据。
 - 旧工具名（`task_create`、`task_query`、`task_message`、`task_report`、`plan_save`、`artifact_save` 等）不存在，调用会得到未知工具错误。
 - `.dsh-orch/` 没有备份与快照；损坏文件会被改名为 `.corrupt-<ts>` 后回落默认值，原内容可人工查看但不会自动恢复。
-- 状态文件里可能含写域路径与验证命令；不要在里面写凭据或敏感数据。
+- 状态文件可能含验证命令与违规路径（不再含写域）；不要在里面写凭据或敏感数据。官方任务板由宿主保存 `description`、`write_scopes` 等，按官方数据边界管理。

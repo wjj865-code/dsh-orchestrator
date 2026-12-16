@@ -1,6 +1,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../../src/assistant.ts'
+import { apply as applyKernel } from '../../src/index.ts'
 import { renderReportInstruction, selectMessageTemplate } from '../../src/communication.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { readSentinelBindings, sentinelBindingsPath } from '../../src/dispatch-ledger.ts'
@@ -26,6 +27,12 @@ interface PromptCall {
   signal: AbortSignal
 }
 
+interface LiveAgentState {
+  readonly id: string
+  readonly status: 'idle' | 'running'
+  readonly origin?: 'subagent' | 'side' | 'rewind'
+}
+
 const workspaceRows = [
   { id: 'ws-orch', title: 'dsh-orchestrator', path: 'C:\\work\\dsh-orchestrator' },
   { id: 'ws-web', title: 'web', path: 'C:\\work\\web' },
@@ -37,7 +44,10 @@ interface SetupOptions {
   permissionError?: Error
   withoutPermissionService?: boolean
   sessionQuery?: unknown
+  agents?: unknown
+  config?: Record<string, unknown>
   onCreate?: (request: { workspaceId?: string; agentPreset?: string }, index: number) => Promise<void> | void
+  onPrompt?: (sessionId: string) => Promise<void> | void
 }
 
 function setup(rows = workspaceRows, options: SetupOptions = {}) {
@@ -48,6 +58,19 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
   const permissionCalls: Array<{ sessionId: string; preset: string }> = []
   const serviceReads: string[] = []
   const order: string[] = []
+  const live = new Map<string, LiveAgentState>()
+  const liveSnapshot = (state: LiveAgentState) => ({
+    id: state.id,
+    status: state.status,
+    session: { id: state.id, header: state.origin === undefined ? {} : { origin: state.origin } },
+  })
+  const defaultAgents = {
+    list: () => [...live.values()].map(liveSnapshot),
+    get: (id: string) => {
+      const state = live.get(id)
+      return state === undefined ? undefined : liveSnapshot(state)
+    },
+  }
   let promptFailuresLeft = options.promptFailures ?? Number.POSITIVE_INFINITY
   let createCount = 0
   const permissionPresets = {
@@ -85,16 +108,20 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
           promptFailuresLeft -= 1
           throw options.promptError
         }
+        await options.onPrompt?.(request.sessionId)
       },
     },
     workspaceRegistry: { list: () => rows },
+    effect: (register: () => () => void) => register(),
     get: (name: string) => {
       serviceReads.push(name)
-      if (name === 'agents' || name === 'worktrees') throw new Error(`不应读取宿主 ${name} 服务`)
+      if (name === 'worktrees') throw new Error(`不应读取宿主 ${name} 服务`)
+      if (name === 'agents') return 'agents' in options ? options.agents : defaultAgents
       if (name === 'sessionQuery') return options.sessionQuery
       return name === 'permissionPresets' && options.withoutPermissionService !== true ? permissionPresets : undefined
     },
   } as unknown as AssistantCtx
+  if (options.config !== undefined) applyKernel(ctx, options.config)
   apply(ctx)
   const exec = { agent: { id: 'assistant-1' }, signal: new AbortController().signal }
   const call = async (name: string, args: unknown = {}, override = exec): Promise<string> => {
@@ -103,7 +130,7 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
     // 单测只造宿主调用入参里用到的字段，其余执行身份由平台提供。
     return String(await tool.execute(args, override as unknown as ToolRunContext))
   }
-  return { tools, created, renamed, prompts, permissionCalls, serviceReads, order, call, exec }
+  return { tools, created, renamed, prompts, permissionCalls, serviceReads, order, live, call, exec }
 }
 
 const promptText = (prompts: readonly PromptCall[], index = 0): string =>
@@ -626,7 +653,7 @@ test('仅新建 explorer 的直派消息在通用回报要求后追加原生回�
   }
 })
 
-test('并发派发不串行：第一个 create 未返回时第二个已投递；不读取 worktrees/agents', async () => {
+test('并发派发不串行：未满时第一个 create 未返回第二个已投递；只读 agents、不读取 worktrees', async () => {
   let releaseFirst!: () => void
   const gate = new Promise<void>(resolve => { releaseFirst = resolve })
   let markStarted!: () => void
@@ -655,7 +682,7 @@ test('并发派发不串行：第一个 create 未返回时第二个已投递；
   assert.equal(prompts.length, 2)
   assert.ok(promptText(prompts, 1).includes('任务一'))
   assert.equal(serviceReads.includes('worktrees'), false)
-  assert.equal(serviceReads.includes('agents'), false)
+  assert.equal(serviceReads.includes('agents'), true)
 })
 
 test('哨兵关联：新建协调者投递成功后追加账本，边界取派发 inbox splice 的下一序号', async () => {
@@ -715,4 +742,302 @@ test('哨兵关联：账本写入失败不影响成功派发的返回值', async
   } finally {
     process.env.DSH_HOME = saved
   }
+})
+
+test('并发上限默认 4：四个 running 顶层普通会话占满后拒绝第五个新建，置 idle 后恢复', async () => {
+  const { call, created, renamed, prompts, permissionCalls, live } = setup()
+  for (let index = 1; index <= 4; index += 1) {
+    live.set(`worker-${index}`, { id: `worker-${index}`, status: 'running' })
+  }
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  const denied = await call('assistant_create_coordinator', { task: '第五个', workspace_id: 'ws-orch' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 4\/4）。/)
+  for (const part of ['未创建新会话、未投递任务', '不会自动排队', '向正在运行的任务续派不受限', '设置 → 智能编排 → 派发并发', '并行任务会话上限']) {
+    assert.ok(denied.includes(part), `满额提示缺少：${part}`)
+  }
+  assert.equal(denied.includes('"sessionId"'), false)
+  assert.deepEqual(created, [])
+  assert.deepEqual(renamed, [])
+  assert.deepEqual(permissionCalls, [])
+  assert.deepEqual(prompts, [])
+  assert.equal(readSentinelBindings(ledger).length, before)
+  assert.deepEqual([...live.values()].map(agent => agent.status), ['running', 'running', 'running', 'running'])
+
+  live.set('worker-1', { id: 'worker-1', status: 'idle' })
+  const raw = await call('assistant_create_coordinator', { task: '第六个', workspace_id: 'ws-orch' })
+  const result = JSON.parse(raw) as { sessionId: string; reused: boolean }
+  assert.equal(result.sessionId, 'coordinator-1')
+  assert.equal(result.reused, false)
+  assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-coordinator' }])
+  assert.deepEqual(permissionCalls, [{ sessionId: 'coordinator-1', preset: 'danger-full-access' }])
+  assert.equal(prompts.length, 1)
+  assert.equal(readSentinelBindings(ledger).length, before + 1)
+})
+
+test('满额拒绝唤醒空闲或冷会话复用，释放名额后成功且不泄漏 token', async () => {
+  const config = { maxActiveTaskSessions: 2 }
+  const { call, created, prompts, permissionCalls, live } = setup(workspaceRows, { config })
+  live.set('busy-1', { id: 'busy-1', status: 'running' })
+  live.set('busy-2', { id: 'busy-2', status: 'running' })
+  live.set('idle-1', { id: 'idle-1', status: 'idle' })
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  for (const target of ['idle-1', 'cold-1']) {
+    const denied = await call('assistant_create_coordinator', { task: '续派', reuse_session_id: target })
+    assert.match(denied, /^已达并行任务会话上限（已占用 2\/2）。/, target)
+    assert.match(denied, /不会自动排队/, target)
+  }
+  assert.deepEqual(created, [])
+  assert.equal(prompts.length, 0)
+  assert.deepEqual(permissionCalls, [])
+  assert.equal(readSentinelBindings(ledger).length, before)
+
+  live.set('busy-1', { id: 'busy-1', status: 'idle' })
+  const raw = await call('assistant_create_coordinator', { task: '唤醒', reuse_session_id: 'idle-1' })
+  assert.deepEqual(JSON.parse(raw), { sessionId: 'idle-1', reused: true })
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0]?.request.sessionId, 'idle-1')
+  assert.equal(prompts[0]?.request.mode, 'queue')
+  assert.deepEqual(created, [])
+  assert.deepEqual(permissionCalls, [])
+  assert.equal(readSentinelBindings(ledger).length, before + 1)
+
+  live.set('busy-1', { id: 'busy-1', status: 'running' })
+  const fullAgain = await call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' })
+  assert.match(fullAgain, /^已达并行任务会话上限（已占用 2\/2）。/)
+})
+
+test('已 running 目标续派不受上限限制：满额或超限仍只投递一条 queue prompt，不改权限、不新建', async () => {
+  const { call, created, renamed, prompts, permissionCalls, live } = setup(workspaceRows, { config: { maxActiveTaskSessions: 1 } })
+  live.set('busy-1', { id: 'busy-1', status: 'running' })
+  live.set('running-target', { id: 'running-target', status: 'running' })
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  const raw = await call('assistant_create_coordinator', { task: '续做', reuse_session_id: 'running-target' })
+  assert.deepEqual(JSON.parse(raw), { sessionId: 'running-target', reused: true })
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0]?.request.sessionId, 'running-target')
+  assert.equal(prompts[0]?.request.mode, 'queue')
+  assert.deepEqual(created, [])
+  assert.deepEqual(renamed, [])
+  assert.deepEqual(permissionCalls, [])
+  assert.equal(readSentinelBindings(ledger).length, before + 1)
+
+  const denied = await call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 2\/1）。/)
+  assert.equal(prompts.length, 1)
+})
+
+test('名额只计其他 running 顶层普通会话：排除 caller、idle 与子代理，side/rewind 计入', async () => {
+  const { call, created, prompts, live } = setup(workspaceRows, {
+    config: { maxActiveTaskSessions: 2 },
+    onPrompt: (sessionId) => { live.set(sessionId, { id: sessionId, status: 'running' }) },
+  })
+  live.set('assistant-1', { id: 'assistant-1', status: 'running' })
+  live.set('idle-peer', { id: 'idle-peer', status: 'idle' })
+  live.set('sub-1', { id: 'sub-1', status: 'running', origin: 'subagent' })
+  live.set('sub-2', { id: 'sub-2', status: 'running', origin: 'subagent' })
+  live.set('peer-task', { id: 'peer-task', status: 'running' })
+  const first = JSON.parse(await call('assistant_create_coordinator', {
+    task: '查一件事', workspace_id: 'ws-orch', agent_preset: 'orch-explorer',
+  })) as { sessionId: string }
+  assert.equal(first.sessionId, 'coordinator-1')
+  assert.equal(prompts.length, 1)
+  const denied = await call('assistant_create_coordinator', { task: '再建一个', workspace_id: 'ws-orch' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 2\/2）。/)
+  assert.equal(created.length, 1)
+
+  const side = setup(workspaceRows, { config: { maxActiveTaskSessions: 1 } })
+  side.live.set('assistant-1', { id: 'assistant-1', status: 'running' })
+  side.live.set('side-1', { id: 'side-1', status: 'running', origin: 'side' })
+  assert.match(await side.call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }), /已占用 1\/1/)
+  side.live.set('side-1', { id: 'side-1', status: 'idle' })
+  side.live.set('rewind-1', { id: 'rewind-1', status: 'running', origin: 'rewind' })
+  assert.match(await side.call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }), /已占用 1\/1/)
+})
+
+test('并发不超卖：上限 1 时启动中的新建占名额，第二个立即被拒且零副作用；放行后仅第一次投递', async () => {
+  let releaseFirst!: () => void
+  const gate = new Promise<void>(resolve => { releaseFirst = resolve })
+  let markStarted!: () => void
+  const started = new Promise<void>(resolve => { markStarted = resolve })
+  const { call, created, prompts } = setup(workspaceRows, {
+    config: { maxActiveTaskSessions: 1 },
+    onCreate: async (_request, index) => {
+      if (index === 1) {
+        markStarted()
+        await gate
+      }
+    },
+  })
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  const first = call('assistant_create_coordinator', { task: '任务一', workspace_id: 'ws-orch' })
+  await started
+  const denied = await call('assistant_create_coordinator', { task: '任务二', workspace_id: 'ws-orch' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 1\/1）。/)
+  assert.equal(created.length, 1)
+  assert.equal(prompts.length, 0)
+  assert.equal(readSentinelBindings(ledger).length, before)
+  releaseFirst()
+  const raw = await first
+  assert.equal((JSON.parse(raw) as { sessionId: string }).sessionId, 'coordinator-1')
+  assert.equal(created.length, 1)
+  assert.equal(prompts.length, 1)
+  assert.equal(readSentinelBindings(ledger).length, before + 1)
+})
+
+test('未达上限的新建可同时启动：上限 2 放行前两个、第三个被拒', async () => {
+  const releases: Array<() => void> = []
+  const gates = [0, 1].map(() => new Promise<void>(resolve => { releases.push(resolve) }))
+  const started: Array<() => void> = []
+  const marks = [0, 1].map(() => new Promise<void>(resolve => { started.push(resolve) }))
+  const { call, created, prompts } = setup(workspaceRows, {
+    config: { maxActiveTaskSessions: 2 },
+    onCreate: async (_request, index) => {
+      if (index <= 2) {
+        started[index - 1]?.()
+        await gates[index - 1]
+      }
+    },
+  })
+  const first = call('assistant_create_coordinator', { task: '任务一', workspace_id: 'ws-orch' })
+  await marks[0]
+  const second = call('assistant_create_coordinator', { task: '任务二', workspace_id: 'ws-orch' })
+  await marks[1]
+  const denied = await call('assistant_create_coordinator', { task: '任务三', workspace_id: 'ws-orch' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 2\/2）。/)
+  assert.equal(created.length, 2)
+  assert.equal(prompts.length, 0)
+  for (const release of releases) release()
+  const results = await Promise.all([first, second])
+  assert.deepEqual(results.map(raw => (JSON.parse(raw) as { sessionId: string }).sessionId), ['coordinator-1', 'coordinator-2'])
+  assert.equal(created.length, 2)
+  assert.equal(prompts.length, 2)
+})
+
+test('并发唤醒空闲复用同样只放行一个：上限 1 时第二个立即被拒，放行后目标转 running 接管名额', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let markStarted!: () => void
+  const started = new Promise<void>(resolve => { markStarted = resolve })
+  const { call, created, prompts, live } = setup(workspaceRows, {
+    config: { maxActiveTaskSessions: 1 },
+    onPrompt: async (sessionId) => {
+      if (sessionId === 'wake-1') {
+        markStarted()
+        await gate
+        live.set('wake-1', { id: 'wake-1', status: 'running' })
+      }
+    },
+  })
+  live.set('wake-1', { id: 'wake-1', status: 'idle' })
+  const first = call('assistant_create_coordinator', { task: '唤醒', reuse_session_id: 'wake-1' })
+  await started
+  const denied = await call('assistant_create_coordinator', { task: '再唤醒', reuse_session_id: 'wake-1' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 1\/1）。/)
+  assert.equal(prompts.length, 1)
+  assert.equal(created.length, 0)
+  release()
+  const raw = await first
+  assert.deepEqual(JSON.parse(raw), { sessionId: 'wake-1', reused: true })
+  assert.equal(prompts.length, 1)
+  assert.equal(live.get('wake-1')?.status, 'running')
+
+  const again = await call('assistant_create_coordinator', { task: '续派', reuse_session_id: 'wake-1' })
+  assert.deepEqual(JSON.parse(again), { sessionId: 'wake-1', reused: true })
+  assert.equal(prompts.length, 2)
+})
+
+test('失败释放名额：create 抛错或 prompt 失败后下一次同调用可成功；成功由 running 接管不双占', async () => {
+  const createFails = setup(workspaceRows, {
+    config: { maxActiveTaskSessions: 1 },
+    onCreate: async (_request, index) => { if (index === 1) throw new Error('create boom') },
+  })
+  assert.match(await createFails.call('assistant_create_coordinator', { task: '一', workspace_id: 'ws-orch' }), /创建会话失败：create boom/)
+  const afterCreateError = JSON.parse(await createFails.call('assistant_create_coordinator', { task: '二', workspace_id: 'ws-orch' })) as { sessionId: string }
+  assert.equal(afterCreateError.sessionId, 'coordinator-2')
+  assert.equal(createFails.prompts.length, 1)
+
+  const promptFails = setup(workspaceRows, {
+    config: { maxActiveTaskSessions: 1 },
+    promptFailures: 1,
+    promptError: new Error('inbox closed'),
+  })
+  const failed = await promptFails.call('assistant_create_coordinator', { task: '一', workspace_id: 'ws-orch' })
+  assert.match(failed, /已创建，但投递任务失败/)
+  assert.match(failed, /inbox closed/)
+  const afterPromptError = JSON.parse(await promptFails.call('assistant_create_coordinator', { task: '二', workspace_id: 'ws-orch' })) as { sessionId: string }
+  assert.equal(afterPromptError.sessionId, 'coordinator-2')
+  assert.equal(promptFails.prompts.length, 2)
+
+  const healthy = setup(workspaceRows, { config: { maxActiveTaskSessions: 1 } })
+  const ok = JSON.parse(await healthy.call('assistant_create_coordinator', { task: '一', workspace_id: 'ws-orch' })) as { sessionId: string }
+  assert.equal(ok.sessionId, 'coordinator-1')
+  healthy.live.set('coordinator-1', { id: 'coordinator-1', status: 'running' })
+  const denied = await healthy.call('assistant_create_coordinator', { task: '二', workspace_id: 'ws-orch' })
+  assert.match(denied, /^已达并行任务会话上限（已占用 1\/1）。/)
+})
+
+test('agents 运行态不可用 fail-closed：缺服务、缺方法、抛错或返回畸形都拒绝新建与复用且零副作用', async () => {
+  const unavailable: Array<{ label: string; agents: unknown }> = [
+    { label: '缺 agents', agents: undefined },
+    { label: '缺 list', agents: { get: () => undefined } },
+    { label: '缺 get', agents: { list: () => [] } },
+    { label: 'list 非函数', agents: { list: 'nope', get: () => undefined } },
+    { label: 'get 非函数', agents: { list: () => [], get: 'nope' } },
+    { label: 'list 抛错', agents: { list: () => { throw new Error('list down') }, get: () => undefined } },
+    { label: 'get 抛错', agents: { list: () => [], get: () => { throw new Error('get down') } } },
+    { label: 'list 非数组', agents: { list: () => 'nope', get: () => undefined } },
+    { label: '条目畸形', agents: { list: () => [null], get: () => undefined } },
+    { label: '状态畸形', agents: { list: () => [{ id: 'x', status: 'busy', session: { header: {} } }], get: () => undefined } },
+    { label: 'get 返回畸形', agents: { list: () => [], get: () => ({ id: 'x', status: 'idle' }) } },
+  ]
+  const ledger = sentinelBindingsPath(process.env)
+  const before = readSentinelBindings(ledger).length
+  for (const { label, agents } of unavailable) {
+    const { call, created, prompts, permissionCalls, renamed } = setup(workspaceRows, { agents, config: { maxActiveTaskSessions: 4 } })
+    for (const args of [
+      { task: '新建', workspace_id: 'ws-orch' },
+      { task: '续派', reuse_session_id: 'target-1' },
+    ]) {
+      const message = await call('assistant_create_coordinator', args)
+      assert.match(message, /^宿主运行态不可用，无法校验并行任务会话上限，本次未创建会话、未投递任务。/, label)
+      assert.match(message, /请确认宿主 agents 服务可用后重试。/, label)
+    }
+    assert.deepEqual(created, [], label)
+    assert.deepEqual(prompts, [], label)
+    assert.deepEqual(permissionCalls, [], label)
+    assert.deepEqual(renamed, [], label)
+  }
+  assert.equal(readSentinelBindings(ledger).length, before)
+})
+
+test('热更新上限立即生效：降低不取消已有任务，阻止新增与唤醒但放行 running 续派；恢复默认后放行', async () => {
+  const config: Record<string, unknown> = { maxActiveTaskSessions: 2 }
+  const { call, created, prompts, live } = setup(workspaceRows, { config })
+  live.set('task-a', { id: 'task-a', status: 'running' })
+  live.set('task-b', { id: 'task-b', status: 'running' })
+  live.set('idle-c', { id: 'idle-c', status: 'idle' })
+  assert.match(await call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }), /^已达并行任务会话上限（已占用 2\/2）。/)
+
+  config.maxActiveTaskSessions = 1
+  assert.equal(live.get('task-a')?.status, 'running')
+  assert.equal(live.get('task-b')?.status, 'running')
+  const reused = JSON.parse(await call('assistant_create_coordinator', { task: '续做', reuse_session_id: 'task-a' })) as { sessionId: string; reused: boolean }
+  assert.deepEqual(reused, { sessionId: 'task-a', reused: true })
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0]?.request.mode, 'queue')
+  assert.match(await call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }), /^已达并行任务会话上限（已占用 2\/1）。/)
+  assert.match(await call('assistant_create_coordinator', { task: '唤醒', reuse_session_id: 'idle-c' }), /^已达并行任务会话上限（已占用 2\/1）。/)
+  assert.equal(prompts.length, 1)
+  assert.equal(created.length, 0)
+  assert.deepEqual([...live.values()].filter(agent => agent.status === 'running').map(agent => agent.id).sort(), ['task-a', 'task-b'])
+
+  delete config.maxActiveTaskSessions
+  const raw = await call('assistant_create_coordinator', { task: '恢复后再试', workspace_id: 'ws-orch' })
+  assert.equal((JSON.parse(raw) as { sessionId: string }).sessionId, 'coordinator-1')
+  assert.equal(created.length, 1)
+  assert.equal(prompts.length, 2)
 })

@@ -1,4 +1,4 @@
-// 设置页「智能编排」：按配置所属插件行渲染两个独立表单——orchestrator 管看门狗 3 键，orch-sentinel-runtime 管哨兵 9 键与心跳 5 键。
+// 设置页「智能编排」：按配置所属插件行渲染两个独立表单——orchestrator 管看门狗与派发并发 4 键，orch-sentinel-runtime 管哨兵 9 键与心跳 5 键。
 // 每张表单各自读取快照、校验草稿、保存与恢复默认，全部经宿主 configForms，不跨行合并提交，也不直接碰 profile patch。
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '../types.ts'
@@ -89,6 +89,17 @@ const WATCHDOG_GROUPS: readonly GroupMeta<WatchdogFields>[] = [
       {
         kind: 'decimal', key: 'idleWatchdogIntervalMinutes', label: '巡检间隔', unit: '分钟',
         hint: '两次扫描之间的等待时间，允许小数。',
+      },
+    ],
+  },
+  {
+    id: 'dispatch',
+    title: '派发并发',
+    description: '限制宿主内同时运行的顶层任务会话数；满额只拒绝新增，不自动排队，也不取消已有任务。',
+    fields: [
+      {
+        kind: 'integer', key: 'maxActiveTaskSessions', label: '并行任务会话上限', unit: '个',
+        hint: '宿主内其他正在运行的顶层普通会话（含手动打开的）都计入；不含当前主会话与子代理。新建或唤醒空闲会话占名额，向运行中会话续派不占；满额只拒绝新增。',
       },
     ],
   },
@@ -398,7 +409,7 @@ export function OrchestratorSettings({ watchdogForm, sentinelForm }: { readonly 
         model={WATCHDOG_MODEL}
         defaults={DEFAULT_WATCHDOG_FIELDS}
         groups={WATCHDOG_GROUPS}
-        scopeName="看门狗"
+        scopeName="看门狗与派发并发"
         unavailableText="当前宿主没有暴露编排设置。启用插件并重载后再试。"
         emptyText="暂无可编辑的编排配置。"
       />

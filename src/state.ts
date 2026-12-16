@@ -8,15 +8,6 @@ const PHASES = ['idle', 'plan', 'execute', 'verify', 'deliver'] as const
 const phaseSchema = z.enum(PHASES)
 export type Phase = z.infer<typeof phaseSchema>
 
-export const writeScopeSchema = z.object({
-  agentPreset: z.string().min(1).optional(),
-  agentId: z.string().min(1).optional(),
-  paths: z.array(z.string().min(1)),
-}).refine(scope => scope.agentPreset !== undefined || scope.agentId !== undefined, {
-  message: 'writeScope 至少要给 agentPreset 或 agentId',
-})
-export type WriteScope = z.infer<typeof writeScopeSchema>
-
 const evidenceSchema = z.object({
   command: z.string().min(1),
   at: z.number().int().nonnegative(),
@@ -38,7 +29,6 @@ const stateSchema = z.object({
   active: z.boolean(),
   phase: phaseSchema,
   requireWorktreeOnParallel: z.boolean(),
-  writeScopes: z.array(writeScopeSchema),
   evidence: z.array(evidenceSchema),
   violations: z.array(violationSchema).default([]),
   lastWriteAt: z.number().int().nonnegative().optional(),
@@ -57,7 +47,6 @@ export const defaultState = (now = Date.now()): OrchState => ({
   active: false,
   phase: 'idle',
   requireWorktreeOnParallel: true,
-  writeScopes: [],
   evidence: [],
   violations: [],
   updatedAt: now,

@@ -10,6 +10,7 @@ const WATCHDOG_BASE: WatchdogFields = {
   idleWatchdog: true,
   idleWatchdogMinutes: 2,
   idleWatchdogIntervalMinutes: 0.25,
+  maxActiveTaskSessions: 3,
 }
 
 const SENTINEL_BASE: SentinelFields = {
@@ -38,8 +39,8 @@ const withSentinelDraft = (patch: Partial<DraftOf<SentinelFields>>): DraftOf<Sen
 const watchdogDict = KernelConfig.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
 const sentinelDict = SentinelConfig.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
 
-test('默认值与各自服务端 Config schema、运行时默认值一致：根 3 可编辑键 + 哨兵行 14 键，共 17 键且互不重叠', () => {
-  assert.deepEqual(DEFAULT_WATCHDOG_FIELDS, { idleWatchdog: true, idleWatchdogMinutes: 15, idleWatchdogIntervalMinutes: 5 })
+test('默认值与各自服务端 Config schema、运行时默认值一致：根 4 可编辑键 + 哨兵行 14 键，共 18 键且互不重叠', () => {
+  assert.deepEqual(DEFAULT_WATCHDOG_FIELDS, { idleWatchdog: true, idleWatchdogMinutes: 15, idleWatchdogIntervalMinutes: 5, maxActiveTaskSessions: 4 })
   assert.deepEqual(DEFAULT_SENTINEL_FIELDS, {
     sentinel: false,
     sentinelIntervalMinutes: 5,
@@ -58,13 +59,13 @@ test('默认值与各自服务端 Config schema、运行时默认值一致：根
   })
   assert.deepEqual(Object.keys(DEFAULT_WATCHDOG_FIELDS).sort(), [...WATCHDOG_MODEL.editableKeys].sort())
   assert.deepEqual(Object.keys(DEFAULT_SENTINEL_FIELDS).sort(), [...SENTINEL_MODEL.editableKeys].sort())
-  assert.equal(WATCHDOG_MODEL.editableKeys.length, 3)
+  assert.equal(WATCHDOG_MODEL.editableKeys.length, 4)
   assert.equal(SENTINEL_MODEL.editableKeys.length, 14)
   const all = [...WATCHDOG_MODEL.editableKeys, ...SENTINEL_MODEL.editableKeys]
-  assert.equal(new Set(all).size, 17)
+  assert.equal(new Set(all).size, 18)
   assert.equal((all as readonly string[]).includes('protectDefaultBranch'), false)
 
-  assert.deepEqual(Object.keys(watchdogDict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'protectDefaultBranch'])
+  assert.deepEqual(Object.keys(watchdogDict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch'])
   assert.deepEqual(Object.keys(sentinelDict).sort(), [...SENTINEL_MODEL.editableKeys].sort())
   assert.equal('sentinel' in watchdogDict, false, '根 Config 不再声明哨兵/心跳键')
   assert.equal('idleWatchdog' in sentinelDict, false, '哨兵行不持有看门狗键')
@@ -86,7 +87,7 @@ test('默认值与各自服务端 Config schema、运行时默认值一致：根
   }
 })
 
-test('readFields：看门狗只取自己的 3 键，哨兵行只取自己的 14 键；旧行遗留键与另一行键都忽略', () => {
+test('readFields：根表单只取看门狗与派发并发 4 键，哨兵行只取自己的 14 键；旧行遗留键与另一行键都忽略', () => {
   assert.deepEqual(WATCHDOG_MODEL.readFields({
     protectDefaultBranch: false,
     ...WATCHDOG_BASE,
@@ -120,14 +121,17 @@ test('readFields：任一数值缺失或不符合运行端口径都按空态处�
   const withoutWatchdog: Record<string, unknown> = { ...WATCHDOG_BASE }
   delete withoutWatchdog.idleWatchdogIntervalMinutes
   assert.equal(WATCHDOG_MODEL.readFields(withoutWatchdog), undefined)
+  const withoutLimit: Record<string, unknown> = { ...WATCHDOG_BASE }
+  delete withoutLimit.maxActiveTaskSessions
+  assert.equal(WATCHDOG_MODEL.readFields(withoutLimit), undefined)
   const cases: Array<[Record<string, unknown>, readonly string[]]> = [
-    [WATCHDOG_BASE as unknown as Record<string, unknown>, ['idleWatchdogMinutes', 'idleWatchdogIntervalMinutes']],
+    [WATCHDOG_BASE as unknown as Record<string, unknown>, ['idleWatchdogMinutes', 'idleWatchdogIntervalMinutes', 'maxActiveTaskSessions']],
     [SENTINEL_BASE as unknown as Record<string, unknown>, ['sentinelIntervalMinutes', 'sentinelMinAgeMinutes', 'sentinelRecheckMinutes', 'sentinelStallMinutes', 'sentinelDuplicateMinutes', 'sentinelMaxAuditsPerHour', 'sentinelMaxNoticesPerHour', 'sentinelContextChars', 'progressHeartbeatMinutes', 'progressStallMinutes', 'progressCooldownMinutes']],
   ]
   for (const [base, keys] of cases) {
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '5', null]) {
       for (const key of keys) {
-        const model = key.startsWith('idleWatchdog') ? WATCHDOG_MODEL : SENTINEL_MODEL
+        const model = key.startsWith('idleWatchdog') || key === 'maxActiveTaskSessions' ? WATCHDOG_MODEL : SENTINEL_MODEL
         assert.equal((model.readFields as (value: unknown) => unknown)({ ...base, [key]: bad }), undefined, `${key}=${String(bad)} 应拒绝`)
       }
     }
@@ -135,6 +139,7 @@ test('readFields：任一数值缺失或不符合运行端口径都按空态处�
   for (const key of ['sentinelMaxAuditsPerHour', 'sentinelMaxNoticesPerHour', 'sentinelContextChars'] as const) {
     assert.equal(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, [key]: 1.5 }), undefined, `${key} 非整数应拒绝`)
   }
+  assert.equal(WATCHDOG_MODEL.readFields({ ...WATCHDOG_BASE, maxActiveTaskSessions: 1.5 }), undefined, 'maxActiveTaskSessions 非整数应拒绝')
 })
 
 test('draftOf：数值保存为文本草稿，保留小数而不舍入', () => {
@@ -153,15 +158,18 @@ test('draftOf：数值保存为文本草稿，保留小数而不舍入', () => {
   assert.equal(sentinel.sentinelContextChars, '16000')
   assert.equal(typeof sentinel.sentinelContextChars, 'string')
   assert.equal('idleWatchdog' in sentinel, false)
+  assert.equal(watchdog.maxActiveTaskSessions, '3')
+  assert.equal(WATCHDOG_MODEL.draftOf(DEFAULT_WATCHDOG_FIELDS).maxActiveTaskSessions, '4')
 })
 
 test('parseDraft：分钟允许正小数，整数字段接受正整数并返回数值；两张表单各自校验自己的键', () => {
-  const watchdog = WATCHDOG_MODEL.parseDraft(withWatchdogDraft({ idleWatchdogMinutes: '0.25', idleWatchdogIntervalMinutes: '7.5', idleWatchdog: false }))
+  const watchdog = WATCHDOG_MODEL.parseDraft(withWatchdogDraft({ idleWatchdogMinutes: '0.25', idleWatchdogIntervalMinutes: '7.5', idleWatchdog: false, maxActiveTaskSessions: '7' }))
   assert.equal(watchdog.ok, true)
   if (!watchdog.ok) return
   assert.equal(watchdog.fields.idleWatchdogMinutes, 0.25)
   assert.equal(watchdog.fields.idleWatchdogIntervalMinutes, 7.5)
   assert.equal(watchdog.fields.idleWatchdog, false)
+  assert.equal(watchdog.fields.maxActiveTaskSessions, 7)
   assert.deepEqual(Object.keys(watchdog.fields).sort(), [...WATCHDOG_MODEL.editableKeys].sort())
 
   const draft = withSentinelDraft({
@@ -201,7 +209,7 @@ test('parseDraft：分钟允许正小数，整数字段接受正整数并返回�
 
 test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有限值 / 文本全部拒绝', () => {
   const decimalBad = ['', '  ', '0', '-1', 'abc', 'Infinity', '-Infinity', 'NaN', '1e309']
-  for (const key of WATCHDOG_MODEL.editableKeys.filter(item => item !== 'idleWatchdog')) {
+  for (const key of WATCHDOG_MODEL.editableKeys.filter(item => item !== 'idleWatchdog' && item !== 'maxActiveTaskSessions')) {
     for (const bad of decimalBad) {
       const parsed = WATCHDOG_MODEL.parseDraft(withWatchdogDraft({ [key]: bad }))
       assert.equal(parsed.ok, false, `watchdog ${key}=${bad} 应拒绝`)
@@ -229,6 +237,11 @@ test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有
       assert.match(parsed.errors[key] ?? '', /正整数/)
     }
   }
+  for (const bad of [...decimalBad, '1.5', '0.25', '2.0001', '9007199254740993']) {
+    const parsed = WATCHDOG_MODEL.parseDraft(withWatchdogDraft({ maxActiveTaskSessions: bad }))
+    assert.equal(parsed.ok, false, `maxActiveTaskSessions=${bad} 应拒绝`)
+    if (!parsed.ok) assert.equal(parsed.errors.maxActiveTaskSessions, '并行任务会话上限需为正整数。')
+  }
   const sentinelBoth = SENTINEL_MODEL.parseDraft(withSentinelDraft({ sentinelStallMinutes: '0', sentinelMaxAuditsPerHour: '1.2', progressHeartbeatMinutes: '' }))
   assert.equal(sentinelBoth.ok, false)
   if (!sentinelBoth.ok) {
@@ -251,6 +264,9 @@ test('saveOps（无重置意图）：每张表单只提交自己行内与快照�
     { op: 'set', path: ['idleWatchdog'], value: false },
     { op: 'set', path: ['idleWatchdogMinutes'], value: 0.5 },
   ])
+  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ maxActiveTaskSessions: '5' })), [
+    { op: 'set', path: ['maxActiveTaskSessions'], value: 5 },
+  ])
   const sentinelOps = SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({
     sentinel: true,
     sentinelIntervalMinutes: '0.5',
@@ -264,6 +280,7 @@ test('saveOps（无重置意图）：每张表单只提交自己行内与快照�
     { op: 'set', path: ['progressSourceNotice'], value: true },
   ])
   assert.equal(sentinelOps.some(op => op.path[0]?.startsWith('idleWatchdog')), false, '哨兵表单不得提交看门狗键')
+  assert.equal(sentinelOps.some(op => op.path[0] === 'maxActiveTaskSessions'), false, '哨兵表单不得提交派发并发键')
   assert.equal(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdogMinutes: '2.0' })).length, 0)
   assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({
     sentinelContextChars: '16000.0',
@@ -285,14 +302,18 @@ test('保存操作拒绝非法草稿，不产生任何 set/unset', () => {
     const draft = withSentinelDraft({ sentinelMaxAuditsPerHour: bad, sentinel: true })
     assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft), [])
     assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft, SENTINEL_MODEL.editableKeys), [])
+    const watchdogDraft = withWatchdogDraft({ maxActiveTaskSessions: bad })
+    assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft), [])
+    assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft, WATCHDOG_MODEL.editableKeys), [])
   }
 })
 
-test('saveOps：恢复默认只 unset 各自插件行的全部键——看门狗 3 键、哨兵行 14 键，不触碰另一行或 protectDefaultBranch', () => {
+test('saveOps：恢复默认只 unset 各自插件行的全部键——根 4 键、哨兵行 14 键，不触碰另一行或 protectDefaultBranch', () => {
   const watchdogBase: WatchdogFields = { ...DEFAULT_WATCHDOG_FIELDS, idleWatchdog: false, idleWatchdogMinutes: 7.5 }
   const watchdogOps = WATCHDOG_MODEL.saveOps(watchdogBase, WATCHDOG_MODEL.draftOf(DEFAULT_WATCHDOG_FIELDS), WATCHDOG_MODEL.editableKeys)
   assert.deepEqual(watchdogOps, WATCHDOG_MODEL.editableKeys.map(key => ({ op: 'unset', path: [key] })))
-  assert.equal(watchdogOps.length, 3)
+  assert.equal(watchdogOps.length, 4)
+  assert.deepEqual(watchdogOps.find(op => op.path[0] === 'maxActiveTaskSessions'), { op: 'unset', path: ['maxActiveTaskSessions'] })
   assert.equal(watchdogOps.some(op => op.path[0] === 'protectDefaultBranch'), false)
 
   const sentinelBase: SentinelFields = { ...DEFAULT_SENTINEL_FIELDS, sentinel: true, sentinelContextChars: 8000, progressSourceNotice: true }
@@ -322,7 +343,7 @@ test('saveOps：恢复默认后重新改过的键回普通脏键规则，其余�
   const watchdogBase: WatchdogFields = { ...DEFAULT_WATCHDOG_FIELDS, idleWatchdog: false }
   const watchdogReset = WATCHDOG_MODEL.editableKeys.filter(key => key !== 'idleWatchdogMinutes')
   const watchdogOps = WATCHDOG_MODEL.saveOps(watchdogBase, withWatchdogDraft({ idleWatchdogMinutes: '12.5' }), watchdogReset)
-  assert.deepEqual(watchdogOps.filter(op => op.op === 'unset').map(op => op.path[0]).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes'])
+  assert.deepEqual(watchdogOps.filter(op => op.op === 'unset').map(op => op.path[0]).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'maxActiveTaskSessions'])
   assert.deepEqual(watchdogOps.filter(op => op.op === 'set'), [{ op: 'set', path: ['idleWatchdogMinutes'], value: 12.5 }])
 })
 
@@ -335,6 +356,9 @@ test('saveOps：无重置意图时等价于只提交脏键', () => {
   ])
   const watchdogDraft = withWatchdogDraft({ idleWatchdog: false, idleWatchdogIntervalMinutes: '0.125' })
   assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft, []), WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft))
+  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ maxActiveTaskSessions: '8' })), [
+    { op: 'set', path: ['maxActiveTaskSessions'], value: 8 },
+  ])
 })
 
 test('isConflict：识别 SETTINGS_CONFLICT 与 Remote 改写的 settings/conflict', () => {
