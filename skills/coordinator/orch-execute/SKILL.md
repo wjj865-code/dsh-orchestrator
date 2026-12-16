@@ -1,6 +1,6 @@
 ---
 name: orch-execute
-description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；协调者先用 workspace_active_branches 选 base 并进入唯一 worktree，再派发继承同一 W 的子代理（常规无需再 enter/exit；executor 仍保留自己的 worktree 工具）；下发用〈任务单〉目标/范围/验收/边界并按角色默认或显式指定选择回报模板，回报只留短字段结论与证据，长详细版由执行者落 .dsh-orch/reports/ 后只引用相对路径。
+description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；协调者先用 workspace_active_branches 选 base 并进入唯一 worktree，再派发继承同一 W 的子代理；团队任务板按角色五型任务卡（探索/计划/执行/验收/通用）写原生 subject/description/write_scopes/blocked_by 并按 Team 板动作与 expected_revision CAS 更新状态，派发/非任务板消息用〈任务单〉，回报首字段为可选任务 id、其余字段按对应回报模板，长详细版由执行者落 .dsh-orch/reports/ 后只引用相对路径。
 whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，或者一批任务在并发运行中需要协调波次推进、追问纠偏与状态更新时。
 ---
 
@@ -51,12 +51,14 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 
 4. **派发 Prompt：任务单 + 回报模板**
    - `subagent` 的 `description` 是必填项：写 3–5 个词的派发标题（如 `修复导出重复`），与 `prompt` 分开。
-   - **下发（含任务板 `team_task_create` 的 `description`）统一用〈任务单〉模板，字段顺序：目标 / 范围 / 验收 / 边界**（一行一项或行内均可）。任务板 `description` 是持久任务说明，可保留必要验收/写域细节，可较长，不丢约束；派发消息正文尽量≤200字，命令/路径/退出码/短证据按原样保留，证据需要可略超。
+   - **派发消息/非任务板下发用〈任务单〉模板**：字段顺序 任务（可选 task id，无任务板关联整项省略）/ 目标 / 范围 / 验收 / 边界（一行一项或行内均可）；派发消息正文尽量≤200字，命令/路径/退出码/短证据按原样保留，证据需要可略超。
+   - **团队任务板 `team_task_create` 用原生字段 + 角色任务卡，不再把 description 固定成任务单**：官方 `team_task_*` schema 不改、宿主无自定义字段。五张任务卡（`src/communication.ts` 的 `TEAM_TASK_CARDS`/`renderTaskCard` 纯渲染，不解析不校验）：`explore` 探索任务→探索回报（问题/范围/证据要求/边界，边界可省，writeScopes `none`）；`plan` 计划任务→计划摘要（决策/约束/交付/边界，边界可省，`none`）；`execute` 执行任务→执行回报（目标/交付/验收/边界，边界可省，`scoped`）；`verify` 验收任务→验收回报（复核对象/通过标准/复现要求/边界，边界可省，`none`）；`general` 通用任务→通用回报（目标/范围/验收/边界，边界可省，`optional`）。**description** 为对应任务卡纯渲染：首行 `【<中文任务卡名>｜回报：<回报模板中文名>（<report id>）】`，随后按 fields 顺序 `字段：值`，空/缺省可选边界整项省略、未知 key 忽略；持久说明可保留必要验收/边界细节但精炼，卡片首行声明默认回报模板，任务显式其他模板仍以显式优先。
+   - **原生字段职责（Team 板维护）**：`id` 由板生成，回报首字段 `任务：<id>` 关联；`subject` 写动作开头短标题，不写状态/owner/回报正文；`description` 用任务卡纯渲染；`write_scopes` 是官方机器可读相对路径写域——explore/plan/verify 必须 `[]`，execute 非空，general 有写才填；`blocked_by` 只放原生前置 task id，不重复进 description；`status`/`owner`/`ready`/`revision`/`writeScopeWarnings` 由 Team 板维护，不写进 subject/description，用 `claim`/`release`/`complete`/`edit`/`set_dependencies`/`reassign`/`delete` 等动作与 `expected_revision` CAS 更新。`write_scopes` 是 advisory 非锁，实际授权仍靠 `orch_mode scope`，两者交叉核对。
    - **目标**：要达成的一句话可观测结果。
    - **范围**：允许写入的路径/写域或交付物（与 `writeScopes` 一致，常规子代理写明写域相对 W 根）；只读写「只读」；明确不越界修改无关文件。
    - **验收**：什么算通过 + 完成前必须实际运行的验收命令与需要回报的输出摘要。
    - **边界**：隔离要求、禁止事项、依赖与已知风险。常规任务图写明子代理继承协调者所在 W，**不需要再调用 enter_worktree/create_worktree/exit_worktree**；若确需直派 executor 独立作业，则按 `isolation`/`enter_worktree` 要求让执行者自己进入；需要核对时回报实际分支与 worktree 路径。
-   - **回报模板**：派发时按角色默认或显式指定回报模板；可在任务或派发消息里用 id 或中文名指定（如 `general-report` / `通用回报`、`delivery-report` / `交付汇报`）覆盖默认，任务明确指定其他模板以任务为准。角色默认表：`orch-explorer`→探索回报（发现 / 证据 / 建议），`orch-planner`→计划摘要（判断 / 依据 / 方案 / 待定），`orch-executor`→执行回报（改动 / 验证 / 风险），`orch-verifier`→验收回报（结论 / 证据 / 复现）。协调者不向 explorer/planner/verifier 追加 `session_send_message` 尾部指令；这些模板由目录默认、persona、技能与状态卡生效，executor/explorer 经助理直派时由工具按目标 preset 动态追加。
+   - **回报模板**：角色默认汇报首字段为可选「任务」——任务板任务填实际 task id（如 `task-17`；多个汇总可写 `task-3`、`task-5`），无任务板关联整项省略；任务卡首行声明默认模板，任务显式指定（id 或中文名）仍以显式优先。角色默认：`orch-explorer`→探索回报（任务/发现/证据/建议，建议可省），`orch-planner`→计划摘要（任务/判断/依据/方案/待定，待定可省），`orch-executor`→执行回报（任务/改动/验证/风险，风险可省），`orch-verifier`→验收回报（任务/结论/证据/复现）；协调者→助理/用户最终总结用交付汇报（任务/交付/验证/风险/后续），进行中按需进度心跳（任务/阶段/进度/阻塞）。
    - **回报语义**：探索回报——发现写事实/根因/阻塞，证据写证据分级+file:line+复现，建议写下一步/待确认分叉（可省）；计划摘要——判断/依据/方案/待定，完整计划草稿交付物例外附后；执行回报——改动写实际改动/关键文件/分支与 worktree 路径（无改动或阻塞写明），验证写实际命令/退出码/关键输出（有验证动作必写），风险写未决/阻塞/待确认（无则省略）；验收回报——结论以 VERDICT: PASS / FAIL / ENV-BLOCKED 开头给一句判断/阻塞，证据写 diff 范围/阻塞 file:line/未覆盖项，复现写命令/退出码/关键输出。其他模板见 `src/communication.ts` 目录；通用回报保留结论/改动/验证/风险。
    - 正文尽量≤200字；这是软约束，不设硬上限、不校验、不截断、不拒绝，也不为字数删证据。只报真堵塞项（验收不可达、需新授权、事实查不到）；进度与能自己判断的事按建议继续；权限/沙箱拒绝、环境阻塞必须写进对应模板的阻塞/风险/建议/边界字段。长详细版由有写权限的 orch-executor 落盘后只给相对路径；只读角色的交付物例外见「报告落点」。
 
@@ -84,6 +86,6 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 - **派发后结束回合**：`subagent` 调用会立即返回「started」，子代理完成时 DSH 自动投递 settlement 消息——父会话空闲时该消息开启新回合，忙碌时在下一步送达。当前波次派完后若只剩等结果，直接结束回合让完成消息接力，不要轮询。
 - **不主动阻塞**：协调者工具面已禁用 `wait_agent`，用户随时可以输入新消息。需要查看全局活跃子代理时用 `list_agents`；确需在同一回合收齐结果时，结束回合让完成消息接力，不要把等待塞回工具调用。
 - **追问与纠偏**：子代理汇报缺字段或证据、跑偏或需要补充测试时，优先用 `send_message` 在原会话按对应回报模板续派补齐；明确走错方向且无法挽回时，用 `interrupt_agent` 及时止损。
-- **同步任务板**：每次派发/完成/失败后，用 `team_task_update` 更新任务状态与最新 `revision`；每波完成后立刻派发新解锁的下游波次。
+- **同步任务板**：建卡用 `team_task_create`（subject/description/write_scopes/blocked_by）；状态、owner、认领/完成/改派/依赖用 `team_task_update` 等官方动作与 `expected_revision` CAS 维护，不把 status/owner/revision 写进 subject/description；每次派发/完成/失败后同步任务板，每波完成后立刻派发新解锁的下游波次。
 - **严防主会话 `read-only` 沙箱误伤**：若 `orch-executor` 回报 `sandbox: file access denied under read-only mode`，说明当前会话被切到了只读权限预设，请立刻提示用户将主会话切回 `workspace-write`（协调者自身只读由预设不挂写工具保证）。
 - **沙箱拒绝不是代码失败**：执行者或验收者回报 `EPERM`、`Access is denied`、命名管道等拒绝时，不要重试或改代码绕过；用 `ask_user_question` 让用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，再复验。
