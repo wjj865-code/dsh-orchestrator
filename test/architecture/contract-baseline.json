@@ -23,6 +23,7 @@
       "./locale/*.json",
       "./package.json",
       "./preset-tools",
+      "./report-write",
       "./sentinel-surface"
     ],
     "localeTargets": [
@@ -117,6 +118,7 @@
       "@wjj865-code/dsh-orchestrator/auto-memory",
       "@wjj865-code/dsh-orchestrator/cabin",
       "@wjj865-code/dsh-orchestrator/preset-tools",
+      "@wjj865-code/dsh-orchestrator/report-write",
       "@wjj865-code/dsh-orchestrator/sentinel-surface",
       "cordis:group"
     ],
@@ -150,6 +152,7 @@
       "persona",
       "present",
       "preset-tools",
+      "report-write",
       "sentinel-surface",
       "skill-filesystem",
       "time-context",

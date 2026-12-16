@@ -44,7 +44,7 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 
 3. **默认流程：协调者先进入一次；同一任务图共享 W**
    - 默认流程由协调者先进入：先用 `workspace_active_branches` 选 base（唯一候选可直接采用；多候选或不确定先问用户，用户指定优先，不猜；0 候选可基于当前 HEAD 或先问），再调用 `enter_worktree({ name, from })`（name 为 `<type>/<slug>`，同时是分支名和目录；复用已有同名 worktree 省略 from、只传 name；0.2.x 为 `create_worktree`）进入唯一 worktree W；协调者已在 linked worktree 时不得再次 enter/create。进入并核实路径/分支后，才 `orch_mode start`、`scope` 并派发。orch_mode 写动作只能在 linked worktree 根执行；主仓/普通目录会被拒，`status` 只读可用，`cancel` 可从任意目录清理旧状态。
-   - 子代理继承 W：协调者进入后 spawn 的子代理（explorer/planner/executor/verifier）工作目录默认都是同一 W；常规任务图不在任务消息里要求它们 enter/exit，executor 仍保留官方 worktree 工具（兼容助理直派自行进入或切换），只是默认流程无需再进一次。写域与状态都相对 W 根；超长报告由执行者写 `.dsh-orch/reports/` 相对 W 根，不要写进源码树。
+   - 子代理继承 W：协调者进入后 spawn 的子代理（explorer/planner/executor/verifier）工作目录默认都是同一 W；常规任务图不在任务消息里要求它们 enter/exit，executor 仍保留官方 worktree 工具（兼容助理直派自行进入或切换），只是默认流程无需再进一次。写域与状态都相对 W 根；超长报告：explorer/planner/verifier 用专用 `orch_write_report`（仅三者可见；slug 不含本角色前缀，自动生成 `<role>-<slug>.md`）写当前 W 根的 `.dsh-orch/reports/`，executor 用常规写文件工具写 `executor-*.md`，均不进源码树。
    - 并发规则：同一任务图内互不依赖且写域不重叠的子代理可并行，重叠或依赖串行（优先 `send_message` 续派原执行者）；不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用同一 W 先等前一个任务结束续派。各 W 的 scope/evidence/violations/state 独立，失败不影响其它 W。
    - 主分支保护与写域后检始终对受管子代理生效（除非显式关闭 `protectDefaultBranch`）；漏进 main/master 改文件会 `ORCH_WRITE_VIOLATION` 且不回滚。全局 ignore 由插件在 enter/start 前幂等补齐 `.agents/` 与 `.dsh-orch/`（不写 git 配置键）；ensure 失败时进入/start 会被拒，不静默退回本地 `.gitignore`。
    - **失败处理**：官方 worktree 工具报错（同名已存在、分支已存在但 worktree 不在等）时由模型换唯一 name 或回报，不自动清理半成品；实际分支/路径与预期不符时停下报告。执行者回报必须是实际结果：分支名、worktree 路径、改动文件列表、实测命令输出。
@@ -60,13 +60,13 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - **边界**：隔离要求、禁止事项、依赖与已知风险。常规任务图写明子代理继承协调者所在 W，**不需要再调用 enter_worktree/create_worktree/exit_worktree**；若确需直派 executor 独立作业，则按 `isolation`/`enter_worktree` 要求让执行者自己进入；需要核对时回报实际分支与 worktree 路径。
    - **回报模板**：角色默认汇报首字段为可选「任务」——任务板任务填实际 task id（如 `task-17`；多个汇总可写 `task-3`、`task-5`），无任务板关联整项省略；任务卡首行声明默认模板，任务显式指定（id 或中文名）仍以显式优先。角色默认：`orch-explorer`→探索回报（任务/发现/证据/建议，建议可省），`orch-planner`→计划摘要（任务/判断/依据/方案/待定，待定可省），`orch-executor`→执行回报（任务/改动/验证/风险，风险可省），`orch-verifier`→验收回报（任务/结论/证据/复现）；协调者→助理/用户最终总结用交付汇报（任务/交付/验证/风险/后续），进行中按需进度心跳（任务/阶段/进度/阻塞）。
    - **回报语义**：探索回报——发现写事实/根因/阻塞，证据写证据分级+file:line+复现，建议写下一步/待确认分叉（可省）；计划摘要——判断/依据/方案/待定，完整计划草稿交付物例外附后；执行回报——改动写实际改动/关键文件/分支与 worktree 路径（无改动或阻塞写明），验证写实际命令/退出码/关键输出（有验证动作必写），风险写未决/阻塞/待确认（无则省略）；验收回报——结论以 VERDICT: PASS / FAIL / ENV-BLOCKED 开头给一句判断/阻塞，证据写 diff 范围/阻塞 file:line/未覆盖项，复现写命令/退出码/关键输出。其他模板见 `src/communication.ts` 目录；通用回报保留结论/改动/验证/风险。
-   - 正文尽量≤200字；这是软约束，不设硬上限、不校验、不截断、不拒绝，也不为字数删证据。只报真堵塞项（验收不可达、需新授权、事实查不到）；进度与能自己判断的事按建议继续；权限/沙箱拒绝、环境阻塞必须写进对应模板的阻塞/风险/建议/边界字段。长详细版由有写权限的 orch-executor 落盘后只给相对路径；只读角色的交付物例外见「报告落点」。
+   - 正文尽量≤200字；这是软约束，不设硬上限、不校验、不截断、不拒绝，也不为字数删证据。只报真堵塞项（验收不可达、需新授权、事实查不到）；进度与能自己判断的事按建议继续；权限/沙箱拒绝、环境阻塞必须写进对应模板的阻塞/风险/建议/边界字段。长详细版由 explorer/planner/verifier 用 `orch_write_report` 或 executor 用常规写盘落 `.dsh-orch/reports/` 后只给相对路径；assistant/coordinator 不写盘，只引用已有报告。
 
 ## 报告落点
 
 - 子代理的**结束消息就是最终报告**，默认不落盘，只留其回报模板的短字段结论与必要证据；协调者据此更新任务板与汇总。
 - 超过 200 字的详细版由**有写权限的 orch-executor** 在回报前主动写成 Markdown：当前 worktree 根 W 下的 `.dsh-orch/reports/<slug>.md`（slug 用 `<role>-<topic>` 形式的小写 ASCII 连字符，同 W 唯一）；结算与消息只给短字段结论 + 相对路径引用（如 `.dsh-orch/reports/executor-login-retry.md`）。该目录已 gitignore、后检无条件豁免 `.dsh-orch` 路径段，不进 commit/tag/tarball。
-- 只读角色（assistant/coordinator/explorer/planner/verifier）不写盘、不新增写权限；需要交付长文档时协调者在任务里让执行者写，自己只引用相对路径并按需 `present`。planner 的完整计划草稿（plan-protocol）与 verifier 的完整独立验收报告是交付物例外，不受 200 字软约束，但仍先给计划摘要/验收回报短摘要；explorer/planner/verifier 不为字数删证据，也不要求它们造文件。
+- 只读边界与报告落点：assistant/coordinator/sentinel 不写盘，只引用已有报告或让 executor 写；explorer/planner/verifier 的源码、配置与状态仍只读、无 write/edit/apply_patch，仅可用 preset 级专用 `orch_write_report({slug,content})` 独占写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`（slug 1–64 位小写 kebab，不含角色/保留前缀与 .md；content 完整 UTF-8 Markdown、trim 非空、无 NUL、≤256KiB；返回相对 path/bytes/sha256）。工具拒绝 symlink/junction/穿越/同名且不改 state/证据/写域；正常受管快照豁免 `.dsh-orch`，报告写入不使证据 stale、不刷新 lastWriteAt、不记违规；executor 继续用常规写文件工具写 executor-*.md。planner 的完整计划草稿（plan-protocol）与 verifier 的完整独立验收报告仍是交付物例外，可超过 200 字但仍先给对应模板短摘要；不为字数删证据，也不要求非必要造文件。
 - **不要**把报告写进 `src/`、`docs/`、`reports/` 等源码树；协调者与子代理都在同一 W 内，无需二次进入或迁移报告。
 
 ## 收到阻塞回报时

@@ -172,8 +172,8 @@ try {
   const probeJsPath = join(probeDir, 'index.mjs')
   const probePatchPath = join(probeDir, 'probe.patch.yml')
   writeFileSync(probeJsPath, `
-import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 
 export const name = 'dsh-bundle-probe-runner'
@@ -362,9 +362,9 @@ export function apply(ctx) {
         const requiredByRestricted = {
           'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator'],
           'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
-          'orch-explorer': ['read', 'glob', 'grep', shellName, 'session_send_message'],
-          'orch-planner': ['read', 'glob', 'grep', shellName],
-          'orch-verifier': ['read', 'glob', 'grep', shellName],
+          'orch-explorer': ['read', 'glob', 'grep', shellName, 'session_send_message', 'orch_write_report'],
+          'orch-planner': ['read', 'glob', 'grep', shellName, 'orch_write_report'],
+          'orch-verifier': ['read', 'glob', 'grep', shellName, 'orch_write_report'],
           'orch-sentinel': [],
         }
         const restrictedSummary = {}
@@ -375,6 +375,9 @@ export function apply(ctx) {
           restrictedSummary[presetId] = { hasRunCode, missingOriginal, toolNames: inspected.toolNames }
           if (hasRunCode) report.errors.push('ptc overlay leaked run_code to restricted preset ' + presetId + ': ' + JSON.stringify(inspected.toolNames))
           if (missingOriginal.length > 0) report.errors.push('ptc overlay restricted preset lost native tools ' + presetId + ': ' + missingOriginal.join(', '))
+          const hasReportWriter = inspected.toolNames.includes('orch_write_report')
+          const shouldHaveReportWriter = ['orch-explorer', 'orch-planner', 'orch-verifier'].includes(presetId)
+          if (hasReportWriter !== shouldHaveReportWriter) report.errors.push('ptc overlay orch_write_report visibility mismatch on ' + presetId + ': ' + JSON.stringify(inspected.toolNames))
           if (presetId === 'orch-sentinel' && inspected.toolNames.length > 0) report.errors.push('ptc overlay sentinel must stay zero-tool: ' + JSON.stringify(inspected.toolNames))
         }
         const executorRunCode = executorOverlay.toolNames.includes('run_code')
@@ -383,6 +386,7 @@ export function apply(ctx) {
         if (!executorOnlyRunCode) report.errors.push('ptc overlay executor direct face should be run_code only: ' + JSON.stringify(executorOverlay.toolNames))
         const controlRunCode = ptcControlOverlay.toolNames.includes('run_code')
         if (!controlRunCode) report.errors.push('ptc overlay built-in ptc preset missing run_code: ' + JSON.stringify(ptcControlOverlay.toolNames))
+        if (executorOverlay.toolNames.includes('orch_write_report') || ptcControlOverlay.toolNames.includes('orch_write_report')) report.errors.push('ptc overlay orch_write_report leaked to executor or built-in ptc preset')
         const blockedMarker = 'restricted-run-code-executed'
         const blockedProgram = 'inspect("' + blockedMarker + '")'
         const ptcReplBeforeNegative = readdirSync(targetRepo).filter(name => name.startsWith('.ptc-repl-'))
@@ -786,9 +790,9 @@ export function apply(ctx) {
       const PTC_RESTRICTED = [
         ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator']],
         ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
-        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'session_send_message']],
-        ['planner', planner, ['read', 'glob', 'grep', shellName]],
-        ['verifier', verifier, ['read', 'glob', 'grep', shellName]],
+        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'session_send_message', 'orch_write_report']],
+        ['planner', planner, ['read', 'glob', 'grep', shellName, 'orch_write_report']],
+        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'orch_write_report']],
         ['sentinel', sentinel, []],
       ]
       const ptcRestricted = {}
@@ -808,6 +812,47 @@ export function apply(ctx) {
         control: { toolNames: ptcControl.toolNames, hasRunCode: ptcControlHasRunCode },
       }
       if (!ptcControlHasRunCode) report.errors.push('built-in ptc control preset does not expose run_code; PTC observer may be blind: ' + JSON.stringify(ptcControl.toolNames))
+      step('C3: orch_write_report preset-scoped visibility + real trio writes')
+      const REPORT_WRITER_TOOL = 'orch_write_report'
+      const reportVisibility = {
+        explorer: explorer.toolNames.includes(REPORT_WRITER_TOOL),
+        planner: planner.toolNames.includes(REPORT_WRITER_TOOL),
+        verifier: verifier.toolNames.includes(REPORT_WRITER_TOOL),
+        executor: executor.toolNames.includes(REPORT_WRITER_TOOL),
+        assistant: assistant.toolNames.includes(REPORT_WRITER_TOOL),
+        coordinator: coord.toolNames.includes(REPORT_WRITER_TOOL),
+        sentinel: sentinel.toolNames.includes(REPORT_WRITER_TOOL),
+        ptc: ptcControl.toolNames.includes(REPORT_WRITER_TOOL),
+      }
+      for (const role of ['explorer', 'planner', 'verifier']) {
+        if (!reportVisibility[role]) report.errors.push('orch_write_report missing on ' + role)
+      }
+      for (const role of ['executor', 'assistant', 'coordinator', 'sentinel', 'ptc']) {
+        if (reportVisibility[role]) report.errors.push('orch_write_report leaked to ' + role)
+      }
+      const reportWrites = {}
+      const reportSandboxRoot = targetRepo + '-report-sandbox'
+      mkdirSync(reportSandboxRoot, { recursive: true })
+      execFileSync('git', ['init', '-q', '-b', 'main', reportSandboxRoot], { stdio: 'ignore' })
+      for (const [role, presetId] of [['explorer', 'orch-explorer'], ['planner', 'orch-planner'], ['verifier', 'orch-verifier']]) {
+        const sandbox = await inspectPreset(presetId, reportSandboxRoot)
+        const slug = 'probe-' + role
+        const relativePath = '.dsh-orch/reports/' + role + '-' + slug + '.md'
+        const content = '# ' + role + ' probe report (native real write)'
+        const diffBefore = spawnSync('git', ['-C', reportSandboxRoot, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
+        const result = await execOne(sandbox.agent, REPORT_WRITER_TOOL, 'probe-report-write-' + role, { slug, content })
+        const diffAfter = spawnSync('git', ['-C', reportSandboxRoot, 'diff', '--name-only'], { encoding: 'utf8' }).stdout
+        const absolutePath = join(reportSandboxRoot, relativePath)
+        const fileOk = existsSync(absolutePath) && readFileSync(absolutePath, 'utf8') === content && diffBefore === diffAfter
+        reportWrites[role] = { ok: result?.isError === false && fileOk, path: relativePath, result: JSON.stringify(result ?? null).slice(0, 800), fileOk, sourceUnchanged: diffBefore === diffAfter }
+        if (result?.isError !== false || !fileOk) report.errors.push('orch_write_report real call failed for ' + role + ': ' + JSON.stringify(reportWrites[role]))
+        const invalid = await execOne(sandbox.agent, REPORT_WRITER_TOOL, 'probe-report-invalid-' + role, { slug: '../escape', content: 'must reject' })
+        reportWrites[role].invalidRejected = invalid?.isError === true && textOf(invalid).includes('ORCH_REPORT_SLUG_INVALID')
+        if (!reportWrites[role].invalidRejected) report.errors.push('orch_write_report invalid slug was not rejected for ' + role + ': ' + textOf(invalid).slice(0, 800))
+      }
+      const mainPollutedByReportWriter = existsSync(join(targetRepo, '.dsh-orch'))
+      if (mainPollutedByReportWriter) report.errors.push('orch_write_report probe polluted main checkout targetRepo/.dsh-orch')
+      report.checks.reportWriter = { visibility: reportVisibility, writes: reportWrites }
       // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认；导航工具挂协调者与执行者。
       const worktreeTool = coord.toolNames.includes('enter_worktree')
         ? 'enter_worktree'
@@ -870,6 +915,8 @@ export function apply(ctx) {
       } catch (err) {
         report.errors.push('cannot inspect standard control preset: ' + (err?.message ?? String(err)))
       }
+      if (control !== undefined && control.toolNames.includes('orch_write_report')) report.errors.push('orch_write_report leaked to standard')
+      if (report.checks.reportWriter !== undefined) report.checks.reportWriter.visibility.standard = control === undefined ? null : control.toolNames.includes('orch_write_report')
       const visibleFixtures = (inspected) => inspected === undefined ? null : FIXTURE_GLOBAL_TOOLS.filter(name => inspected.toolNames.includes(name))
       const fixtureVisibility = {
         control: visibleFixtures(control),
@@ -1220,6 +1267,10 @@ export function apply(ctx) {
   setTimeout(() => { void run() }, 500)
 }
 `, 'utf8')
+  const probeSyntax = spawnSync(process.execPath, ['--check', probeJsPath], { encoding: 'utf8' })
+  if (probeSyntax.status !== 0) {
+    fail('[probe-dsh-bundle] 生成的探针插件语法检查失败：' + String(probeSyntax.stderr || probeSyntax.stdout || 'unknown error').slice(0, 2000))
+  }
 
   const ptcRootOverlay = PTC_ROOT
     ? '- id: tool-registry-native\n  disabled: true\n- id: tool-registry-ptc\n  disabled: false\n'
