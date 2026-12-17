@@ -1,12 +1,16 @@
 # Changelog
 
-## 未发布（待发版定稿）
+## 2.3.1（2026-12-18）—— 修复自动记忆入口客户端加载
 
-**修复：默认安装下自动记忆入口不显示**。记忆工具仍由上游注册，但 `orch-auto-memory` 原先以本包包装子路径 `@wjj865-code/dsh-orchestrator/auto-memory` 为 `name`；DSH 按活跃 Loader 行所属 npm 包收拢 `dsh.client`，这条行只让编排包自己的客户端入图，上游 `dsh-auto-memory` 的 web client 不会进入浏览器模块图。
+**一句话**：在 v2.3.0 基础上，把默认补位行的包身份归还上游 `dsh-auto-memory`，让上游记忆 server `apply` 与上游 web client 同源进入加载图；纯 bugfix，按 SemVer 从 2.3.0 升至 2.3.1。
 
-- **改法**：`orch-auto-memory` 行保留 id 和 `disabled` 让位语义，`name` 改为上游整包 `dsh-auto-memory`，使上游 server `apply` 与上游 web client 由同一活跃行提供。已有其它 `dsh-auto-memory` 行或旧包装入口行时本行仍禁用以免重复注册；模块不可解析时仍禁用降级。
-- **兼容影响**：默认路径不再经过 #36 的薄包装，记忆工具同名冲突按上游原生行为处理，不再保证整插件回滚/跳过；`src/auto-memory-plugin.ts`、`./auto-memory` 导出与原有隔离测试保留为显式备用，只有显式引用该导出的消费者仍获得回滚。无新增配置键、依赖或宿主改动。
-- **回归/文档**：`cordis-patch-yaml.test.ts` 覆盖默认行身份、自有行不误禁用、已有上游/旧包装行让位与解析失败降级；`probe` 在隔离真实 `dsh web` 中断言加载行、真实 `ctx.clientModules.graph()`、初始 application batch、上游 `lib/client.js` bundle 的实际服务与记忆模块/侧栏入口注册。同步契约基线、ARCHITECTURE、DSH-BUILTINS、compat、CONTRIBUTING 与薄包装注释；发版时把本段定稿为 SemVer 版本条目。
+**根因与改法**：`orch-auto-memory` 原先以本包包装子路径 `@wjj865-code/dsh-orchestrator/auto-memory` 为 `name`，记忆工具虽由上游注册，但 DSH 按活跃 Loader 行所属 npm 包收拢 `dsh.client`，这条行只让编排包自己的客户端入图，上游 `dsh-auto-memory` 的 web client 从未进入浏览器模块图，默认安装下侧栏记忆入口不显示。现将该行 `name` 改为上游整包 `dsh-auto-memory`，使上游 server `apply` 与上游 web client 由同一活跃行提供；`id: orch-auto-memory` 与 `disabled` 语义保留：自有行不误禁用，已有其它上游行或旧包装入口行时让位以免重复注册，模块不可解析时禁用降级。
+
+**兼容影响**：默认路径不再经过 #36 的薄包装，记忆工具同名冲突按上游原生行为处理，不再保证整插件回滚/跳过；`src/auto-memory-plugin.ts`、`./auto-memory` 导出与原有隔离测试保留为显式备用，只有显式引用该导出的消费者仍获得回滚。无新增配置键、依赖或宿主改动。
+
+**回归与文档**：`test/platform/cordis-patch-yaml.test.ts` 用 loader 真实 `interpolate` 求值默认行身份、让位与降级分支；`scripts/probe-dsh-bundle.mjs` 在隔离真实 `dsh web` 中断言加载行、真实 `ctx.clientModules.graph()`、初始 application batch、上游 `lib/client.js` bundle 的实际服务与模块/侧栏记忆入口注册。同步契约基线、README 安装版本、ARCHITECTURE、DSH-BUILTINS、compat、CONTRIBUTING、TOOLS 与薄包装注释。
+
+**验证**：本工作树 `pnpm run prepublishOnly`、`pnpm run probe`、`pnpm run check:version`（2.3.1）均 exit 0；`pnpm test` 含 pretest 全门禁，400 pass / 0 fail；最终由 `release.yml` 发布并核对 registry 与 GitHub Release。
 
 ## 2.3.0（2026-12-18）—— 主会话提问转发与助理只读技能
 
