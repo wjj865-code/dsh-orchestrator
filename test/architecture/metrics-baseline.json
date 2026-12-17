@@ -8,9 +8,9 @@
   },
   "code": {
     "files": 28,
-    "totalLines": 5210,
+    "totalLines": 5212,
     "codeLines": 4566,
-    "commentLines": 178,
+    "commentLines": 180,
     "blankLines": 466,
     "astStatements": 3990
   },
@@ -222,8 +222,8 @@
     }
   ],
   "assertions": {
-    "raw": 2605,
-    "adjusted": 2596,
+    "raw": 2606,
+    "adjusted": 2597,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 187,
@@ -232,7 +232,7 @@
   },
   "tests": {
     "files": 39,
-    "lines": 10541
+    "lines": 10542
   },
   "docs": {
     "files": 11,

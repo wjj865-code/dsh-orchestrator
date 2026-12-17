@@ -2,7 +2,7 @@
 
 ## 2.4.0（2026-12-18）—— 哨兵与进度心跳减重（删除附加输出，保留核心兜底）
 
-**一句话**：在 v2.3.0 基础上，保留看门狗、进度心跳与独立哨兵的核心判定，只删附加输出与写-only 诊断：心跳只发四字段短提醒、哨兵把可行动建议放进 followup 短提醒，不再生成报告文件；移除源会话知情提示、运行迹象 hooks、2 秒在飞监视器与最近审视结果诊断字段。心跳仍默认开启（`progressHeartbeat=true`），哨兵仍默认关闭（`sentinel=false`）。含可编辑配置项减少的行为调整，按 SemVer 从 2.3.0 升至 2.4.0。
+**一句话**：在 v2.3.1 基础上（保留其自动记忆入口上游客户端加载修复及 v2.3.0 全部功能），保留看门狗、进度心跳与独立哨兵的核心判定，只删附加输出与写-only 诊断：心跳只发四字段短提醒、哨兵把可行动建议放进 followup 短提醒，不再生成报告文件；移除源会话知情提示、运行迹象 hooks、2 秒在飞监视器与最近审视结果诊断字段。心跳仍默认开启（`progressHeartbeat=true`），哨兵仍默认关闭（`sentinel=false`）。含可编辑配置项减少的行为调整，按 SemVer 从 2.3.1 升至 2.4.0。
 
 **改了什么**：
 
@@ -12,11 +12,23 @@
 - **看门狗、心跳核心与独立审视保留**：看门狗子代理超时提醒、心跳确认进展/成功汇报/锚点/冷却/回滚、哨兵账本/原始日志数据包/严格校验/零工具、置信度与限频/退避/单飞/超时中止/结果后重验、旧 `orchestrator.config` 兼容回落与自动迁移均保留；心跳读源日志仍用于 `goalRevision` 目标版本判定。心跳提醒不再含“运行中/子代理活跃/工具未完成/近期活动”等运行迹象措辞，判定与次数不变；哨兵/心跳不再订阅 `agent/status`、`subagent/start|end` 来维护内存运行迹象。
 - **2 秒在飞监视器删除**：目标失效后不再在 2 秒内提前取消，调用可能持续到返回或 5 分钟超时；返回结果仍经目标/preset/最新绑定/版本/active 重验后丢弃并回滚，超时、关闭与卸载仍会中止；若等到超时则按现状记一次退避。不保证失效目标立即停止消耗模型调用。
 - **最近结果诊断字段删除**：私有状态不再写入 `lastAuditOutcome` 与 `lastAuditFinishedAt`，保留限频、退避、指纹、`lastError`、心跳锚点等；状态仍为 `version:1`，旧文件含被删键时读取忽略、下次写入自然丢弃，不新增迁移。旧 v1 文件与旧报告文件均原样保留，不回收或删除。
-- **文档同步**：CONFIG、ARCHITECTURE、LIMITATIONS、DSH-BUILTINS、testing 与 README 中相关口径同步到减重后行为与键数；历史 CHANGELOG 条目不改。
+- **文档同步**：CONFIG、ARCHITECTURE、LIMITATIONS、DSH-BUILTINS、testing 与 README 中相关口径同步到减重后行为与键数，并保留 v2.3.1 的自动记忆补位行直接加载上游整包、默认路径与显式备用薄包装的边界；历史 CHANGELOG 条目（含已发布的 2.3.1）不改。
 
 **兼容影响**：可编辑字段少 1 项、哨兵行配置少 1 键；旧 YAML 残留的 `progressSourceNotice` 成为未知键被忽略，不告警、不自动删除；若其旧值 `true`，升级后该源知情提示静默失效（不再发送）。不再新增完整心跳/哨兵报告文件，旧报告链接对新提醒不再适用；已存在的报告文件仍可打开。不改变公开包导出、工具名与入参、事件来源 kind、根配置、状态文件路径/版本与旧配置迁移语义。
 
-**验证**：定稿树（合并 origin/main `682f779`、`cbe7bb9` 后）实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，396 pass / 0 fail / 0 skipped）、`pnpm run check:version`（2.4.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`）均退出码 0；`pnpm run check:metrics` 通过（assert 2605/2596、死导出 17、≥120 行函数 2，断言账本与基线一致）。2.4.0 的版本号、安装命令与发布说明已在本条目就位，实际发布未在本轮执行。
+**验证**：定稿树（合并 origin/main `87c410d`，含已发布 v2.3.1 `a4fabae` 与 v2.3.0 `682f779`、`cbe7bb9` 后重算度量基线）实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，396 pass / 0 fail / 0 skipped）、`pnpm run check:version`（2.4.0 三处一致）、`pnpm run probe`（真实桌面 PASS，含上游自动记忆 UI client 模块图与侧栏入口检查，`errors: []`）均退出码 0；`pnpm run check:metrics` 通过（assert 2606/2597、死导出 17、≥120 行函数 2、测试 10542 行、文档 1240 行，断言账本与基线一致）。2.4.0 的版本号、安装命令与发布说明已在本条目就位，实际发布未在本轮执行。
+
+## 2.3.1（2026-12-18）—— 修复自动记忆入口客户端加载
+
+**一句话**：在 v2.3.0 基础上，把默认补位行的包身份归还上游 `dsh-auto-memory`，让上游记忆 server `apply` 与上游 web client 同源进入加载图；纯 bugfix，按 SemVer 从 2.3.0 升至 2.3.1。
+
+**根因与改法**：`orch-auto-memory` 原先以本包包装子路径 `@wjj865-code/dsh-orchestrator/auto-memory` 为 `name`，记忆工具虽由上游注册，但 DSH 按活跃 Loader 行所属 npm 包收拢 `dsh.client`，这条行只让编排包自己的客户端入图，上游 `dsh-auto-memory` 的 web client 从未进入浏览器模块图，默认安装下侧栏记忆入口不显示。现将该行 `name` 改为上游整包 `dsh-auto-memory`，使上游 server `apply` 与上游 web client 由同一活跃行提供；`id: orch-auto-memory` 与 `disabled` 语义保留：自有行不误禁用，已有其它上游行或旧包装入口行时让位以免重复注册，模块不可解析时禁用降级。
+
+**兼容影响**：默认路径不再经过 #36 的薄包装，记忆工具同名冲突按上游原生行为处理，不再保证整插件回滚/跳过；`src/auto-memory-plugin.ts`、`./auto-memory` 导出与原有隔离测试保留为显式备用，只有显式引用该导出的消费者仍获得回滚。无新增配置键、依赖或宿主改动。
+
+**回归与文档**：`test/platform/cordis-patch-yaml.test.ts` 用 loader 真实 `interpolate` 求值默认行身份、让位与降级分支；`scripts/probe-dsh-bundle.mjs` 在隔离真实 `dsh web` 中断言加载行、真实 `ctx.clientModules.graph()`、初始 application batch、上游 `lib/client.js` bundle 的实际服务与模块/侧栏记忆入口注册。同步契约基线、README 安装版本、ARCHITECTURE、DSH-BUILTINS、compat、CONTRIBUTING、TOOLS 与薄包装注释。
+
+**验证**：本工作树 `pnpm run prepublishOnly`、`pnpm run probe`、`pnpm run check:version`（2.3.1）均 exit 0；`pnpm test` 含 pretest 全门禁，400 pass / 0 fail；最终由 `release.yml` 发布并核对 registry 与 GitHub Release。
 
 ## 2.3.0（2026-12-18）—— 主会话提问转发与助理只读技能
 

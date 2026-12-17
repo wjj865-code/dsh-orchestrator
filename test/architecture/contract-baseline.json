@@ -122,7 +122,6 @@
       "@deepseek-ai/dsh-tool-web",
       "@wjj865-code/dsh-orchestrator",
       "@wjj865-code/dsh-orchestrator/assistant",
-      "@wjj865-code/dsh-orchestrator/auto-memory",
       "@wjj865-code/dsh-orchestrator/cabin",
       "@wjj865-code/dsh-orchestrator/preset-tools",
       "@wjj865-code/dsh-orchestrator/report-write",

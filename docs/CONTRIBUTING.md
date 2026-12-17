@@ -5,7 +5,7 @@
 ## 环境
 
 - Node `>= 22.18`（原生 type stripping 直接跑 `.ts`），pnpm 版本由 `packageManager` 固定。
-- 运行时依赖：`zod`（输入校验）、`@deepseek-ai/schemastery`（宿主设置页 Config）、`dsh-auto-memory`（跨会话记忆，随包安装、可选降级）；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
+- 运行时依赖：`zod`（输入校验）、`@deepseek-ai/schemastery`（宿主设置页 Config）、`dsh-auto-memory`（跨会话记忆，随包安装，由默认补位行直接加载，模块缺失时降级）；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
 - 类型检查用官方 `@deepseek-ai/dsh-*` 插件包的类型声明（devDependencies，钉 `0.3.0-rc.1`）；源码只 `import type`，构建产物不含这些包。
 - 全部 TypeScript 使用 LF；`lib/` 与 `dist/` 是构建产物，`lib/` 不入库，`dist/client.js` 随包发布。
 
@@ -22,7 +22,7 @@ src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
 src/worktree.ts   根作用域只读工具 workspace_active_branches：近 N 日本地分支发现与 linked worktree 标记
 src/watchdog.ts   汇报超时提醒（subagent/start|end + 定时巡检）
 src/agents.ts     宿主 agents 服务与 subagent 载荷的反查
-src/auto-memory.ts / src/auto-memory-plugin.ts  记忆加载探测与薄包装入口（同名工具冲突时整插件跳过）
+src/auto-memory.ts / src/auto-memory-plugin.ts  记忆加载探测与显式备用薄包装（仅显式引用 ./auto-memory 时同名工具冲突整插件跳过；默认行直接加载上游整包）
 src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
