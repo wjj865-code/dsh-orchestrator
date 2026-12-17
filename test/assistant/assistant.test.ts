@@ -31,6 +31,10 @@ interface LiveAgentState {
   readonly id: string
   readonly status: 'idle' | 'running'
   readonly origin?: 'subagent' | 'side' | 'rewind'
+  /** 宿主当前有效 preset 投影（presetForSession 的返回值）。 */
+  readonly preset?: unknown
+  /** 仅为测试「不读创建值」而放在 session.header 里的旧值。 */
+  readonly headerPreset?: string
 }
 
 const workspaceRows = [
@@ -45,6 +49,7 @@ interface SetupOptions {
   withoutPermissionService?: boolean
   sessionQuery?: unknown
   agents?: unknown
+  agentPresets?: unknown
   config?: Record<string, unknown>
   onCreate?: (request: { workspaceId?: string; agentPreset?: string }, index: number) => Promise<void> | void
   onPrompt?: (sessionId: string) => Promise<void> | void
@@ -62,7 +67,13 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
   const liveSnapshot = (state: LiveAgentState) => ({
     id: state.id,
     status: state.status,
-    session: { id: state.id, header: state.origin === undefined ? {} : { origin: state.origin } },
+    session: {
+      id: state.id,
+      header: {
+        ...(state.origin === undefined ? {} : { origin: state.origin }),
+        ...(state.headerPreset === undefined ? {} : { agentPreset: state.headerPreset }),
+      },
+    },
   })
   const defaultAgents = {
     list: () => [...live.values()].map(liveSnapshot),
@@ -70,6 +81,9 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
       const state = live.get(id)
       return state === undefined ? undefined : liveSnapshot(state)
     },
+  }
+  const defaultAgentPresets = {
+    presetForSession: (session: { id?: string } | undefined) => live.get(session?.id ?? '')?.preset,
   }
   let promptFailuresLeft = options.promptFailures ?? Number.POSITIVE_INFINITY
   let createCount = 0
@@ -117,6 +131,7 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
       serviceReads.push(name)
       if (name === 'worktrees') throw new Error(`不应读取宿主 ${name} 服务`)
       if (name === 'agents') return 'agents' in options ? options.agents : defaultAgents
+      if (name === 'agentPresets') return 'agentPresets' in options ? options.agentPresets : defaultAgentPresets
       if (name === 'sessionQuery') return options.sessionQuery
       return name === 'permissionPresets' && options.withoutPermissionService !== true ? permissionPresets : undefined
     },
@@ -175,6 +190,17 @@ const assertReportTemplate = (text: string, preset: string | undefined): { args:
   }
   return report
 }
+
+const RETRY_MARKER_PREFIX = '[dsh-orch-retry:v1:'
+const retryMarkerOf = (text: string): string => {
+  const line = text.split(/\r?\n/).find(candidate => /^\[dsh-orch-retry:v1:[A-Za-z0-9_-]+\]$/.test(candidate))
+  assert.ok(line !== undefined, `失败文案缺少完整补投标记：${text}`)
+  return line
+}
+const markerWithToken = (token: string): string => `${RETRY_MARKER_PREFIX}${token}]`
+const markerOf = (payload: unknown): string => markerWithToken(Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url'))
+const markerPayloadOf = (marker: string): unknown =>
+  JSON.parse(Buffer.from(marker.slice(RETRY_MARKER_PREFIX.length, -1), 'base64url').toString('utf8')) as unknown
 
 test('assistant_list_workspaces 返回 id/标题/路径，不猜测工作区', async () => {
   const { call } = setup()
@@ -506,30 +532,6 @@ test('isolation 入参 schema 仅声明字符串 name/from，name 必填、from 
   assert.equal(isolation.additionalProperties, false)
 })
 
-test('新建协调者带 isolation 投递失败：重试文案不承诺自动带隔离，指引把准确调用写进 task 正文最前', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch',
-    isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  assert.match(failed, /reuse 不能传 isolation/)
-  assert.match(failed, /不会自动追加隔离指令/)
-  assert.match(failed, /task 正文最前/)
-  assert.ok(failed.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
-})
-
-test('新建协调者未传 isolation 投递失败：提示 reuse 不会追加隔离块，重试需在 task 正文最前写进入要求', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch',
-  })
-  assert.match(failed, /reuse 不会追加隔离块/)
-  assert.match(failed, /也不会自动带隔离/)
-  assert.match(failed, /task 正文最前/)
-  assert.match(failed, /workspace_active_branches/)
-  assert.match(failed, /enter_worktree\(\{ name, from \}\)/)
-})
-
 test('直派 executor 带 isolation.from：正文开头，随后准确的 enter_worktree 与写隔离安全规则，汇报最后', async () => {
   const { call, prompts, created } = setup()
   const task = '改一下'
@@ -587,28 +589,6 @@ test('直派 executor 未传 isolation：正文开头，随后查分支并按占
   assert.ok(enter.index < report.index)
 })
 
-test('直派 executor 带 isolation 投递失败：指引 reuse 时把准确隔离调用写进 task 正文', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
-    isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  assert.match(failed, /reuse 不能传 isolation/)
-  assert.match(failed, /task 正文/)
-  assert.ok(failed.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
-})
-
-test('直派 executor 未传 isolation 投递失败：提示 reuse 重试时把 worktree 隔离要求写进 task 正文', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
-  })
-  assert.match(failed, /reuse 不会追加隔离块/)
-  assert.match(failed, /task 正文写明 worktree 隔离要求/)
-  assert.match(failed, /workspace_active_branches/)
-  assert.match(failed, /enter_worktree\/create_worktree/)
-})
-
 test('explorer 不追加任何隔离块', async () => {
   const { call, prompts } = setup()
   const task = '查版本'
@@ -622,16 +602,18 @@ test('explorer 不追加任何隔离块', async () => {
   assert.ok(text.indexOf(task) < report.index)
 })
 
-test('仅新建 explorer 的直派消息在通用回报要求后追加原生回传通道指引，其他路径不追加', async () => {
-  const cases: Array<{ label: string; args: Record<string, unknown>; preset: string | undefined }> = [
+test('新建 explorer 与 live 普通复用 explorer 在通用回报要求后追加原生回传通道指引，其他角色及非 live 复用不追加', async () => {
+  const cases: Array<{ label: string; args: Record<string, unknown>; preset: string | undefined; livePreset?: string }> = [
     { label: 'explorer', args: { task: '查版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer' }, preset: 'orch-explorer' },
+    { label: 'reuse-explorer', args: { task: '继续查', reuse_session_id: 'explorer-old' }, preset: 'orch-explorer', livePreset: 'orch-explorer' },
     { label: 'executor', args: { task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor' }, preset: 'orch-executor' },
     { label: 'coordinator', args: { task: '修复构建失败', workspace_id: 'ws-orch' }, preset: 'orch-coordinator' },
     { label: 'reuse', args: { task: '继续修', reuse_session_id: 'coordinator-old' }, preset: undefined },
-    { label: 'reuse-explorer', args: { task: '继续查', reuse_session_id: 'explorer-old' }, preset: undefined },
+    { label: 'reuse-explorer-nonlive', args: { task: '继续查', reuse_session_id: 'explorer-old' }, preset: undefined },
   ]
-  for (const { label, args, preset } of cases) {
-    const { call, prompts } = setup()
+  for (const { label, args, preset, livePreset } of cases) {
+    const { call, prompts, live } = setup()
+    if (livePreset !== undefined) live.set('explorer-old', { id: 'explorer-old', status: 'idle', preset: livePreset, headerPreset: 'orch-coordinator' })
     await call('assistant_create_coordinator', args)
     const text = promptText(prompts)
     const reportCall = oneToolCall(text, 'session_send_message')
@@ -640,8 +622,8 @@ test('仅新建 explorer 的直派消息在通用回报要求后追加原生回�
     const report = renderReportInstruction('assistant-1', preset === undefined ? {} : { preset })
     assert.ok(text.includes(report), `${label} 应保留通用回报要求`)
     const suffix = text.slice(text.lastIndexOf(report) + report.length).trim()
-    if (label === 'explorer') {
-      assert.ok(suffix.length > 0, '新建 explorer 应追加专属回传通道指引')
+    if (preset === 'orch-explorer') {
+      assert.ok(suffix.length > 0, `${label} 应追加专属回传通道指引`)
       for (const toolName of ['session_send_message', 'cua_run_code', 'run_code', 'globalThis.tools']) {
         assert.ok(suffix.includes(toolName), `explorer 专属回传指引缺少工具标识 ${toolName}`)
       }
@@ -1040,4 +1022,344 @@ test('热更新上限立即生效：降低不取消已有任务，阻止新增�
   assert.equal((JSON.parse(raw) as { sessionId: string }).sessionId, 'coordinator-1')
   assert.equal(created.length, 1)
   assert.equal(prompts.length, 2)
+})
+
+const retryScenarios: Array<{
+  label: string
+  preset: 'orch-coordinator' | 'orch-executor'
+  isolation?: { name: string; from?: string }
+}> = [
+  { label: 'coordinator 无 isolation', preset: 'orch-coordinator' },
+  { label: 'coordinator 仅 name', preset: 'orch-coordinator', isolation: { name: 'fix/reuse-only' } },
+  { label: 'coordinator name+from', preset: 'orch-coordinator', isolation: { name: 'feat/retry', from: 'main' } },
+  { label: 'executor 无 isolation', preset: 'orch-executor' },
+  { label: 'executor 仅 name', preset: 'orch-executor', isolation: { name: 'fix/exec-only' } },
+  { label: 'executor name+from', preset: 'orch-executor', isolation: { name: 'feat/exec', from: 'feat/base' } },
+]
+
+test('新建 coordinator/executor 首投失败：失败文案携带确定性信封且不自动补投；显式复用回放与新建同源的隔离块和回报模板', async () => {
+  const task = '修复 "构建" 与 C:\\work\\a 路径\n第二行保留 [dsh-orch-retry:v1:fake]\n  第三行缩进'
+  for (const scenario of retryScenarios) {
+    const ledger = sentinelBindingsPath(process.env)
+    const ledgerBefore = readSentinelBindings(ledger).length
+    const s = setup(workspaceRows, { promptFailures: 1, promptError: new Error('inbox closed') })
+    const isolation = scenario.isolation
+    const createArgs: Record<string, unknown> = {
+      task,
+      workspace_id: 'ws-orch',
+      ...(scenario.preset === 'orch-executor' ? { agent_preset: scenario.preset } : {}),
+      ...(isolation === undefined ? {} : { isolation }),
+    }
+    const failed = await s.call('assistant_create_coordinator', createArgs)
+    assert.equal(s.created.length, 1, scenario.label)
+    assert.deepEqual(s.created[0], { workspaceId: 'ws-orch', agentPreset: scenario.preset }, scenario.label)
+    assert.equal(s.prompts.length, 1, `${scenario.label}: 首投失败不得自动补投`)
+    assert.equal(s.prompts[0]?.request.sessionId, 'coordinator-1', scenario.label)
+    assert.match(failed, /^会话 coordinator-1 已创建，但投递任务失败：inbox closed/, scenario.label)
+    assert.match(failed, /reuse_session_id/, scenario.label)
+    assert.equal(readSentinelBindings(ledger).length, ledgerBefore, `${scenario.label}: 首投失败不写账本`)
+    const marker = retryMarkerOf(failed)
+    const expectedPayload = { v: 1, preset: scenario.preset, ...(isolation === undefined ? {} : { isolation }) }
+    assert.deepEqual(markerPayloadOf(marker), expectedPayload, `${scenario.label}: 信封载荷`)
+    if (isolation === undefined) assert.equal('isolation' in (markerPayloadOf(marker) as object), false, scenario.label)
+    if (isolation?.from === undefined) {
+      const payload = markerPayloadOf(marker) as { isolation?: Record<string, unknown> }
+      assert.equal('from' in (payload.isolation ?? {}), false, `${scenario.label}: 省略 from 不得被补成空串或默认值`)
+    }
+
+    const fresh = setup()
+    await fresh.call('assistant_create_coordinator', createArgs)
+    assert.equal(fresh.prompts.length, 1, scenario.label)
+    const expectedText = promptText(fresh.prompts)
+    const ledgerAfterFresh = readSentinelBindings(ledger).length
+    assert.equal(ledgerAfterFresh, ledgerBefore + 1, `${scenario.label}: 新建成功写一次账本`)
+
+    s.live.set('coordinator-1', {
+      id: 'coordinator-1',
+      status: 'idle',
+      preset: scenario.preset === 'orch-executor' ? 'orch-planner' : 'orch-explorer',
+      headerPreset: 'orch-verifier',
+    })
+    const presetReadsBefore = s.serviceReads.filter(name => name === 'agentPresets').length
+    const raw = await s.call('assistant_create_coordinator', {
+      task: `${marker}\n${task}`,
+      reuse_session_id: 'coordinator-1',
+    })
+    assert.deepEqual(JSON.parse(raw), { sessionId: 'coordinator-1', reused: true }, scenario.label)
+    assert.equal(s.prompts.length, 2, `${scenario.label}: 显式补投仅新增一次 prompt`)
+    const retried = s.prompts[1]
+    assert.equal(retried?.request.sessionId, 'coordinator-1', scenario.label)
+    assert.equal(retried?.request.mode, 'queue', scenario.label)
+    assert.equal(retried?.request.content.length, 1, scenario.label)
+    assert.equal(retried?.request.content[0]?.type, 'text', scenario.label)
+    const retryText = promptText(s.prompts, 1)
+    assert.equal(retryText, expectedText, `${scenario.label}: 补投消息必须与同参新建逐字一致`)
+    assert.equal(retryText.includes(marker), false, `${scenario.label}: 外层信封不进入最终消息`)
+    assert.equal(retryText.split(task).length - 1, 1, `${scenario.label}: 原正文逐字保留一次`)
+    assert.equal(s.serviceReads.filter(name => name === 'agentPresets').length, presetReadsBefore, `${scenario.label}: 显式补投不读目标当前 preset`)
+    assert.deepEqual(s.created, [{ workspaceId: 'ws-orch', agentPreset: scenario.preset }], scenario.label)
+    assert.equal(s.permissionCalls.length, 1, scenario.label)
+    assert.equal(s.renamed.length, 0, scenario.label)
+    assert.equal(readSentinelBindings(ledger).length, ledgerAfterFresh + 1, `${scenario.label}: 仅成功补投后追加一次账本`)
+    const report = assertReportTemplate(retryText, scenario.preset)
+    assert.equal(report.args.session_id, 'assistant-1', scenario.label)
+    if (isolation === undefined) {
+      assert.equal(toolCalls(retryText, 'enter_worktree').length, 1, scenario.label)
+      assert.match(retryText, /workspace_active_branches/, `${scenario.label}: 无 isolation 仍给通用兜底`)
+    } else {
+      const enter = oneToolCall(retryText, 'enter_worktree')
+      assert.deepEqual(enter.args, isolation, scenario.label)
+      assert.equal('from' in enter.args, scenario.isolation?.from !== undefined, scenario.label)
+    }
+  }
+})
+
+test('显式补投仍失败：本次只尝试一次且返回仍可复用的同一信封，下一次显式调用才再次投递', async () => {
+  const s = setup(workspaceRows, { promptFailures: 2, promptError: new Error('inbox closed') })
+  const task = '修复问题'
+  const failed = await s.call('assistant_create_coordinator', {
+    task, workspace_id: 'ws-orch', agent_preset: 'orch-executor',
+    isolation: { name: 'fix/retry', from: 'main' },
+  })
+  const marker = retryMarkerOf(failed)
+  assert.equal(s.prompts.length, 1)
+  const failedAgain = await s.call('assistant_create_coordinator', {
+    task: `${marker}\n${task}`, reuse_session_id: 'coordinator-1',
+  })
+  assert.equal(s.prompts.length, 2, '显式补投失败后不得自动再试')
+  assert.equal(s.created.length, 1)
+  assert.match(failedAgain, /^向会话投递任务失败：inbox closed/)
+  assert.match(failedAgain, /reuse_session_id/)
+  assert.equal(retryMarkerOf(failedAgain), marker)
+  const raw = await s.call('assistant_create_coordinator', {
+    task: `${retryMarkerOf(failedAgain)}\n${task}`, reuse_session_id: 'coordinator-1',
+  })
+  assert.deepEqual(JSON.parse(raw), { sessionId: 'coordinator-1', reused: true })
+  assert.equal(s.prompts.length, 3)
+  assert.equal(s.created.length, 1)
+  assert.equal(s.permissionCalls.length, 1)
+  assert.ok(promptText(s.prompts, 2).startsWith(task))
+  assertReportTemplate(promptText(s.prompts, 2), 'orch-executor')
+  assert.equal(toolCalls(promptText(s.prompts, 2), 'enter_worktree').length, 1)
+})
+
+test('普通复用按 live 当前有效 preset 选回报模板：五角色与 assistant/未知/异常值按同一选择器渲染，旧 header 不参与，且永不注入隔离', async () => {
+  const task = '继续处理 "既有" 任务\n保留反斜杠 C:\\work\\x'
+  const rows: Array<{ label: string; preset: unknown; expected: string | undefined }> = [
+    { label: 'coordinator', preset: 'orch-coordinator', expected: 'orch-coordinator' },
+    { label: 'explorer', preset: 'orch-explorer', expected: 'orch-explorer' },
+    { label: 'executor', preset: 'orch-executor', expected: 'orch-executor' },
+    { label: 'planner', preset: 'orch-planner', expected: 'orch-planner' },
+    { label: 'verifier', preset: 'orch-verifier', expected: 'orch-verifier' },
+    { label: 'assistant', preset: 'orch-assistant', expected: 'orch-assistant' },
+    { label: 'unknown', preset: 'orch-alien', expected: undefined },
+    { label: 'prototype key', preset: '__proto__', expected: undefined },
+    { label: 'empty', preset: '', expected: undefined },
+    { label: 'non-string', preset: 42, expected: undefined },
+  ]
+  for (const row of rows) {
+    const s = setup()
+    s.live.set('target-1', { id: 'target-1', status: 'running', preset: row.preset, headerPreset: 'orch-coordinator' })
+    const presetReadsBefore = s.serviceReads.filter(name => name === 'agentPresets').length
+    const raw = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' })
+    assert.deepEqual(JSON.parse(raw), { sessionId: 'target-1', reused: true }, row.label)
+    assert.equal(s.prompts.length, 1, row.label)
+    const text = promptText(s.prompts)
+    assert.ok(text.startsWith(task), row.label)
+    const report = assertReportTemplate(text, row.expected)
+    assert.equal(report.args.session_id, 'assistant-1', row.label)
+    const expectedReport = renderReportInstruction('assistant-1', row.expected === undefined ? {} : { preset: row.expected })
+    assert.ok(text.includes(expectedReport), row.label)
+    assert.equal(text.includes('【隔离要求】'), false, `${row.label}: 普通复用不注入隔离块`)
+    assert.equal(toolCalls(text, 'enter_worktree').length, 0, row.label)
+    assert.equal(toolCalls(text, 'orch_mode').length, 0, row.label)
+    assert.equal(text.includes('workspace_active_branches'), false, row.label)
+    assert.equal(text.includes('【探索者回传通道】'), row.expected === 'orch-explorer', row.label)
+    assert.deepEqual(s.created, [], row.label)
+    assert.deepEqual(s.permissionCalls, [], row.label)
+    assert.deepEqual(s.renamed, [], row.label)
+    assert.equal(s.serviceReads.filter(name => name === 'agentPresets').length, presetReadsBefore + 1, `${row.label}: 只读一次当前 preset 投影`)
+    if (row.expected === 'orch-explorer') {
+      const fresh = setup()
+      await fresh.call('assistant_create_coordinator', { task, workspace_id: 'ws-orch', agent_preset: 'orch-explorer' })
+      assert.equal(text, promptText(fresh.prompts), 'live explorer 普通复用与新建 explorer 共用同一段回传指引')
+    }
+  }
+})
+
+test('普通复用降级：agentPresets 缺失、方法缺失、抛错或返回异常值，以及准入后读取非 live/抛错/畸形，均投递一次并回退〈通用回报〉且不注入隔离', async () => {
+  const task = '继续既有任务'
+  const presetScenarios: Array<{ label: string; agentPresets: unknown }> = [
+    { label: 'agentPresets 服务缺失', agentPresets: undefined },
+    { label: '缺 presetForSession', agentPresets: {} },
+    { label: 'presetForSession 非函数', agentPresets: { presetForSession: 'nope' } },
+    { label: 'presetForSession 抛错', agentPresets: { presetForSession: () => { throw new Error('presets down') } } },
+    { label: '返回 undefined', agentPresets: { presetForSession: () => undefined } },
+    { label: '返回 null', agentPresets: { presetForSession: () => null } },
+    { label: '返回空串', agentPresets: { presetForSession: () => '' } },
+    { label: '返回数字', agentPresets: { presetForSession: () => 42 } },
+  ]
+  for (const scenario of presetScenarios) {
+    const s = setup(workspaceRows, { agentPresets: scenario.agentPresets })
+    s.live.set('target-1', { id: 'target-1', status: 'running', preset: 'orch-executor', headerPreset: 'orch-executor' })
+    const raw = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' })
+    assert.deepEqual(JSON.parse(raw), { sessionId: 'target-1', reused: true }, scenario.label)
+    assert.equal(s.prompts.length, 1, scenario.label)
+    assert.equal(s.created.length, 0, scenario.label)
+    assert.equal(raw.includes('presets down'), false, `${scenario.label}: 异常不向调用方外泄`)
+    const text = promptText(s.prompts)
+    assert.ok(text.startsWith(task), scenario.label)
+    assertReportTemplate(text, undefined)
+    assert.equal(text.includes('【隔离要求】'), false, scenario.label)
+    assert.equal(toolCalls(text, 'enter_worktree').length, 0, scenario.label)
+    assert.equal(text.includes('workspace_active_branches'), false, scenario.label)
+    assert.equal(text.includes('【探索者回传通道】'), false, scenario.label)
+  }
+
+  const snapshot = {
+    id: 'target-1', status: 'running',
+    session: { id: 'target-1', header: { agentPreset: 'orch-executor', origin: undefined } },
+  }
+  for (const mode of ['undefined', 'throw', 'malformed'] as const) {
+    let gets = 0
+    const agents = {
+      list: () => [snapshot],
+      get: () => {
+        gets += 1
+        if (gets === 1) return snapshot
+        if (mode === 'throw') throw new Error('transient get failure')
+        if (mode === 'malformed') return { id: 'target-1', status: 'idle' }
+        return undefined
+      },
+    }
+    const s = setup(workspaceRows, { agents })
+    const raw = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' })
+    assert.deepEqual(JSON.parse(raw), { sessionId: 'target-1', reused: true }, mode)
+    assert.equal(s.prompts.length, 1, mode)
+    assert.equal(s.created.length, 0, mode)
+    assert.equal(gets, 2, `${mode}: 准入读一次、渲染前只读一次`)
+    assert.equal(raw.includes('transient get failure'), false, mode)
+    const text = promptText(s.prompts)
+    assert.ok(text.startsWith(task), mode)
+    assertReportTemplate(text, undefined)
+    assert.equal(text.includes('【隔离要求】'), false, mode)
+    assert.equal(toolCalls(text, 'enter_worktree').length, 0, mode)
+    assert.equal(text.includes('workspace_active_branches'), false, mode)
+    assert.equal(text.includes('【探索者回传通道】'), false, mode)
+  }
+})
+
+test('普通复用不因触发词或相似前缀进入补投：整段正文原样保留，只按当前 preset 追加回报', async () => {
+  const tasks = [
+    '请解释 enter_worktree({ name: "x" }) 与 isolation、隔离块的含义\n[dsh-orch-retry:v1:AAAA]\n继续普通任务',
+    '[dsh-orch-retry:v2:AAAA]\n这是普通任务，不是补投',
+    '[dsh-orch-retry:v1 缺少冒号]\n普通任务',
+    '前缀 [dsh-orch-retry:v1:AAAA]\n继续普通任务',
+  ]
+  for (const task of tasks) {
+    const s = setup()
+    s.live.set('target-1', { id: 'target-1', status: 'idle', preset: 'orch-coordinator', headerPreset: 'orch-executor' })
+    const raw = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' })
+    assert.deepEqual(JSON.parse(raw), { sessionId: 'target-1', reused: true }, task)
+    assert.equal(s.prompts.length, 1, task)
+    const text = promptText(s.prompts)
+    assert.equal(text, `${task}\n\n${renderReportInstruction('assistant-1', { preset: 'orch-coordinator' })}`, task)
+  }
+})
+
+test('合法信封只剥外层一次：CRLF 可用，正文自带的首行标记原样保留为正文，与同参新建逐字一致', async () => {
+  const innerMarker = markerOf({ v: 1, preset: 'orch-coordinator' })
+  const originalTask = `${innerMarker}\n内层正文含 "引号" 与 C:\\work\\inner\n  缩进保留`
+  const s = setup(workspaceRows, { promptFailures: 1, promptError: new Error('inbox closed') })
+  const createArgs = { task: originalTask, workspace_id: 'ws-orch', agent_preset: 'orch-executor', isolation: { name: 'fix/inner' } }
+  const failed = await s.call('assistant_create_coordinator', createArgs)
+  const outerMarker = retryMarkerOf(failed)
+  assert.notEqual(outerMarker, innerMarker)
+  const fresh = setup()
+  await fresh.call('assistant_create_coordinator', createArgs)
+  const expectedText = promptText(fresh.prompts)
+  const raw = await s.call('assistant_create_coordinator', {
+    task: `${outerMarker}\r\n${originalTask}`,
+    reuse_session_id: 'coordinator-1',
+  })
+  assert.deepEqual(JSON.parse(raw), { sessionId: 'coordinator-1', reused: true })
+  assert.equal(s.prompts.length, 2)
+  const text = promptText(s.prompts, 1)
+  assert.equal(text, expectedText)
+  assert.ok(text.startsWith(originalTask), '外层只剥一次，内层合法样式的标记仍是正文')
+  assert.equal(text.split(innerMarker).length - 1, 1)
+  assert.equal(text.includes(outerMarker), false)
+})
+
+test('保留前缀但信封畸形或缺正文：参数非法，零准入读取、零 prompt、零账本，不降级为普通投递', async () => {
+  const validPayload = { v: 1, preset: 'orch-coordinator' }
+  const invalidToken = Buffer.from([0xff, 0xfe]).toString('base64url')
+  const invalid: Array<{ label: string; task: string }> = [
+    { label: '非法 base64url 字符', task: `${markerWithToken('!!!')}\n正文` },
+    { label: 'base64url 填充符', task: `${markerWithToken(`${Buffer.from('{"v":1}', 'utf8').toString('base64url')}=`)}\n正文` },
+    { label: '编码内容不是 JSON', task: `${markerWithToken('abc')}\n正文` },
+    { label: '非 UTF-8 字节', task: `${markerWithToken(invalidToken)}\n正文` },
+    { label: 'JSON null', task: `${markerOf(null)}\n正文` },
+    { label: 'JSON 数组', task: `${markerOf([])}\n正文` },
+    { label: 'JSON 字符串', task: `${markerOf('coordinator')}\n正文` },
+    { label: 'JSON 数字', task: `${markerOf(1)}\n正文` },
+    { label: '缺 v', task: `${markerOf({ preset: 'orch-coordinator' })}\n正文` },
+    { label: 'v 非 1', task: `${markerOf({ v: 2, preset: 'orch-coordinator' })}\n正文` },
+    { label: 'preset 为 explorer', task: `${markerOf({ v: 1, preset: 'orch-explorer' })}\n正文` },
+    { label: 'preset 未知', task: `${markerOf({ v: 1, preset: 'orch-alien' })}\n正文` },
+    { label: 'preset 非字符串', task: `${markerOf({ v: 1, preset: 1 })}\n正文` },
+    { label: 'extra key', task: `${markerOf({ ...validPayload, task: 'x' })}\n正文` },
+    { label: 'isolation null', task: `${markerOf({ ...validPayload, isolation: null })}\n正文` },
+    { label: 'isolation 字符串', task: `${markerOf({ ...validPayload, isolation: 'fix/x' })}\n正文` },
+    { label: 'isolation 空对象', task: `${markerOf({ ...validPayload, isolation: {} })}\n正文` },
+    { label: 'isolation name 空串', task: `${markerOf({ ...validPayload, isolation: { name: '' } })}\n正文` },
+    { label: 'isolation name 空白', task: `${markerOf({ ...validPayload, isolation: { name: '   ' } })}\n正文` },
+    { label: 'isolation name 非字符串', task: `${markerOf({ ...validPayload, isolation: { name: 42 } })}\n正文` },
+    { label: 'isolation from 空串', task: `${markerOf({ ...validPayload, isolation: { name: 'fix/x', from: '' } })}\n正文` },
+    { label: 'isolation from 空白', task: `${markerOf({ ...validPayload, isolation: { name: 'fix/x', from: '  ' } })}\n正文` },
+    { label: 'isolation from null', task: `${markerOf({ ...validPayload, isolation: { name: 'fix/x', from: null } })}\n正文` },
+    { label: 'isolation extra key', task: `${markerOf({ ...validPayload, isolation: { name: 'fix/x', branch: 'main' } })}\n正文` },
+    { label: 'isolation from extra key', task: `${markerOf({ ...validPayload, isolation: { name: 'fix/x', from: 'main', extra: 1 } })}\n正文` },
+    { label: '缺换行', task: `${markerOf(validPayload)}正文` },
+    { label: '仅 CR 换行', task: `${markerOf(validPayload)}\r正文` },
+    { label: '多余右括号', task: `${markerOf(validPayload)}]\n正文` },
+    { label: '仅标记', task: markerOf(validPayload) },
+    { label: '标记后仅换行', task: `${markerOf(validPayload)}\n` },
+    { label: '正文仅空白', task: `${markerOf(validPayload)}\n   \n\t` },
+    { label: '空 token', task: `${markerWithToken('')}\n正文` },
+  ]
+  const ledger = sentinelBindingsPath(process.env)
+  for (const { label, task } of invalid) {
+    const s = setup()
+    s.live.set('target-1', { id: 'target-1', status: 'running', preset: 'orch-coordinator' })
+    const ledgerBefore = readSentinelBindings(ledger).length
+    const readsBefore = s.serviceReads.length
+    const message = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' })
+    assert.match(message, /^assistant_create_coordinator 参数非法：/, label)
+    assert.match(message, /dsh-orch-retry|补投标记/, label)
+    assert.deepEqual(s.prompts, [], label)
+    assert.deepEqual(s.created, [], label)
+    assert.equal(s.permissionCalls.length, 0, label)
+    assert.equal(s.renamed.length, 0, label)
+    assert.equal(s.serviceReads.length, readsBefore, `${label}: 畸形信封在准入与任何宿主服务读取前拒绝`)
+    assert.equal(readSentinelBindings(ledger).length, ledgerBefore, label)
+  }
+})
+
+test('显式补投仍受复用参数互斥约束：带合法信封时传 isolation 或 agent_preset 仍参数非法、零投递', async () => {
+  const marker = markerOf({ v: 1, preset: 'orch-coordinator' })
+  const cases: Array<{ args: Record<string, unknown>; field: RegExp }> = [
+    { args: { task: `${marker}\n正文`, reuse_session_id: 'target-1', isolation: { name: 'fix/x' } }, field: /isolation/ },
+    { args: { task: `${marker}\n正文`, reuse_session_id: 'target-1', agent_preset: 'orch-executor' }, field: /agent_preset/ },
+  ]
+  for (const { args, field } of cases) {
+    const s = setup()
+    s.live.set('target-1', { id: 'target-1', status: 'running', preset: 'orch-coordinator' })
+    const message = await s.call('assistant_create_coordinator', args)
+    assert.match(message, /^assistant_create_coordinator 参数非法：/, String(field))
+    assert.match(message, field)
+    assert.deepEqual(s.prompts, [])
+    assert.deepEqual(s.created, [])
+    assert.equal(s.permissionCalls.length, 0)
+  }
 })

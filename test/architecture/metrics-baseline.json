@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 27,
-    "totalLines": 4932,
-    "codeLines": 4336,
-    "commentLines": 167,
-    "blankLines": 429,
-    "astStatements": 3763
+    "totalLines": 4992,
+    "codeLines": 4387,
+    "commentLines": 170,
+    "blankLines": 435,
+    "astStatements": 3813
   },
   "type": {
-    "asExpressions": 55,
+    "asExpressions": 54,
     "asConst": 11,
-    "questionTokens": 331,
-    "conditionalExpressions": 220,
-    "catchClauses": 98,
+    "questionTokens": 337,
+    "conditionalExpressions": 226,
+    "catchClauses": 101,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 3,
@@ -27,25 +27,31 @@
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 181,
+        "line": 171,
         "lines": 677
       },
       {
         "file": "src/sentinel.ts",
         "name": "runHeartbeatScan",
-        "line": 344,
+        "line": 334,
         "lines": 149
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 494,
+        "line": 484,
         "lines": 316
       }
     ]
   },
   "jsonParse": {
     "sites": [
+      {
+        "file": "src/assistant.ts",
+        "line": 250,
+        "classification": "validated",
+        "reason": "补投信封 JSON.parse 后紧跟 zod strict safeParse；解析失败按参数非法拒绝"
+      },
       {
         "file": "src/dispatch-ledger.ts",
         "line": 35,
@@ -127,7 +133,7 @@
     {
       "file": "src/assistant.ts",
       "name": "name",
-      "line": 14,
+      "line": 16,
       "kind": "value"
     },
     {
@@ -240,8 +246,8 @@
     }
   ],
   "assertions": {
-    "raw": 2417,
-    "adjusted": 2408,
+    "raw": 2510,
+    "adjusted": 2501,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -249,11 +255,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 37,
-    "lines": 9367
+    "files": 38,
+    "lines": 9733
   },
   "docs": {
     "files": 11,
-    "lines": 1200
+    "lines": 1206
   }
 }
