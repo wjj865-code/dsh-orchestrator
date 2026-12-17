@@ -6,7 +6,7 @@
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：7 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier / orch-sentinel）全部就绪
 //      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 14 键
-//      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell、无任务板/orch_mode
+//      - orch-assistant 工具面完整允许清单：assistant_list_workspaces / assistant_create_coordinator / assistant_answer_question / skill / ask_user_question + 根继承 workspace_active_branches、既有 memory_*（orch-auto-memory）、探针根夹具 plugin_manager；仍无 write/edit/apply_patch/bash/pwsh/read/glob/grep/终端/任务板/orch_mode/cua_run_code/wait_agent
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
@@ -15,7 +15,7 @@
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
-//      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell；只读三角色挂载层不含 write/edit/apply_patch，
+//      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell + ask_user_question；只读三角色挂载层不含 write/edit/apply_patch，
 //        executor 保留全套写文件工具；不挂 tool-jobs、无后台/promote；
 //        根作用域夹具工具（plugin_manager / terminal_send）对 standard 预设可见，对四个受管角色与协调者不可见（窄 deny 生效）
 //      - orch-coordinator 与 orch-executor 都挂官方 worktree 导航工具（其余受管角色与助理不挂）；直派 executor 可实际 enter/exit；planner 能加载 skills/planner，executor 能加载 skills/worker
@@ -308,6 +308,12 @@ export function apply(ctx) {
       const JOB_TOOLS = ['job_output', 'job_list', 'job_kill']
       const shellName = process.platform === 'win32' ? 'pwsh' : 'bash'
       const leakedRootTools = toolNames => EXTERNAL_ROOT_TOOLS.filter(name => toolNames.includes(name))
+      // 与既有基线一致：memory_* 来自既有 orch-auto-memory 根行/wrapper，plugin_manager 是探针根夹具（二者非本次新增，不改宿主）。
+      const ASSISTANT_ALLOWED_TOOLS = [
+        'ask_user_question', 'assistant_answer_question', 'assistant_create_coordinator', 'assistant_list_workspaces',
+        'memory_delete', 'memory_delete_all', 'memory_list', 'memory_prune', 'memory_read', 'memory_search', 'memory_write',
+        'plugin_manager', 'skill', 'workspace_active_branches',
+      ]
       const cabin = await (async () => {
         for (let i = 0; i < 50; i += 1) {
           const found = (ctx.workspaceRegistry.list() || []).find(workspace => workspace.title === '指挥舱')
@@ -388,11 +394,11 @@ export function apply(ctx) {
         const executorOverlay = await inspectPreset('orch-executor')
         const ptcControlOverlay = await inspectPreset('ptc')
         const requiredByRestricted = {
-          'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator'],
+          'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill'],
           'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
-          'orch-explorer': ['read', 'glob', 'grep', shellName, 'session_send_message', 'orch_write_report'],
-          'orch-planner': ['read', 'glob', 'grep', shellName, 'orch_write_report'],
-          'orch-verifier': ['read', 'glob', 'grep', shellName, 'orch_write_report'],
+          'orch-explorer': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report'],
+          'orch-planner': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report'],
+          'orch-verifier': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report'],
           'orch-sentinel': [],
         }
         const restrictedSummary = {}
@@ -610,30 +616,42 @@ export function apply(ctx) {
         report.errors.push('coordinator missing worktree navigation tool (enter_worktree / create_worktree)')
       }
 
-      // B2. 校验 orch-assistant（助理只建会话，不写不跑命令；工具面与 deny 保持原样）
+      // B2. 校验 orch-assistant（无文件读写/Shell/任意 read 工具；根继承的既有 memory_* 与探针夹具 plugin_manager 仍可见，按完整允许清单断言）
       const assistant = await inspectPreset('orch-assistant')
       const assistantHasWriteOrShell = assistant.toolNames.some(n =>
-        ['write', 'edit', 'apply_patch', 'bash', 'pwsh'].includes(n)
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'read', 'glob', 'grep'].includes(n)
       )
       const assistantHasTaskTools = assistant.toolNames.some(n =>
         n === 'orch_mode' || n.startsWith('team_task_')
       )
       const assistantTerminalTools = assistant.toolNames.filter(name => TERMINAL_TOOLS.includes(name))
-      const hasAssistantTools = ['assistant_list_workspaces', 'assistant_create_coordinator']
+      const hasAssistantTools = ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill']
         .every(t => assistant.toolNames.includes(t))
+      const missingAssistantAllowed = ASSISTANT_ALLOWED_TOOLS.filter(name => !assistant.toolNames.includes(name))
+      const unexpectedAssistantTools = assistant.toolNames.filter(name => !ASSISTANT_ALLOWED_TOOLS.includes(name))
       report.checks.assistant = {
         liveAgent: assistant.liveAgent,
         hasAssistantTools,
         hasWriteOrShell: assistantHasWriteOrShell,
         hasTaskTools: assistantHasTaskTools,
         terminalTools: assistantTerminalTools,
+        allowedTools: ASSISTANT_ALLOWED_TOOLS,
+        missingAllowedTools: missingAssistantAllowed,
+        unexpectedTools: unexpectedAssistantTools,
+        inheritedRootTools: assistant.toolNames.filter(name => name.startsWith('memory_') || name === 'plugin_manager'),
         toolNames: assistant.toolNames,
       }
       if (!hasAssistantTools) {
         report.errors.push('assistant tools missing: ' + JSON.stringify(assistant.toolNames))
       }
-      if (assistantHasWriteOrShell) report.errors.push('assistant exposes write/shell tools')
+      if (assistantHasWriteOrShell) report.errors.push('assistant exposes write/shell/arbitrary-read tools: ' + JSON.stringify(assistant.toolNames))
       if (assistantHasTaskTools) report.errors.push('assistant exposes task-board/orch_mode tools')
+      if (missingAssistantAllowed.length > 0) {
+        report.errors.push('assistant missing allowed tools: ' + missingAssistantAllowed.join(', ') + ' actual=' + JSON.stringify(assistant.toolNames))
+      }
+      if (unexpectedAssistantTools.length > 0) {
+        report.errors.push('assistant exposes tools outside complete allowlist: ' + unexpectedAssistantTools.join(', '))
+      }
       if (assistantTerminalTools.length > 0) {
         report.errors.push('assistant exposes terminal tools: ' + assistantTerminalTools.join(', '))
       }
@@ -756,6 +774,7 @@ export function apply(ctx) {
         const surface = {
           hasRead: inspected.toolNames.includes('read'),
           hasGlobGrep: ['glob', 'grep'].every(name => inspected.toolNames.includes(name)),
+          hasAskUser: inspected.toolNames.includes('ask_user_question'),
           writeFileTools: WRITE_FILE_TOOLS.filter(name => inspected.toolNames.includes(name)),
           hasShell: inspected.toolNames.includes(shellName),
           leakedRootTools: leakedRootTools(inspected.toolNames),
@@ -765,6 +784,7 @@ export function apply(ctx) {
         report.checks[role] = { ...report.checks[role], toolNames: inspected.toolNames, surface }
         if (!surface.hasRead) report.errors.push(role + ' missing read tool')
         if (!surface.hasGlobGrep) report.errors.push(role + ' missing glob/grep read-only search tools')
+        if (!surface.hasAskUser) report.errors.push(role + ' missing ask_user_question tool')
         if (role === 'executor') {
           const missingWriteTools = WRITE_FILE_TOOLS.filter(name => !surface.writeFileTools.includes(name))
           if (missingWriteTools.length > 0) report.errors.push('executor missing write file tools: ' + missingWriteTools.join(', '))
@@ -816,11 +836,11 @@ export function apply(ctx) {
       // PTC 边界（默认 native 宿主）：六受限预设显式挂 native 根后直接面无 run_code，其余五个原有工具面不丢；
       // executor 默认 native 不要求出现 run_code；内置 ptc 预设的 run_code 作为观察器正控制，排除负断言空命题。
       const PTC_RESTRICTED = [
-        ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator']],
+        ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill']],
         ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
-        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'session_send_message', 'orch_write_report']],
-        ['planner', planner, ['read', 'glob', 'grep', shellName, 'orch_write_report']],
-        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'orch_write_report']],
+        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report']],
+        ['planner', planner, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report']],
+        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report']],
         ['sentinel', sentinel, []],
       ]
       const ptcRestricted = {}

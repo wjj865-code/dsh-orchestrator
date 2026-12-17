@@ -351,7 +351,7 @@ test('受管子代理统一文件/Shell 工具面：执行者保留写文件工�
   for (const tool of ['enter_worktree', 'create_worktree', 'exit_worktree']) assert.equal(MANAGED_ROOT_DENY.includes(tool), false, `受管 deny 不得遮挡执行者 worktree 工具 ${tool}`)
 })
 
-test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理工具行与 deny 原样保留', () => {
+test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理只增官方技能栈与回传工具，deny 原样保留', () => {
   const coordinator = presetPlugins('orch-coordinator-preset')
   assert.equal(pluginById(coordinator, 'tool-worktree')?.children.some(node => node.text === "name: '@deepseek-ai/dsh-experimental-tool-worktree'"), true, '协调者挂且只挂一条 tool-worktree')
   const coordinatorTools = pluginById(coordinator, 'preset-tools')
@@ -363,7 +363,16 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
     'wait_agent', 'working_directory', 'plugin_manager',
   ])
   const assistant = presetPlugins('orch-assistant-preset')
-  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-registry-native', 'tool-ask-user', 'assistant', 'preset-tools'])
+  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-registry-native', 'skill-filesystem', 'tool-skill', 'tool-ask-user', 'assistant', 'preset-tools'])
+  for (const [id, name] of [['skill-filesystem', "name: '@deepseek-ai/dsh-skill-filesystem'"], ['tool-skill', "name: '@deepseek-ai/dsh-tool-skill'"]]) {
+    const row = pluginById(assistant, id as string)
+    assert.ok(row !== undefined, `助理缺 ${id}`)
+    assert.equal(childOf(row, 'name')?.text, name, `助理 ${id} 的插件名不符`)
+    assert.equal(childOf(row, 'config'), undefined, `助理 ${id} 使用默认用户/项目技能目录，不注入额外 customSkillDirs`)
+  }
+  for (const id of ['tool-fs', 'tool-bash', 'tool-pwsh', 'tool-jobs', 'tool-web', 'tool-fs-search']) {
+    assert.equal(pluginById(assistant, id), undefined, `助理不得挂 ${id}（不开放任意 read/写/Shell）`)
+  }
   const assistantTools = pluginById(assistant, 'preset-tools')
   assert.ok(assistantTools !== undefined, '助理缺 preset-tools')
   assert.deepEqual(listOf(childOf(assistantTools, 'config') as YamlRow, 'deny'), [
@@ -379,6 +388,26 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
     }
   }
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
+})
+
+test('四个受管预设各补挂官方 tool-ask-user（仅一条、无额外配置），ask_user_question 不被 preset-tools 遮挡', () => {
+  for (const preset of ['orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
+    const plugins = presetPlugins(preset)
+    const rows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-ask-user')
+    assert.equal(rows.length, 1, `${preset} 必须恰挂一条 tool-ask-user`)
+    const row = rows[0] as YamlRow
+    assert.equal(childOf(row, 'name')?.text, "name: '@deepseek-ai/dsh-tool-ask-user'", `${preset} tool-ask-user 插件名不符`)
+    assert.equal(childOf(row, 'config'), undefined, `${preset} tool-ask-user 走宿主默认 legacy 模式，不额外配置`)
+    const presetTools = pluginById(plugins, 'preset-tools')
+    assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
+    assert.equal(listOf(childOf(presetTools, 'config') as YamlRow, 'deny').includes('ask_user_question'), false, `${preset} deny 不得遮挡 ask_user_question`)
+  }
+  for (const preset of ['orch-assistant-preset', 'orch-coordinator-preset']) {
+    const rows = presetPlugins(preset).filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-ask-user')
+    assert.equal(rows.length, 1, `${preset} 原有的 tool-ask-user 行保持恰一条`)
+  }
+  const sentinel = presetPlugins('orch-sentinel-preset')
+  assert.equal(pluginById(sentinel, 'tool-ask-user'), undefined, '零工具哨兵不挂 tool-ask-user')
 })
 
 test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader 的 native 行决定本地根启停，执行者有意继承宿主根', () => {

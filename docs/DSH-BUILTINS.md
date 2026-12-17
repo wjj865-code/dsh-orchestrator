@@ -51,7 +51,7 @@ sequenceDiagram
 - 会话/子代理怎样选中 preset：`sessionController.create({ agentPreset })`；`subagent({ agent_preset })` 或 tool-subagent 的 `config.agentPreset` 默认；未选且未配默认时子代理继承父 agent 当时的 preset。
 - **工具可见性三层**：
   1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell，挂 `tool-worktree`；executor 也挂 `tool-worktree` 且 `tool-fs` 全开；只读三角色 `tool-fs` 仅 `read: true`）。
-  2. 继承与按 Agent 下发：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`workspace_active_branches`、`memory_*`；终端类与插件管理类是否在根注册取决于宿主版本与组合——当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，不能从安装目录存在源码推定当前根注册）；`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 用 `AgentToolRegistry` 按 Agent 下发——根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）根及其后代子代理都可见，preset 的 `deny` 仍可遮掉（助理行就显式 deny 了 `team_task_*`）。`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
+  2. 继承与按 Agent 下发：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`workspace_active_branches`、`memory_*`；助理预设未 deny `memory_*` 与 `plugin_manager`，实际可见面包含既有记忆读写删与探针根夹具，见 TOOLS；终端类与插件管理类是否在根注册取决于宿主版本与组合——当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，不能从安装目录存在源码推定当前根注册）；`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 用 `AgentToolRegistry` 按 Agent 下发——根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）根及其后代子代理都可见，preset 的 `deny` 仍可遮掉（助理行就显式 deny 了 `team_task_*`）。`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
   3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 可见的**继承工具**——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`），但不影响由 agent-own scope include 直接注册的私有工具（如 dsh-cua 私有 PTC runtime 的 `cua_run_code`，五个受限助手预设仍可见它，预设 deny/restrict 遮不住）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具；`allow: []` 合法，隐藏全部继承工具且不注册自有工具（`orch-sentinel` 的 `src/sentinel-surface.ts` 就用它，无需抄全平台工具名；不点名保留入口 `run_code` 所以 `restrict` 接受）。本仓库 `preset-tools.ts` 的静态预设只用 `deny` 遮挡（名单短、0.2.x 也能增量补）；实现里另保留 `allow`（兼容旧 profile 与探针）和 `keep`（仅声明与审计，当前没有预设配置它），名单收敛在 `cordis.patch.yml` 的两个 YAML 锚点：`&readOnlyDeny` 只给协调者（原完整遮罩，顺带遮掉同预设 `subagent-control` 的 `wait_agent`）；`&managedRootDeny` 给四个受管子代理共用，只遮根作用域外部工具（`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`），不遮自己挂的 `read`/Shell/`tool-worktree` 工具，也不含任何写文件工具名；名单里的 `cua_run_code` 只能遮根作用域继承的同名根工具，遮不住 dsh-cua 经 agent-own scope include 注册的私有工具。只读三角色写文件工具在挂载层关闭，executor 保留完整写文件和 worktree 能力。
 - PTC / native 根：`ctx.tools.setRoot()` 按调用 scope 登记工具根，`selectBaseRoot` 选最近根；`@deepseek-ai/dsh-tool-registry-native` 的 `apply` 只在挂载 scope 安装 `NativeToolRegistry`，`@deepseek-ai/dsh-tool-registry-ptc` 是只直接暴露 `run_code` 的 PTC 根（native 根注册表从 0.3.0-alpha.1 起才有；0.2.x 走旧 executor 机制）。本插件五个受限助手预设（assistant/coordinator/explorer/planner/verifier）及零工具哨兵各条件挂 native 根，启用条件改为探测 Loader 可观测的宿主 native 行（顶层宿主行 `@deepseek-ai/dsh-tool-registry-native`），避免依赖条件处模块解析；缺该宿主行时条件禁用、保留 0.2.x 降级。启用后，自身 scope 的最近 native 根隐藏原生 PTC `run_code`（默认 native 实测五受限预设与 executor 的 request/header 均无它）。executor 有意继承宿主根保持脚本执行能力；`run_code` 是平台保留的 PTC 程序入口，`restrict` 不能命名或 deny 它。Desktop 实测另有 dsh-cua 私有 PTC runtime 经 agent-own scope include 注册的 `cua_run_code`：它不是继承工具，`preset-tools` deny/restrict 遮不住，五个受限助手预设仍看得到其 schema 且实际大量调用；本插件在 `tools/execute` 最前层对六个受限预设直接拒绝 `run_code` 与 `cua_run_code`（`ORCH_PROGRAM_TOOL_DENIED`，受限预设不得调用程序执行工具；失败且不执行、无副作用），executor/非编排预设放行，这是 native 根之外的额外执行层防线，不改变可见工具面。只读三角色的平台 Shell 仍保留，被隐藏的只是原生 PTC 入口。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
@@ -65,7 +65,7 @@ sequenceDiagram
 
 执行流水线（`dsh-tools/README.md`、运行中事件契约）：
 
-`tools/pre-execute`（waterfall，可返回 `allow`/`deny`/`ask`/`cancel`，可异步；**不能改 `exec.arguments`**）→（`ask` 时经审批）→ `ctx.tools.guard(fn)`（同步、单调，返回原因字符串或 `{ reason, info? }` 即拒绝，后序无法翻案；抛错会变成该调用失败，应自行 try/catch 收敛）→ `tools/execute`（around dispatch，只能替换 signal）→ 工具本体 → `tools/post-execute`（可替换 content/value、block、附加上下文）→ `finalizeContent` → `tools/result`（emit；冻结的最终结果，只读观察）。
+`tools/pre-execute`（waterfall，可返回 `allow`/`deny`/`ask`/`cancel`，可异步；**不能改 `exec.arguments`**）→（`ask` 时经审批）→ `ctx.tools.guard(fn)`（同步、单调，返回原因字符串或 `{ reason, info? }` 即拒绝，后序无法翻案；抛错会变成该调用失败，应自行 try/catch 收敛）→ `tools/execute`（around dispatch，只能替换 signal）→ 工具本体 → `tools/post-execute`（可替换 content/value、block、附加上下文）→ `finalizeContent` → `tools/result`（emit；冻结的最终结果，只读观察）。`tools/execute` wrapper 可**不调用 `next()`** 直接返回自造结果短路：成功 `{isError:false,value}` 仍按该工具 output schema 校验并重新 render（不合约定会报错），失败 `{isError:true,error:{message,info?},content}` 保留错误结构；`pre-execute`/`guard` 的拒绝或 post-execute 改写都在工具本体之后，不能替代在宿主本地提问前截获。
 
 | 想做什么 | 用哪个 | 说明 |
 |---|---|---|
@@ -74,7 +74,7 @@ sequenceDiagram
 | 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；不适合做本插件的同步硬拦 |
 | 只观察最终结果 | `tools/result` | emit 只读，不能阻断；本插件已不订阅（证据/失效在 `tools/execute` 后自行提交） |
 | 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
-| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`） |
+| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`），提问转发在写域守卫之前安装并对 `ask_user_question` 按名短路（`src/question-forward.ts`） |
 | 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算整份 runtime context；宿主只在首次非空或整份快照相对上次保留值变化时追加一条 runtime-context 用户消息，整份内容不变不重复发送；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
@@ -130,6 +130,12 @@ sequenceDiagram
 - `ctx.get('permissionPresets').setPreset({ sessionId, preset })` → `{ currentValue }`；本插件用 `danger-full-access`。只对 live session 生效，未知 preset/非 live 报 `gateway/bad-request`；不在 `inject` 里，缺失只 warn/降级。
 - 跨会话消息 `session_send_message({ session_id, message }) → { message_id }`（`dsh-tool-session-control`，仅 Web 组合）：投递为 `agent-message`（relay）来源的 steering user 消息，文本前缀 `Session <caller session id> sent a message: `；运行中在下一步边界读取，空闲的会开启回合，冷会话先恢复；子代理不作为目标；只确认入箱，不是回复或完成。本插件协调者/探索者/执行者用它向助理回报。
 - 常用事件：`session/created`（emit）、`session/event`（每次 durable append 后 emit）、`session/flush`（parallel，等落盘）、`api-session/added|removed|status|activity|error`（列表/活动，emit）、`agent-preset/selected`（emit，`(sessionId, agentPreset)`，空白会话切换时也触发）。本插件只靠上面的服务方法路由，不订阅这些事件。
+
+### 提问与回答回流（宿主无跨会话回填）
+
+- `ctx.userQuestions.ask`（`dsh-tool-ask-user` legacy 本体）在 `user-questions/request` waterfall **之前**先校验 live root，并对 `origin==='subagent'` 抛 `DELEGATED_CALLER`；服务层 answerer Hook（dsh-im 以 `{global:true,prepend:true}` 把 IM 与 `next()` 竞速）只能看到根会话，到不了子代理。`userQuestions.answer(agent, callId, …)` 只接受本 root 的 timed pending（`continued`），不能结算另一个会话阻塞中的原调用；dsh-im 的自有 correlation id + pending + 强校验答案可借鉴，但不能直接复用为跨会话回填。证据：`.dsh-orch/reports/explorer-host-ask-user.md`（宿主 0.3.0-rc.2 源码只读解包；不入库）。
+- 子会话提问要真正回流，只能在 `tools/execute` 最外层自持挂起 Promise，并把问题投给源助理：`agents.get(id)` 只返回 live Agent；`sessionController.resolveAgent(id)` 可冷恢复普通根会话并返回 `{agent}` 或 `{error}`（`origin:'subagent'` 拒绝 resume）。直接 `agent.steer(message)` 可传自定义 `source:{kind,form:'notice',summary}`（`Agent.steer` idle 开一轮、running 在下一边界读；`followup` 另起一轮），而 `sessionController.prompt` 的 source 固定为 `user`；因此先 live/`resolveAgent` + `steer`，仅 resolve 不可用或报错才退回 `prompt(mode:'steer')`。`steer`/`followup` 只代表入箱，不代表模型已读或回答。宿主 Remote `prompt` 只在入口 `signal.throwIfAborted()` 后转 commands、准入中的 await 不再复查 signal，所以插件只能在超时/取消时中止自己的投递信号并在 `steer` 前复查，跨过入口后的消息无法撤回。`parentSession` 仅当 `origin:'subagent'` 表示委派，`side`/`rewind` 不继承归属。宿主 Web `QuestionComposer.submittedAnswer`/`recordedOptionLabel` 的提交语义是回传校验依据：选项 label 的 `(Recommended)`/`(推荐)` 后缀会剥离为提交值（若剥离值与另一选项精确 label 冲突则保留原 label）；单选 `custom` 覆盖 `selected`（提交 `selected:[]`），多选 `custom` 可与 `selected` 并存；`custom` 去首尾空白，空白即省略；`selected:[]` 且无 `custom` 表示跳过。
+- `skill-filesystem` 只提供技能发现/读取面（`customSkillDirs` 可省，默认用户/项目目录），`tool-skill` 只注册按名加载正文的 `skill`；两者都不注册文件工具。`tool-fs` 即使 `write:false` 也会注册 `read`（及可能的 `read_image`），配置没有“仅技能目录”路径白名单；`skill` 返回的 `resourceBase` 只是位置，读附件需要额外的 `read` 能力，主助理默认不挂。
 
 ## Worktree：服务、工具与目录语义
 
@@ -215,10 +221,10 @@ sequenceDiagram
 | `@deepseek-ai/dsh-tool-bash` / `dsh-tool-pwsh` | Shell | 按平台 `disabled` 二选一（Windows 只有 pwsh） |
 | `@deepseek-ai/dsh-tool-jobs` / `dsh-tool-todo` | 后台任务 `jobs`（本插件不挂）/ 待办 `todo`（仅执行者） | `todo.allowParallelInProgress: true`；受管子代理 Shell 后台与 `promoteOnTimeout` 关闭 |
 | `@deepseek-ai/dsh-tool-web` | `web_search` / `web_fetch` | `fetch: true`、`searchTimeoutMs: 60000` |
-| `@deepseek-ai/dsh-skill-filesystem` + `dsh-tool-skill` | 技能目录与 `skill` 工具 | `customSkillDirs` 指向包内 `skills/<group>`；目录只露名称/描述，正文按需加载 |
+| `@deepseek-ai/dsh-skill-filesystem` + `dsh-tool-skill` | 技能目录与 `skill` 工具 | `customSkillDirs` 指向包内 `skills/<group>`；助理不传，使用默认用户/项目目录；目录只露名称/描述，正文按需加载 |
 | `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | 见「会话创建与投递」 |
 | `@deepseek-ai/dsh-subagent` + `dsh-subagent-spawn-in-process` + `dsh-tool-subagent` + `dsh-tool-subagent-control` | 子代理运行、派生与树内协作 | `provider: spawn`、`agentPreset`、`allowedAgentPresets`、`interrupt: true`；工具 `subagent` / `list_agents` / `send_message` / `interrupt_agent` / `wait_agent` |
-| `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | 决策询问，控制选项数；本插件协调者/助理用 |
+| `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | 决策询问；本插件五个编排角色均挂，仅主会话助理派发链的调用被转发到源助理，其余走宿主原生 |
 | `@deepseek-ai/dsh-tool-present` | `present` 交付文件 | 协调者/执行者用 |
 | `@deepseek-ai/dsh-tool-schedule` | `schedule_*` | 协调者用 |
 | `@deepseek-ai/dsh-agent-team` + `dsh-tool-agent-team` | 官方 Team 任务板 `team_task_*` | 顶层行 `id: agent-team`（`defaultEnabled: true`、`maxTasks: 256`）；工具由 `dsh-tool-agent-team` 注册；任务图唯一真源 |
