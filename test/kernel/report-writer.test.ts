@@ -108,6 +108,31 @@ test('只读边界：非 explorer/planner/verifier 或无真实角色拒绝且�
   }
 })
 
+test('报告通道按当前有效 preset：旧 standard 头切到 verifier 后按有效角色写报告', async t => {
+  const root = makeRoot(t)
+  const session = { id: 'switch-verifier', header: { agentPreset: 'standard', cwd: root } }
+  const projection = new Map<object, unknown>([[session, 'orch-verifier']])
+  const tool = createReportWriterTool(asContext({ get: (name: string) => name === 'agentPresets' ? { presetForSession: (value: object) => projection.get(value) } : undefined }))
+  const content = '# verifier 报告\n正文'
+  const text = String(await tool.execute({ slug: 'switch-verifier', content }, { agent: { id: 'agent-1', session } } as unknown as ToolRunContext))
+  const result = JSON.parse(text) as { path: string; role: string }
+  assert.equal(result.role, 'verifier')
+  assert.equal(result.path, '.dsh-orch/reports/verifier-switch-verifier.md')
+  assert.equal(readFileSync(join(root, '.dsh-orch/reports/verifier-switch-verifier.md'), 'utf8'), content)
+})
+
+test('报告通道按当前有效 preset：旧 explorer 头切到 coordinator 后拒绝且不建目录留文件', async t => {
+  const root = makeRoot(t)
+  const session = { id: 'old-explorer', header: { agentPreset: 'orch-explorer', cwd: root } }
+  const projection = new Map<object, unknown>([[session, 'orch-coordinator']])
+  const tool = createReportWriterTool(asContext({ get: (name: string) => name === 'agentPresets' ? { presetForSession: (value: object) => projection.get(value) } : undefined }))
+  await assert.rejects(
+    tool.execute({ slug: 'must-deny', content: '不应写入' }, { agent: { id: 'agent-1', session } } as unknown as ToolRunContext),
+    error => expectCode(error, 'ORCH_REPORT_ROLE_DENIED'),
+  )
+  assert.equal(existsSync(join(root, '.dsh-orch')), false, '拒绝时零写入')
+})
+
 test('slug 严格校验：路径穿越/绝对盘符/扩展名/大写/超长/保留前缀全部拒绝且零写入', async t => {
   const root = makeRoot(t)
   const tool = createReportWriterTool(asContext({}))

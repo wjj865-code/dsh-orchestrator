@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 28,
-    "totalLines": 5212,
-    "codeLines": 4566,
-    "commentLines": 180,
+    "totalLines": 5225,
+    "codeLines": 4577,
+    "commentLines": 182,
     "blankLines": 466,
-    "astStatements": 3990
+    "astStatements": 4005
   },
   "type": {
-    "asExpressions": 49,
+    "asExpressions": 51,
     "asConst": 11,
-    "questionTokens": 318,
+    "questionTokens": 319,
     "conditionalExpressions": 215,
-    "catchClauses": 100,
+    "catchClauses": 101,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 2,
@@ -125,6 +125,12 @@
       "kind": "value"
     },
     {
+      "file": "src/guards.ts",
+      "name": "effectivePresetOf",
+      "line": 58,
+      "kind": "value"
+    },
+    {
       "file": "src/progress-watch.ts",
       "name": "HEARTBEAT_KIND_LABEL",
       "line": 13,
@@ -222,12 +228,12 @@
     }
   ],
   "assertions": {
-    "raw": 2479,
+    "raw": 2585,
     "skipped": 0
   },
   "tests": {
-    "files": 38,
-    "lines": 10377
+    "files": 39,
+    "lines": 10946
   },
   "docs": {
     "files": 11,

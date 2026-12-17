@@ -60,7 +60,7 @@ export function registerPrompt(ctx: Context, memoryMissing = false): void {
     order: PROMPT_ORDER,
     interpolate: false,
     text: ({ agent }) => {
-      const preset = presetOf(agent)
+      const preset = presetOf(ctx, agent)
       if (preset === undefined) return ''
       const cwd = workingDirectoryOf(ctx, agent) ?? cwdOf(agent)
       const state = readStateAt(stateFileForRoot(findStateRoot(cwd)))

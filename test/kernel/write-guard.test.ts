@@ -70,15 +70,15 @@ type PostHook = (exec: ToolExecution, result: ToolExecutionResult, next: () => P
 
 const makeGuard = (
   workingDirs?: Map<object, string>, protectDefaultBranch = true,
-  team: ReturnType<typeof fakeTeam> | null = null,
+  team: ReturnType<typeof fakeTeam> | null = null, presets?: Map<string, unknown>,
 ) => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const warnings: string[] = []
   const ctx = {
     on(event: string, handler: (...args: unknown[]) => unknown) { handlers.set(event, handler); return () => {} },
-    get: (name: string) => name === 'workingDirectory'
-      ? { get: (session: object) => workingDirs?.get(session) }
-      : team?.services.get(name),
+    get: (name: string) => name === 'workingDirectory' ? { get: (session: object) => workingDirs?.get(session) }
+      : name === 'agentPresets' && presets !== undefined ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+        : team?.services.get(name),
     logger: { warn: (message: string) => { warnings.push(message) } },
   }
   createWriteGuard(asContext(ctx), { protectDefaultBranch: () => protectDefaultBranch })
@@ -927,4 +927,42 @@ test('快照优化保持 ref 语义：初始仓无 HEAD 全为 null；detached H
   assert.equal(trunk.headRef, 'refs/heads/trunk')
   assert.equal(trunk.mainTip, null)
   assert.equal(trunk.masterTip, null)
+})
+
+test('后检按当前有效 executor：旧 standard 头不能绕开写域检查，越界违规不回滚且旧证据失效', async () => {
+  const repo = makeRepo()
+  seedState(repo)
+  const presets = new Map<string, unknown>([['e-1', 'orch-executor']])
+  const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }), presets)
+  const r = await g.run(callOf('write', { path: 'docs/bad.md' }, agentOf(repo, 'standard', 'e-1')), () => {
+    mkdirSync(join(repo, 'docs'), { recursive: true })
+    writeFileSync(join(repo, 'docs', 'bad.md'), 'bad')
+    return ok('wrote bad')
+  })
+  assert.equal(r.code, 'ORCH_WRITE_VIOLATION')
+  assert.equal(readFileSync(join(repo, 'docs', 'bad.md'), 'utf8'), 'bad')
+  const state = stateOf(repo)
+  assert.equal(state.evidence[0]?.stale, true)
+  assert.deepEqual(state.violations[0]?.paths, ['docs/bad.md'])
+})
+
+test('证据资格按当前有效 preset：旧 standard 头切到 executor 记新鲜证据，旧 executor 头切到 coordinator 不记', async () => {
+  const repo = makeRepo()
+  seedState(repo)
+  const presets = new Map<string, unknown>([['record-e', 'orch-executor']])
+  const g = makeGuard(undefined, true, null, presets)
+  await g.run(callOf('bash', { command: 'pnpm test' }, agentOf(repo, 'standard', 'record-e')), () =>
+    ok('passed', { kind: 'foreground', exitCode: 0, timedOut: false }))
+  let state = stateOf(repo)
+  assert.equal(state.evidence.length, 2)
+  assert.equal(state.evidence.at(-1)?.command, 'pnpm test')
+  assert.equal(state.evidence.at(-1)?.stale, false)
+
+  const skipRepo = makeRepo()
+  seedState(skipRepo)
+  const skipGuard = makeGuard(undefined, true, null, new Map<string, unknown>([['skip-c', 'orch-coordinator']]))
+  await skipGuard.run(callOf('bash', { command: 'pnpm test' }, agentOf(skipRepo, 'orch-executor', 'skip-c')), () =>
+    ok('passed', { kind: 'foreground', exitCode: 0, timedOut: false }))
+  state = stateOf(skipRepo)
+  assert.deepEqual(state.evidence, OLD_EVIDENCE)
 })

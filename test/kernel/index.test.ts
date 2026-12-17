@@ -19,7 +19,7 @@ import { asContext, tempDir, withIsolatedGitEnv } from '../helpers.ts'
 import { fakeTeam, teamTask } from '../team-fixtures.ts'
 import type { FakeTeamTask } from '../team-fixtures.ts'
 
-const setup = () => {
+const setup = (presets = new Map<string, unknown>()) => {
   const root = tempDir('orch-kernel-entry-')
   const main = join(root, 'repo')
   mkdirSync(join(main, '.git', 'worktrees', 'wt-1'), { recursive: true })
@@ -40,9 +40,11 @@ const setup = () => {
     on(event: string, handler: (...args: unknown[]) => unknown) { handlers.set(event, handler); return () => {} },
     effect(register: () => () => void) { cleanups.push(register()) },
     logger: { warn: (message: string) => { warnings.push(message) } },
-    get: team.services.get,
+    get: (name: string) => name === 'agentPresets'
+      ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+      : team.services.get(name),
   }
-  return { repo, main, tools, prompts, handlers, warnings, cleanups, ctx, team }
+  return { repo, main, tools, prompts, handlers, warnings, cleanups, ctx, team, presets }
 }
 
 const agentOf = (repo: string, preset = 'orch-coordinator', id = `${preset}-1`): GuardExecution['agent'] => ({
@@ -432,6 +434,54 @@ test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受
   assert.deepEqual(explorer.writablePaths, [])
   assert.equal(explorer.readOnly, true)
   assert.equal(JSON.stringify(f.team.control.tasks), teamBefore, 'status 不写、不缓存、不重排官方任务')
+})
+
+test('orch_mode：standard 创建头切到有效协调者即放行 status/start，再切走立即拒绝且不改 header', async () => {
+  const f = setup()
+  apply(asContext(f.ctx))
+  const tool = f.tools[0]!
+  const agent = agentOf(f.repo, 'standard', 'switch-1')
+  const callAs = async (args: Record<string, unknown>): Promise<string> =>
+    await withIsolatedGitEnv(async () => String(await tool.execute(args, { agent } as unknown as Parameters<HostTool['execute']>[1])))
+  f.presets.set('switch-1', 'orch-coordinator')
+  const status = JSON.parse(await callAs({ action: 'status' })) as Record<string, unknown>
+  assert.equal(status.active, false)
+  assert.match(await callAs({ action: 'start' }), /编排模式已开启/)
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true)
+  assert.equal(agent?.session?.header?.agentPreset, 'standard', '插件不得改写创建头')
+  f.presets.set('switch-1', 'standard')
+  assert.match(await callAs({ action: 'cancel' }), /仅 orch-coordinator 可执行/)
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true, '被拒的写动作不改状态')
+})
+
+test('orch_mode：旧协调者头切到 executor 或 standard 后不被旧身份放行，状态与违规历史不变', async () => {
+  for (const effective of ['orch-executor', 'standard'] as const) {
+    const f = setup()
+    apply(asContext(f.ctx))
+    const tool = f.tools[0]!
+    const before: OrchState = { ...defaultState(1), active: true, phase: 'execute', violations }
+    writeStateAt(stateFileForRoot(f.repo), before)
+    f.presets.set('reverse-1', effective)
+    const agent = agentOf(f.repo, 'orch-coordinator', 'reverse-1')
+    const callAs = async (args: Record<string, unknown>): Promise<string> =>
+      await withIsolatedGitEnv(async () => String(await tool.execute(args, { agent } as unknown as Parameters<HostTool['execute']>[1])))
+    assert.match(await callAs({ action: 'cancel' }), /仅 orch-coordinator 可执行/, effective)
+    assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), before, `${effective} 不能改状态`)
+  }
+})
+
+test('orch_mode：投影空值或读取抛错时代表性强回退旧 header，不向调用者抛错', async () => {
+  for (const mode of ['empty', 'throws', 'get-throws'] as const) {
+    const f = setup()
+    const original = f.ctx.get
+    if (mode === 'empty') f.ctx.get = (name: string) => name === 'agentPresets' ? { presetForSession: () => '' } : original(name)
+    if (mode === 'throws') f.ctx.get = (name: string) => name === 'agentPresets' ? { presetForSession: () => { throw new Error('registry offline') } } : original(name)
+    if (mode === 'get-throws') f.ctx.get = () => { throw new Error('services offline') }
+    apply(asContext(f.ctx))
+    const tool = f.tools[0]!
+    assert.match(await call(tool, f.repo, { action: 'status' }, 'orch-coordinator'), /"phase": "idle"/, `${mode} 旧 coordinator 仍可 status`)
+    assert.match(await call(tool, f.repo, { action: 'start' }, 'standard'), /仅 orch-coordinator 可执行/, `${mode} standard 仍被拒`)
+  }
 })
 
 test('orch_mode：主检出与普通目录的写动作被拒且不写状态；status 只读可用、cancel 可清理主仓旧 active', async () => {

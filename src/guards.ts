@@ -54,7 +54,20 @@ export interface GuardExecution {
 }
 
 const nonEmpty = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined
-export const presetOf = (agent: GuardAgent | undefined): string | undefined => nonEmpty(agent?.session?.header?.agentPreset)
+/** 严格读取宿主当前会话的 preset 投影：任何缺失、畸形、空值或异常都返回 undefined，绝不回退 header。 */
+export const effectivePresetOf = (ctx: Context, agent: unknown): string | undefined => {
+  if (agent === null || typeof agent !== 'object') return undefined
+  try {
+    const registry: unknown = (ctx as unknown as { get?: (name: string) => unknown }).get?.('agentPresets')
+    if (registry === null || typeof registry !== 'object') return undefined
+    const read: unknown = Reflect.get(registry, 'presetForSession')
+    if (typeof read !== 'function') return undefined
+    return nonEmpty(read.call(registry, Reflect.get(agent, 'session')))
+  } catch { return undefined }
+}
+/** 主门禁兼容读取：有效投影优先于创建头；仅投影不可用时回退旧 header。 */
+export const presetOf = (ctx: Context, agent: GuardAgent | undefined): string | undefined =>
+  effectivePresetOf(ctx, agent) ?? nonEmpty(agent?.session?.header?.agentPreset)
 export const cwdOf = (agent: GuardAgent | undefined): string => nonEmpty(agent?.session?.header?.cwd) ?? process.cwd()
 
 const normalizeCase = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
@@ -326,9 +339,9 @@ const selfGrantAction = (raw: unknown): unknown => {
 }
 
 /** worktree 导航策略：协调者只进一次、活动编排期间不得退出；任何角色 enter/create 前先确保全局 ignore。 */
-const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution): Promise<ToolExecutionResult | undefined> => {
+const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution, preset: string | undefined): Promise<ToolExecutionResult | undefined> => {
   if (!WORKTREE_NAV_TOOLS.has(exec.name)) return undefined
-  const preset = presetOf(exec.agent), cwd = workingDirectoryOf(ctx, exec.agent) ?? cwdOf(exec.agent), root = findRepoRoot(cwd)
+  const cwd = workingDirectoryOf(ctx, exec.agent) ?? cwdOf(exec.agent), root = findRepoRoot(cwd)
   if (preset === COORDINATOR_PRESET) {
     if (WORKTREE_ENTER_TOOLS.has(exec.name) && isLinkedWorktreeRoot(root)) {
       return failureResult(
@@ -417,7 +430,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
   }
 
   ctx.on('tools/execute', async (exec, next) => {
-    const preset = presetOf(exec.agent)
+    const preset = presetOf(ctx, exec.agent)
     if (preset !== undefined && RESTRICTED_PROGRAM_PRESETS.has(preset) && PROGRAM_TOOLS.has(exec.name)) {
       return failureResult(
         `【编排权限】受限预设 ${preset} 不得直接调用程序执行工具 ${exec.name}；程序执行仅允许 orch-executor。`,
@@ -431,7 +444,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         { name: 'OrchestratorTeamWriteScopeDenied', code: 'ORCH_TEAM_WRITE_SCOPE_DENIED' },
       )
     }
-    const navigation = await worktreeNavigationOf(ctx, exec)
+    const navigation = await worktreeNavigationOf(ctx, exec, preset)
     if (navigation !== undefined) return navigation
     if (exec.parent !== undefined) return await next()
     if (!isManagedPreset(preset)) return await next()

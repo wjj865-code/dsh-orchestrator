@@ -125,7 +125,7 @@ const parseReportArgs = (preset: string | undefined, rawArgs: unknown): { role: 
 
 const writeReport = (ctx: Context, agent: Agent | undefined, rawArgs: unknown): { path: string; bytes: number; sha256: string; role: ReportRole } => {
   // 全部入参/角色/根/路径校验先于任何 mkdir 或 write。
-  const { role, slug, content } = parseReportArgs(presetOf(agent), rawArgs)
+  const { role, slug, content } = parseReportArgs(presetOf(ctx, agent), rawArgs)
   const cwd = workingDirectoryOf(ctx, agent) ?? cwdOf(agent)
   let root: string
   let rootReal: string
