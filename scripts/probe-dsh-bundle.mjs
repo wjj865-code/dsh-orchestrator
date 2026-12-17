@@ -6,7 +6,7 @@
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：7 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier / orch-sentinel）全部就绪
 //      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 14 键
-//      - orch-assistant 工具面完整允许清单：assistant_list_workspaces / assistant_create_coordinator / assistant_answer_question / skill / ask_user_question + 根继承 workspace_active_branches、既有 memory_*（orch-auto-memory）、探针根夹具 plugin_manager；仍无 write/edit/apply_patch/bash/pwsh/read/glob/grep/终端/任务板/orch_mode/cua_run_code/wait_agent
+//      - orch-assistant 工具面完整允许清单：assistant_list_workspaces / assistant_create_coordinator / assistant_answer_question / skill / ask_user_question + 根继承 workspace_active_branches、既有 memory_*（orch-auto-memory 补位行直接加载上游 dsh-auto-memory）、探针根夹具 plugin_manager；仍无 write/edit/apply_patch/bash/pwsh/read/glob/grep/终端/任务板/orch_mode/cua_run_code/wait_agent
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
@@ -14,7 +14,7 @@
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
-//      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
+//      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为上游整包 dsh-auto-memory）；协调者具备 memory_search/read/list/delete/prune/write；宿主 clientModules 的真实模块图含上游 dsh-auto-memory 且初始 application batch 覆盖它，从该行取到的 bundle 由上游 dsh-auto-memory/lib/client.js 提供并注册记忆侧栏入口
 //      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell + ask_user_question；只读三角色挂载层不含 write/edit/apply_patch，
 //        executor 保留全套写文件工具，但写文件/Shell/程序执行前须持有本人 in_progress 且 write_scopes 非空的官方团队任务；不挂 tool-jobs、无后台/promote；
 //        根作用域夹具工具（plugin_manager / terminal_send）对 standard 预设可见，对四个受管角色与协调者不可见（窄 deny 生效）
@@ -307,7 +307,7 @@ export function apply(ctx) {
       const JOB_TOOLS = ['job_output', 'job_list', 'job_kill']
       const shellName = process.platform === 'win32' ? 'pwsh' : 'bash'
       const leakedRootTools = toolNames => EXTERNAL_ROOT_TOOLS.filter(name => toolNames.includes(name))
-      // 与既有基线一致：memory_* 来自既有 orch-auto-memory 根行/wrapper，plugin_manager 是探针根夹具（二者非本次新增，不改宿主）。
+      // 与既有基线一致：memory_* 来自既有 orch-auto-memory 补位行直接加载的上游 dsh-auto-memory，plugin_manager 是探针根夹具（二者非本次新增，不改宿主）。
       const ASSISTANT_ALLOWED_TOOLS = [
         'ask_user_question', 'assistant_answer_question', 'assistant_create_coordinator', 'assistant_list_workspaces',
         'memory_delete', 'memory_delete_all', 'memory_list', 'memory_prune', 'memory_read', 'memory_search', 'memory_write',
@@ -557,11 +557,53 @@ export function apply(ctx) {
       const autoMemoryEntries = (() => {
         try {
           const entries = Array.from(ctx.loader.entries())
-          return entries.filter(entry => entry?.options?.name === '@wjj865-code/dsh-orchestrator/auto-memory').map(entry => entry.options?.id ?? '(no id)')
+          return entries.filter(entry => entry?.options?.name === 'dsh-auto-memory').map(entry => entry.options?.id ?? '(no id)')
         } catch (err) {
           return 'error: ' + (err?.message ?? String(err))
         }
       })()
+      const memoryClient = { available: false }
+      let memoryClientError
+      try {
+        let clientModules
+        let graph
+        let memoryRow
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          clientModules = ctx.get('clientModules')
+          if (clientModules && typeof clientModules.graph === 'function') {
+            graph = clientModules.graph()
+            memoryRow = Array.isArray(graph?.entries) ? graph.entries.find(entry => entry?.id === 'dsh-auto-memory') : undefined
+            if (memoryRow !== undefined) break
+          }
+          await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
+        }
+        const graphEntries = Array.isArray(graph?.entries) ? graph.entries : []
+        const batches = Array.isArray(graph?.batches) ? graph.batches : []
+        const memoryBatches = batches.filter(batch => Array.isArray(batch?.entries) && batch.entries.includes('dsh-auto-memory'))
+        const clientPath = memoryRow !== undefined && typeof clientModules?.clientPath === 'function'
+          ? clientModules.clientPath('dsh-auto-memory')
+          : undefined
+        const normalizedClientPath = typeof clientPath === 'string' ? clientPath.split(String.fromCharCode(92)).join('/') : ''
+        memoryClient.available = Boolean(clientModules && typeof clientModules.graph === 'function')
+        memoryClient.entry = memoryRow ?? null
+        memoryClient.graphEntryIds = graphEntries.map(entry => entry?.id).filter(id => typeof id === 'string')
+        memoryClient.batchPhases = memoryBatches.map(batch => batch.phase)
+        memoryClient.initialBatchCoversMemory = memoryBatches.length > 0
+        memoryClient.clientPath = typeof clientPath === 'string' ? clientPath : null
+        memoryClient.upstreamClientPath = normalizedClientPath.toLowerCase().endsWith('/dsh-auto-memory/lib/client.js')
+        if (memoryRow !== undefined && typeof clientModules?.fetchBundle === 'function' && typeof memoryRow.url === 'string') {
+          const response = await clientModules.fetchBundle(new Request(new URL(memoryRow.url, 'http://probe.invalid/').href))
+          const served = response.status === 200 ? await response.text() : ''
+          memoryClient.bundle = {
+            status: response.status,
+            characters: served.length,
+            moduleRegistration: served.includes('id: "dsh-auto-memory"'),
+            sidebarEntryRegistration: served.includes('sidebar.panellist'),
+          }
+        }
+      } catch (err) {
+        memoryClientError = String(err?.stack ?? err)
+      }
       report.checks.coordinator = {
         liveAgent: coord.liveAgent,
         hasWriteOrShell: coordHasWriteOrShell,
@@ -600,13 +642,26 @@ export function apply(ctx) {
       if (missingCoordSkills.length > 0) {
         report.errors.push('missing coordinator skills: ' + missingCoordSkills.join(', '))
       }
-      report.checks.memory = { autoMemoryEntries, memoryTools: report.checks.coordinator.memoryTools }
+      report.checks.memory = { autoMemoryEntries, memoryTools: report.checks.coordinator.memoryTools, client: memoryClient }
       if (!Array.isArray(autoMemoryEntries)) {
-        report.errors.push('cannot inspect loader entries for auto-memory wrapper: ' + autoMemoryEntries)
+        report.errors.push('cannot inspect loader entries for auto-memory: ' + autoMemoryEntries)
       } else if (autoMemoryEntries.length !== 1) {
-        report.errors.push('expected exactly one auto-memory wrapper loader entry, got ' + JSON.stringify(autoMemoryEntries))
+        report.errors.push('expected exactly one upstream dsh-auto-memory loader entry, got ' + JSON.stringify(autoMemoryEntries))
       } else if (autoMemoryEntries[0] !== 'orch-auto-memory') {
-        report.errors.push('auto-memory wrapper should come from orch-auto-memory, got ' + JSON.stringify(autoMemoryEntries))
+        report.errors.push('auto-memory placement row should have id orch-auto-memory, got ' + JSON.stringify(autoMemoryEntries))
+      }
+      if (memoryClientError !== undefined) {
+        report.errors.push('cannot verify upstream memory UI client in client module graph: ' + memoryClientError)
+      } else if (!memoryClient.available) {
+        report.errors.push('ctx.clientModules graph is unavailable; cannot verify upstream memory UI client')
+      } else {
+        if (memoryClient.entry === null) report.errors.push('upstream dsh-auto-memory UI client missing from client module graph: ' + JSON.stringify(memoryClient.graphEntryIds))
+        if (!memoryClient.initialBatchCoversMemory) report.errors.push('upstream dsh-auto-memory UI client is not covered by any initial client batch')
+        if (!memoryClient.upstreamClientPath) report.errors.push('dsh-auto-memory client graph row does not resolve to upstream lib/client.js: ' + JSON.stringify(memoryClient.clientPath))
+        if (memoryClient.bundle?.status !== 200) report.errors.push('upstream dsh-auto-memory UI client bundle was not served: ' + JSON.stringify(memoryClient.bundle ?? null))
+        else if (!memoryClient.bundle.moduleRegistration || !memoryClient.bundle.sidebarEntryRegistration) {
+          report.errors.push('served dsh-auto-memory UI bundle lacks module registration or sidebar memory entry: ' + JSON.stringify(memoryClient.bundle))
+        }
       }
       if (missingMemoryTools.length > 0) {
         report.errors.push('coordinator missing memory tools: ' + missingMemoryTools.join(', '))
@@ -1511,7 +1566,7 @@ export function apply(ctx) {
   if (!PTC_ROOT) {
     const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
     assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
-    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离、写任务门禁（拒绝/放行/advisory）与受保护分支/证据后检全部真机通过。')
+      console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、workspace_active_branches、自动记忆上游 UI client 进入真实模块图与侧栏入口、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离、写任务门禁（拒绝/放行/advisory）与受保护分支/证据后检全部真机通过。')
   } else {
     console.log('[probe-dsh-bundle] PASS (ptc-root overlay): 单次装卸、六受限预设（含零工具哨兵）靠本地 native 根屏蔽 PTC run_code 且保留预期工具面、executor 继承 unscoped PTC 的 run_code 并实际调用只读/写绑定、内置 ptc 正控制全部真机通过。')
   }

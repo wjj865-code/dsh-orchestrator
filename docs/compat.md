@@ -57,7 +57,7 @@ pnpm run probe       # 真机 E2E：工具面/导航/主仓拒绝 → 临时全�
 | `sessionController`、`workspaceRegistry` | 助理建会话/投递、指挥舱 | 对应模块 `inject` 硬依赖，不激活 |
 | `permissionPresets`、`agents`、`workingDirectory`、`workspaceRegistry`、`loader` | 完整权限、父会话反查、目录投影、工作区解析、记忆探测 | 运行时 `ctx.get` 可选：`permissionPresets`/`workingDirectory`/`workspaceRegistry`/`loader` 缺失按模块 warn/降级；`agents` 对哨兵/心跳/看门狗缺失仍只 warn/降级，对 `assistant_create_coordinator` 的派发并发则是硬前提——运行时只读 `agents.list()`/`get()` 与 `Agent.status`、`session.header.origin`，服务或方法缺失、调用抛错、返回畸形一律 fail-closed 拒绝新建与唤醒空闲/冷复用，不退回无限制或账本计数，也不取消已有任务；现有其他路径的降级不变 |
 | `subagents.startActivation`、`sessionQuery.readSession`、`agentPresets.presetForSession`、`configEditor` | 哨兵直启零工具子代理、读取原始会话日志、心跳与哨兵校验精确 live/当前 preset；旧配置迁移 | 运行时 `ctx.get` 可选；哨兵缺任一项 warn 一次并降级跳过，不调用模型；心跳只需后两项与 `agents.get`，缺失同样 warn 一次并跳过；`configEditor` 缺失或 `editRow` 失败只 warn、兼容回落继续生效不写盘；不抛错、不冷恢复、不写任务状态。当前硬验证基线为 0.3.0-rc.2，0.2.x 不做保证 |
-| `dsh-auto-memory`（普通依赖包） | 跨会话记忆工具 | 随包 `dependencies` 安装；宿主已有行时跳过本插件补位行；模块缺失时补位行 disabled、状态卡提示；任一记忆工具与本行激活时已注册的同名全局工具冲突时回滚已注册工具并跳过整个插件安装 |
+| `dsh-auto-memory`（普通依赖包） | 跨会话记忆工具与上游侧栏记忆入口 | 随包 `dependencies` 安装；`orch-auto-memory` 补位行直接加载上游整包，上游 `apply` 与上游 web client 同源；已有上游行或旧包装行时让位；模块缺失时补位行 disabled、状态卡提示；默认路径不提供 #36 整插件回滚（同名工具冲突按上游原生行为处理），原回滚只保留在显式引用的 `./auto-memory` 薄包装 |
 | 官方插件（subagent、agent-team、worktree、skill、fs、shell、web、compaction） | 工具与能力 | 由 `cordis.patch.yml` 随包声明或条件补位（`agent-team` 仅按 id 覆盖宿主行 config）；宿主版本不符时按各自规则禁用，本插件没有第二套实现 |
 
 完整机制、降级路径与事件契约见 [DSH-BUILTINS](DSH-BUILTINS.md)。升级 DSH 后先跑 `pnpm run probe`，失败优先怀疑平台契约漂移。
