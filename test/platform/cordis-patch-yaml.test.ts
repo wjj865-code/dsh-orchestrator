@@ -473,13 +473,14 @@ test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader �
   }
 })
 
-test('自动记忆插入行经本包包装入口加载上游：已有实例或模块不可解析时跳过（缺失不致命）', () => {
+test('自动记忆补位行直接加载上游整包：自有行不误禁用，已有上游或旧包装行、模块不可解析时跳过（缺失不致命）', () => {
   const rows = rowsWhereId('orch-auto-memory')
   assert.equal(rows.length, 1, '必须且只有一行 orch-auto-memory')
   const row = rows[0] as YamlRow
+  assert.equal(keyOf(row.text)?.value, 'orch-auto-memory')
   const nameRow = childOf(row, 'name')
   assert.ok(nameRow !== undefined, 'orch-auto-memory 缺少 name')
-  assert.equal(nameRow.text, "name: '@wjj865-code/dsh-orchestrator/auto-memory'")
+  assert.equal(nameRow.text, 'name: dsh-auto-memory', '默认行必须由上游整包同时提供 server apply 与 web client')
   const expr = jsScalarOf(row, 'disabled')
   const baseUrl = new URL('../../package.json', import.meta.url).href
   const disabledFor = (items: Array<{ id: string; name: string }>, resolutionBase: string): boolean =>
@@ -488,16 +489,16 @@ test('自动记忆插入行经本包包装入口加载上游：已有实例或�
       baseUrl: resolutionBase,
       process,
     }, { disabled: expr }) as { disabled: unknown }).disabled)
-  const wrapper = { id: 'orch-auto-memory', name: '@wjj865-code/dsh-orchestrator/auto-memory' }
+  const self = { id: 'orch-auto-memory', name: 'dsh-auto-memory' }
   assert.equal(disabledFor([], baseUrl), false, '模块可解析且无其他行时启用')
-  assert.equal(disabledFor([wrapper], baseUrl), false, '只有本行自己时启用')
-  assert.equal(disabledFor([{ id: 'upstream', name: 'dsh-auto-memory' }], baseUrl), true, '已有上游实例时跳过本行')
+  assert.equal(disabledFor([self], baseUrl), false, '只有本行自己时启用，id 排除不得把本行当成宿主行')
+  assert.equal(disabledFor([{ id: 'auto-memory', name: 'dsh-auto-memory' }], baseUrl), true, 'profile 已有上游 dsh-auto-memory 行时跳过本行')
   assert.equal(disabledFor([{ id: 'other-wrapper', name: '@wjj865-code/dsh-orchestrator/auto-memory' }], baseUrl), true, '已有本包装另一行时跳过本行')
   const unresolvableDir = tempDir('orch-auto-memory-resolve-')
   try {
     const unresolvableBase = pathToFileURL(join(unresolvableDir, 'cordis.patch.yml')).href
     assert.equal(disabledFor([], unresolvableBase), true, '模块不可解析时禁用本行')
-    assert.equal(disabledFor([wrapper], unresolvableBase), true, '仅自身行也不能绕过模块可解析检查')
+    assert.equal(disabledFor([self], unresolvableBase), true, '仅自身行也不能绕过模块可解析检查')
   } finally {
     rmSync(unresolvableDir, { recursive: true, force: true })
   }

@@ -43,7 +43,7 @@ dsh-orchestrator-bundle (cordis:group)
 ├─ orchestrator              package root，即 src/index.ts（内核入口：写域后检/状态卡/门禁/看门狗/派发并发）
 ├─ orch-sentinel-runtime     独立轻量哨兵插件：src/sentinel-plugin.ts（自有 14 键 Config 与运行时生命周期）
 ├─ orch-worktree-service     官方 worktree 服务（宿主已有同名行时 disabled），目录 .agents/worktrees
-├─ orch-auto-memory          自动记忆（宿主已有行或模块不可解析时 disabled）
+├─ orch-auto-memory          自动记忆补位（直接加载上游整包 dsh-auto-memory；已有行或模块不可解析时 disabled）
 ├─ orch-cabin                指挥舱工作区：启动时建目录并登记
 ├─ orch-assistant            静态预设（主会话助理）
 ├─ orch-coordinator          静态预设
@@ -54,7 +54,7 @@ dsh-orchestrator-bundle (cordis:group)
 └─ orch-sentinel             静态预设（独立零工具审视者，默认关闭）
 ```
 
-顶层另有一行 `agent-team`，把官方 Team 板的 `defaultEnabled` 打开。整个 group 只安装/卸载一次；不要对共享宿主服务（`tools` / `agents` / `subagents` / `systemPrompt` / `worktrees`）加 `isolate`。worktree 与 auto-memory 两行带条件 `disabled`：用户已装/已挂时跳过补位，没装时由本插件补上（见[官方依赖的加载与降级](#官方依赖的加载与降级)）。
+顶层另有一行 `agent-team`，把官方 Team 板的 `defaultEnabled` 打开。整个 group 只安装/卸载一次；不要对共享宿主服务（`tools` / `agents` / `subagents` / `systemPrompt` / `worktrees`）加 `isolate`。worktree 与 auto-memory 两行带条件 `disabled`：用户已装/已挂时跳过补位，没装时由本插件补上。auto-memory 补位行直接加载上游整包，使上游 `apply` 与上游 web client 由同一活跃 Loader 行提供（见[官方依赖的加载与降级](#官方依赖的加载与降级)）。
 
 ## 助理会话
 `orch-assistant` 是主会话，不参与编排状态卡。它有三个自有工具（`assistant_list_workspaces`、`assistant_create_coordinator` 与提问回传 `assistant_answer_question`，见下文「子会话提问转发」），另有官方只读技能工具 `skill`；根作用域继承的既有工具（`workspace_active_branches`、`orch-auto-memory` 的 `memory_*` 与探针根夹具 `plugin_manager`，真实宿主的其他管理工具取决于组合）也可见，因此不称“零写工具”，但无 `read`/`glob`/`grep`/`write`/`edit`/`apply_patch`/`bash`/`pwsh`/终端等文件或 Shell 工具：
@@ -102,7 +102,7 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/progress-watch.ts` | 进度心跳纯逻辑：确认进展/成功对外汇报/运行迹象提取、阶段与卡点判定、冷却上限、四字段提醒/报告/可选源提示 | `sentinel-state`（无 IO） |
 | `src/sentinel-surface.ts` | `orch-sentinel` 预设内的空工具面：在预设 scope 执行 `tools.restrict({ allow: [] })`，不注册自有工具 | 预设 scope `tools` |
 | `src/agents.ts` | 宿主 `agents` 服务与 `subagent/*` 载荷的通用反查（`agentById` / `parentSessionIdOf`） | 无（duck-typing） |
-| `src/auto-memory.ts` / `src/auto-memory-plugin.ts` | 记忆加载探测与薄包装入口：同名工具冲突时回滚已注册工具并跳过整个插件安装 | `dsh-auto-memory`、`loader`（可选）、`node:module` |
+| `src/auto-memory.ts` / `src/auto-memory-plugin.ts` | 记忆加载探测；`./auto-memory` 是显式备用薄包装（不再由默认 bundle 行加载），仅显式引用者在同名工具冲突时回滚已注册工具并跳过整个插件安装 | `dsh-auto-memory`、`loader`（可选）、`node:module` |
 
 内核不注册任何 `task_*`、不写 SQLite、不维护队列、不监听 `agent/steer`；派发并发的瞬时 token 只覆盖 `assistant_create_coordinator` 的启动窗口，不是持久账本或调度器。模块边界：`state` 是 zod 边界与原子读写；`guards` 用 Git 子进程取前后快照、提交证据/违规并接线两条工具 Hook；`watchdog` / `prompt` 是事件或每步接线；`assistant` / `worktree` / `cabin` 负责异步会话、git 与宿主服务调用。除 `orch_mode` 与后检的 fail-closed 结果外，失败只 `warn`，不阻断宿主工具链。
 
@@ -218,6 +218,6 @@ dsh-orchestrator-bundle (cordis:group)
 
 ## 官方依赖的加载与降级
 
-- 共享宿主服务在根作用域补位，不加 `isolate`；用户已装同名插件时跳过本插件的行：`orch-worktree-service` 用 `ctx.loader.entries()` 在组合阶段判断（不能查 `ctx.get('worktrees')`：同级行并发激活，服务可能尚未注册）；`orch-auto-memory` 用「已有行跳过 + `createRequire(baseUrl)` 可解析才启用」，缺失时本插件照常加载，只在状态卡提示记忆未启用（`src/auto-memory.ts`）。`orch-auto-memory` 激活时若发现任一记忆工具已被其他插件注册，薄包装入口会回滚本次已注册工具并跳过整个插件（零工具、零面板路由、零监听），不做逐工具降级（`src/auto-memory-plugin.ts`）。
+- 共享宿主服务在根作用域补位，不加 `isolate`；用户已装同名插件时跳过本插件的行：`orch-worktree-service` 用 `ctx.loader.entries()` 在组合阶段判断（不能查 `ctx.get('worktrees')`：同级行并发激活，服务可能尚未注册）；`orch-auto-memory` 用「已有上游 `dsh-auto-memory` 行或旧包装入口行跳过 + `createRequire(baseUrl)` 可解析才启用」，缺失时本插件照常加载，只在状态卡提示记忆未启用（`src/auto-memory.ts`）。补位行的 `name` 是上游整包 `dsh-auto-memory`：上游 `apply` 注册记忆工具，同时宿主 client-modules 按活跃行的包身份把上游 `dsh.client` 纳入浏览器模块图；`src/auto-memory-plugin.ts` 与 `./auto-memory` 导出只作显式备用，保留 #36 的同名冲突回滚，默认路径不走薄包装。
 - 硬依赖进 `inject`（根 `tools` / `systemPrompt`；独立哨兵插件 `inject: []`，不把可选服务写成硬依赖；助理 `tools` / `sessionController` / `workspaceRegistry`；指挥舱 `workspaceRegistry`；agent-team 等官方预设）；可选增强走 `ctx.get`：`agents`、`workingDirectory`、`permissionPresets`、`workspaceRegistry`（`workspace_active_branches` 按 id 查询时可选）、哨兵运行时的 `subagents`/`sessionQuery`/`agentPresets`、迁移用的 `configEditor`；`loader` 缺失或失败按模块降级/报错，但插件不崩。
 - `!!js` 求值、重复 service、预设内 `isolate`、手动排障与测试覆盖见 [DSH-BUILTINS 的依赖与加载](DSH-BUILTINS.md#依赖与加载)。
