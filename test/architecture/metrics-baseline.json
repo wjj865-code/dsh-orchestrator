@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 27,
-    "totalLines": 4932,
-    "codeLines": 4336,
-    "commentLines": 167,
-    "blankLines": 429,
-    "astStatements": 3763
+    "totalLines": 4966,
+    "codeLines": 4366,
+    "commentLines": 169,
+    "blankLines": 431,
+    "astStatements": 3795
   },
   "type": {
     "asExpressions": 55,
     "asConst": 11,
     "questionTokens": 331,
     "conditionalExpressions": 220,
-    "catchClauses": 98,
+    "catchClauses": 99,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 3,
@@ -240,8 +240,8 @@
     }
   ],
   "assertions": {
-    "raw": 2417,
-    "adjusted": 2408,
+    "raw": 2499,
+    "adjusted": 2490,
     "implementationLock": 0,
     "duplicateScenario": 9,
     "rewriteRemoved": 95,
@@ -249,11 +249,11 @@
     "skipped": 0
   },
   "tests": {
-    "files": 37,
-    "lines": 9367
+    "files": 38,
+    "lines": 9628
   },
   "docs": {
     "files": 11,
-    "lines": 1200
+    "lines": 1203
   }
 }
