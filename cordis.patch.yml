@@ -72,6 +72,11 @@
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
                 disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
+              # 主会话助理只读技能正文：官方技能发现 + 按名加载 skill；不挂 tool-fs（无 read/写/Shell）。
+              - id: skill-filesystem
+                name: '@deepseek-ai/dsh-skill-filesystem'
+              - id: tool-skill
+                name: '@deepseek-ai/dsh-tool-skill'
               - id: tool-ask-user
                 name: '@deepseek-ai/dsh-tool-ask-user'
               - id: assistant
@@ -233,6 +238,8 @@
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
                 disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
+              - id: tool-ask-user
+                name: '@deepseek-ai/dsh-tool-ask-user'
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
@@ -325,6 +332,8 @@
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
                 disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
+              - id: tool-ask-user
+                name: '@deepseek-ai/dsh-tool-ask-user'
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
@@ -404,6 +413,8 @@
               - id: time-context
                 name: '@deepseek-ai/dsh-time-context'
               # 有意不挂 tool-registry-native：继承宿主根，native 默认保留直接写/Shell，外层 PTC 根时保留 run_code 程序绑定。
+              - id: tool-ask-user
+                name: '@deepseek-ai/dsh-tool-ask-user'
               - id: tool-bash
                 name: '@deepseek-ai/dsh-tool-bash'
                 disabled: !!js process.platform === 'win32'
@@ -494,6 +505,8 @@
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
                 disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
+              - id: tool-ask-user
+                name: '@deepseek-ai/dsh-tool-ask-user'
               - id: tool-fs
                 name: '@deepseek-ai/dsh-tool-fs'
                 config:
