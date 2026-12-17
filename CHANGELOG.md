@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.0（2026-12-18）—— 主会话提问转发与助理只读技能
+
+**一句话**：在 v2.2.1 基础上，为主会话助理派发链（协调者及探索者/计划者/执行者/验收者等后代）的 `ask_user_question` 增加最外层拦截、投递到源助理并经 `assistant_answer_question` 回传真实回答，同时给主助理预设开放官方只读技能正文加载；向后兼容的新功能，按 SemVer 从 2.2.1 升至 2.3.0。
+
+**改了什么**：
+
+- **提问转发与回答回流（新增 `src/question-forward.ts`，不加入 package exports）**：`src/index.ts` 先于写域守卫安装最外层 `tools/execute`，仅对归属主会话助理派发链的 `ask_user_question` 短路（不调用 `next()`、不进入宿主本地提问/`DELEGATED_CALLER`、不取受管根锁）；归属优先读进程内待确认边、再读派发账本最新直接边，仅 `origin:'subagent'` 时沿宿主 `parentSession` 逐层上溯（live `agents.get` 或 `sessionQuery.readSession`），`side`/`rewind`/手工根/无账本/坏账本/主助理自身原样走宿主原生路径。通知含标题/正文/全部选项及说明/多选/来源 preset 与会话 id/`question_id`，标注不是用户指令、回答或授权。
+- **投递与回传校验**：投递优先 live `agent.steer`（保留 `orchestrator-question-forward` 自定义 source）→ `sessionController.resolveAgent` 冷恢复后 `steer` → 仅 resolve 不可用/报错才退回 `controller.prompt(mode:'steer')`；`assistant_answer_question({question_id, answers})` 仅源助理可整批结算，逐题按 pending 原题 `options`/`multiSelect` 与宿主 Web 提交语义校验（标签归属并接受推荐后缀被原生剥离的值、去重、无 `options` 禁非空 `selected`、单选 ≤1、单选 `custom` 与 `selected` 互斥、多选 `custom` 可补充、`custom` 去空白后非空），任一无效整批拒绝并保留 pending；`selected:[]` 无 `custom` 表示跳过，插件不伪造答案。超时默认 30 分钟，投递失败/`AbortSignal`/主会话销毁/插件卸载均清 pending 并返回 `isError` 的未回答安全失败。
+- **预设与权限面**：`orch-assistant` 增官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录只读正文；不挂 `tool-fs`、无任意文件读/写/Shell 工具）；`orch-explorer`/`orch-planner`/`orch-executor`/`orch-verifier` 各补挂一条官方 `tool-ask-user`（用户手工根也可原生提问）；既有 deny 锚点不变。如实记录助理根作用域继承的既有 `memory_*`（含写/删）与探针根夹具 `plugin_manager` 非本次新增，文档与 probe 改为完整允许清单口径。
+- **账本/清理**：`assistant_create_coordinator` 在 prompt 前登记进程内待确认边（失败回滚到先前边、成功保留），成功后才追加既有账本，不改水位算法；移除无消费者的 `targetPreset`，`dispatch-ledger.ts` 保持原格式。超时/取消中止投递信号；宿主 `controller.prompt` 跨过入口检查后的迟到入箱残余已在 LIMITATIONS 说明。
+- **测试/文档/探针**：新增 `test/kernel/ask-user-forward.test.ts`（23 个行为用例，真实 Cordis `ToolsService` + 真实内核/助理入口），更新 cordis 结构、metrics 基线与真机 probe（助理完整允许清单、四受管角色新增 `ask_user_question`）；README、ARCHITECTURE、TOOLS、DSH-BUILTINS、testing、DEVELOPMENT-STANDARDS、LIMITATIONS 同步。
+
+**兼容影响**：向后兼容的新功能；账本旧行继续可读、水位语义不变。四个受管角色与用户手工开的这些根会话现在也可见原生 `ask_user_question`；只有主会话助理派发链被转发，其余沿用宿主原生或 `DELEGATED_CALLER`。助理仍不能读写项目文件或跑 Shell；`memory_*`/`plugin_manager` 为既有根继承能力。待答只在进程内存、不跨重启，不兼容 timed 模式。无新增配置键、依赖或宿主改动。
+
+**验证**：本地 `pnpm run typecheck`、`pnpm test`（400 pass / 0 fail，含 pretest 全链）、`pnpm run check:version`（2.3.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`）均实际通过；发布经 `release.yml` 的 `npm publish --provenance` 与 GitHub Release 双资产核验。
+
 ## 2.2.1（2026-12-17）—— 路线图新增工程目录结构 M4 条目
 
 **一句话**：在已发布 v2.2.0（哨兵/心跳拆为独立轻量插件与旧配置兼容迁移）基础上，仅更新路线图文档：新增独立里程碑 M4「按领域整理工程目录结构」的排期与验收标准；纯文档补丁，不涉及源码、运行时行为、配置、依赖或构建产物，按 SemVer 顺延 patch 2.2.0→2.2.1。

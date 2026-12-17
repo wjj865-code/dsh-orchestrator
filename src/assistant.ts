@@ -10,6 +10,7 @@ import type { GuardExecution } from './guards.ts'
 import { renderReportInstruction } from './communication.ts'
 import { admitDispatch } from './dispatch-limit.ts'
 import { recordDispatchBinding } from './dispatch-ledger.ts'
+import { ensureQuestionForwarder } from './question-forward.ts'
 
 export const name = 'dsh-orchestrator-assistant'
 export const inject = ['tools', 'sessionController', 'workspaceRegistry']
@@ -115,6 +116,29 @@ const createParameters: Record<string, unknown> = {
     },
   },
   required: ['task'],
+  additionalProperties: false,
+}
+
+const answerParameters: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    question_id: { type: 'string', description: '主会话收到的子会话提问通知里的 question_id（原调用挂起的那个问题）' },
+    answers: {
+      type: 'array',
+      description: '用户对原题的真实回答：每个原问题 id 恰好一项，selected 是用户选中的选项 label（可多选），custom 是用户的自定义输入；用户跳过某题时 selected 为 [] 且不带 custom，不要替用户编造答案',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: '原问题 id' },
+          selected: { type: 'array', items: { type: 'string' }, description: '用户选中的选项 label 列表' },
+          custom: { type: 'string', description: '用户的自定义回答（可选）' },
+        },
+        required: ['id', 'selected'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['question_id', 'answers'],
   additionalProperties: false,
 }
 
@@ -296,13 +320,21 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     }
     const admission = admitDispatch(ctx, assistantSessionId, args.reuse_session_id)
     if (!admission.ok) return admission.message
+    const track = ensureQuestionForwarder(ctx).trackDispatch(assistantSessionId, args.reuse_session_id)
     let outcome: ReuseOutcome
     try {
       outcome = await reuseSession(controller, assistantSessionId, args.reuse_session_id, args.task, signal)
+    } catch (error) {
+      track.rollback()
+      throw error
     } finally {
       admission.release()
     }
-    if (!outcome.ok) return outcome.text
+    if (!outcome.ok) {
+      track.rollback()
+      return outcome.text
+    }
+    track.commit()
     await recordDispatchSafely(ctx, assistantSessionId, args.reuse_session_id)
     return outcome.text
   }
@@ -319,6 +351,8 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
   if (!admission.ok) return admission.message
   let sessionId: SessionId
   let result: string
+  let track: { commit(): void; rollback(): void } | undefined
+  let committed = false
   try {
     try {
       const created = await controller.create({ workspaceId: selected.id, agentPreset })
@@ -330,6 +364,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     } catch (error) {
       return `创建会话失败：${error instanceof Error ? error.message : String(error)}`
     }
+    track = ensureQuestionForwarder(ctx).trackDispatch(assistantSessionId, sessionId)
     const permissionError = await grantFullAccess(ctx, sessionId)
     if (args.title !== undefined && typeof controller.rename === 'function') {
       try {
@@ -354,7 +389,10 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
       ...(args.title === undefined ? {} : { title: args.title }),
       reused: false,
     })
+    track.commit()
+    committed = true
   } finally {
+    if (!committed) track?.rollback()
     admission.release()
   }
   await recordDispatchSafely(ctx, assistantSessionId, sessionId)
@@ -362,6 +400,7 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
 }
 
 export function apply(ctx: Context): void {
+  const forwarder = ensureQuestionForwarder(ctx)
   ctx.tools.register({
     name: 'assistant_list_workspaces',
     description: '列出宿主已登记的工作区（id、标题、路径）。用户任务需要落到某个项目时先调用它，再根据标题与路径判断工作区；列表不足以判断就问用户，不要猜。',
@@ -384,6 +423,18 @@ export function apply(ctx: Context): void {
       } catch (error) {
         return `assistant_create_coordinator 失败：${error instanceof Error ? error.message : String(error)}`
       }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'assistant_answer_question',
+    description: '把用户对子会话提问的真实回答回传并结算原 ask_user_question 调用。仅当你已用 ask_user_question 向用户确认了通知里的原题后才能调用；answers 必须覆盖每个原问题且每问恰一项，selected/custom 原样保留用户真实选择（selected:[] 且无 custom 表示用户跳过）。未知/过期/非本会话的问题不会结算；参数畸形不会部分结算，可修正后重试。',
+    parameters: answerParameters,
+    output: textOutput,
+    async execute(rawArgs, exec): Promise<string> {
+      const assistantSessionId = stringOf(exec?.agent?.id)
+      if (assistantSessionId === undefined) return '无法定位当前助理会话，未提交任何回答。'
+      return forwarder.settleAnswer(assistantSessionId, rawArgs)
     },
   })
 }

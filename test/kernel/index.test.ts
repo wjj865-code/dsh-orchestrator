@@ -168,7 +168,7 @@ test('入口契约：根只注册 orch_mode、workspace_active_branches、状态
   assert.equal(f.handlers.has('subagent/start'), true)
   assert.equal(f.handlers.has('subagent/end'), true)
   assert.equal(f.handlers.has('loader/volatile-update'), false, '根不再为哨兵监听热更新')
-  assert.equal(f.cleanups.length, 2, '派发并发绑定 + 看门狗清理')
+  assert.equal(f.cleanups.length, 3, '派发并发绑定 + 提问转发清理 + 看门狗清理')
   assert.deepEqual(f.warnings, [])
 })
 
@@ -191,7 +191,7 @@ test('根不再解析哨兵/心跳键：旧行遗留的 14 键不创建运行时
   apply(asContext(f.ctx), {
     protectDefaultBranch: true, sentinel: true, sentinelIntervalMinutes: -1, progressHeartbeat: true, progressHeartbeatMinutes: 0,
   })
-  assert.equal(f.cleanups.length, 2, '派发并发绑定 + 看门狗')
+  assert.equal(f.cleanups.length, 3, '派发并发绑定 + 提问转发清理 + 看门狗')
   assert.deepEqual(f.warnings, [])
   assert.equal(f.handlers.has('loader/volatile-update'), false)
 })
@@ -286,7 +286,7 @@ test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期�
   const f = setup()
   apply(asContext(f.ctx), { idleWatchdog: false, progressHeartbeat: false })
   assert.equal(f.handlers.has('subagent/start'), true)
-  assert.equal(f.cleanups.length, 2, '派发并发绑定 + 看门狗')
+  assert.equal(f.cleanups.length, 3, '派发并发绑定 + 提问转发清理 + 看门狗')
   assert.deepEqual(f.warnings, [])
 })
 

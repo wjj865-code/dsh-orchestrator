@@ -11,6 +11,7 @@ import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, evidenceGate, isManagedPreset, presetOf,
 } from './guards.ts'
 import { registerPrompt } from './prompt.ts'
+import { installQuestionForward } from './question-forward.ts'
 import {
   defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
 } from './state.ts'
@@ -167,6 +168,8 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，写任务门禁与受保护分支后检未注册（受管子代理的工具调用不会被拦截）')
   } else {
+    // 提问转发必须在写域守卫之前安装，命中时直接短路，不取受管根锁、不做 Git 快照。
+    installQuestionForward(ctx)
     createWriteGuard(ctx, { protectDefaultBranch: () => getConfig().protectDefaultBranch })
   }
   const memoryMissing = !autoMemoryLoaded(ctx)
