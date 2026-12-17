@@ -32,7 +32,7 @@ sequenceDiagram
 
 - **会话创建时选 preset**：preset 决定 agent 的 persona、工具面与 Hook 作用域；一个 preset revision 只挂载一次、由同 preset 的 agent 共享，修改定义只影响之后新建的 agent。
 - **子代理 = 新 session + 选定 preset**：独立上下文、独立 session 日志，结果由 runtime 自动回投父代理；`send_message` 是续派/协调，不是取结果。
-- **worktree 改的是 workingDirectory**：`enter_worktree` 经 `workingDirectory.set` 追加会话的 `workspace-root/change` 事件并注入 `working-directory` 通知（投影随之更新），不改 `session.header.cwd`；父进入 worktree 后新 spawn 的子代理继承父**当前** workingDirectory。因此 worktree-first 默认由协调者先进入一次，同一任务图的子代理继承同一 W 常规无需再 enter/exit；executor 仍保留 worktree 工具以支持助理直派时自行进入/切换（不被导航守卫硬禁）。状态卡/后检/状态文件都按 `workingDirectory` 投影定位当前检出根。
+- **worktree 改的是 workingDirectory**：`enter_worktree` 经 `workingDirectory.set` 追加会话的 `workspace-root/change` 事件并注入 `working-directory` 通知（投影随之更新），不改 `session.header.cwd`；父进入 worktree 后新 spawn 的子代理继承父**当前** workingDirectory。因此 worktree-first 默认由协调者先进入一次，同一任务图的子代理继承同一 W 常规无需再 enter/exit；executor 仍保留 worktree 工具以支持助理直派时自行进入/切换（不被导航守卫硬禁）。状态卡/写后快照/状态文件都按 `workingDirectory` 投影定位当前检出根。
 - **Hook 分强弱**：`tools.restrict` 只隐藏工具；`tools.guard` 只能拒绝且同步；`tools/pre-execute` 等 waterfall 可 allow/deny/ask/cancel 或等待，只有 `tools/post-execute`（结果）与 `agent/pre-step`（步进消息）能改写对应数据，且不拥有决定时必须 `return next()`；`tools/result`、`subagent/*`、`worktree/cleanup` 只观察。
 
 ## 预设（Agent Preset）与工具作用域
@@ -70,16 +70,17 @@ sequenceDiagram
 | 想做什么 | 用哪个 | 说明 |
 |---|---|---|
 | 按角色隐藏工具 | 预设挂载面 + `ctx.tools.restrict({ deny })` | 预设 scope 内调用，过滤该 preset 下 Agent 的全部可见工具（含同预设其它行注册的）；返回 disposer；不要用 allow 抄全平台工具名 |
-| 同步、单调的前置拒绝 | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件现在不用它（写域改为执行后后检） |
+| 同步、单调的前置拒绝 | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件不用它，改用异步 waterfall `tools/pre-execute` 以便即时读官方投影 |
 | 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；不适合做本插件的同步硬拦 |
 | 只观察最终结果 | `tools/result` | emit 只读，不能阻断；本插件已不订阅（证据/失效在 `tools/execute` 后自行提交） |
-| 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
+| 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把受保护分支违规/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
+| 写前拒绝工具且可异步读宿主投影 | `tools/pre-execute` | waterfall `(exec,next)→PreToolDecision`；在 guards、审批与 `tools/execute` 之前执行；本插件用它做写任务门禁：仅 `WRITABLE_PRESETS`（当前仅 `orch-executor`）的非放行工具在无合格官方 Team 任务时返回 `{kind:'deny',reason,info}`（`ORCH_TASK_REQUIRED`），工具体不执行；只读工具、`team_task_*`、`orch_mode`、worktree、协作等非写控制工具与其它预设 `next()` |
 | 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`） |
 | 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算整份 runtime context；宿主只在首次非空或整份快照相对上次保留值变化时追加一条 runtime-context 用户消息，整份内容不变不重复发送；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
 
-本插件实际组合：`tools/execute` 包住 `next()`，before 快照失败直接返回失败结果；after 快照后提交证据/违规，并把要 block 的反馈记在 `WeakMap<ToolExecution, Receipt>`；`tools/post-execute` 取回执返回 `{ kind: 'block', feedback, info }`。前检替代品 `ctx.tools.guard` 不再用于写域。
+本插件实际组合：`tools/pre-execute` 对写任务门禁在被拒时直接返回 `deny`（不执行工具体、不写状态）；`tools/execute` 最前层做程序工具守卫，之后包住受管 `next()`，before 快照失败直接返回失败结果；after 快照后提交证据与受保护分支违规，并把要 block 的反馈记在 `WeakMap<ToolExecution, Receipt>`；`tools/post-execute` 取回执返回 `{ kind: 'block', feedback, info }`。`ctx.tools.guard` 未使用。
 
 取工作目录用 `ctx.get('workingDirectory').get(session)`（投影），不要用 `session.header.cwd`：后者是会话创建时的原始项目，`enter_worktree` 不会改它（见下）。
 
@@ -145,7 +146,7 @@ sequenceDiagram
 
 - **路径与名字**：新建在 `<当前 checkout 根>/<directory>/<name>`；`name` 同时是新分支名与相对目录。`create` 做相对路径校验（允许 `/`，如 `fix/login-retry`；拒绝 `\`、`:`、空段、`.`/`..`、以 `-` 开头）加 `git check-ref-format refs/heads/<name>`，空串不算省略，不合法报 `WORKTREE_INVALID_ARGUMENT`；`enter` 只做相对路径加「在当前 pool 内且已登记」检查，不跑分支名校验。pool 首次创建时写入内容为 `*` 的 `.gitignore`（之后该目录下的未跟踪文件不算「不干净」）。官方工具描述建议用连字符名（`fix-login-retry`），但本仓库 `<type>/<slug>` 在 0.3.0 上可用。
 - **工具**（`@deepseek-ai/dsh-experimental-tool-worktree`；`src/index.ts:44-85`）：`enter_worktree({ name?, from? })` → `{ path, branch?, baseCommit?, repositoryRoot, created }`。仅给 `name`：先 `worktrees.enter({ name })`，`WORKTREE_NOT_FOUND` 时回退 `create({ name })`（`created: true`）；给了 `from` 或没给 `name`：直接 `create({ name?, from })`（同名已存在则失败，**不会**自动 enter 旧 worktree）。`exit_worktree({})` → `{ path, branch?, baseCommit?, repositoryRoot }`。`from` 在 `0.3.0-rc.1`、`0.3.0-rc.2` 以及 `0.2.2-rc.5` 的 `create_worktree({ name, from })` 中都存在（npm 包核对；0.2.x 无 `exit_worktree`）。工具没有暴露 `fetch`。工具行挂在 `orch-coordinator` 与 `orch-executor` 两个预设（默认流程协调者先进入；执行者保留工具有助于直派自行进入/切换，常规继承 W 无需再进）。本插件不直接调 `ctx.worktrees`：`workspace_active_branches` 只跑 `git` 只读查询，默认由协调者先调官方工具一次（无锁）。
-- **对会话/子代理的影响**：`enter_worktree` / `exit_worktree` 只经 `workingDirectory.set` 改当前会话的目录投影（追加 durable `workspace-root/change` + 注入 `working-directory` 通知），`session.header.cwd` 不变；之后 spawn 的子代理继承父当前 workingDirectory（见 Subagent 节）；已派出的子代理不受影响。写域后检以 `workingDirectory.get(session)` 取当前检出根，`findStateRoot` 就是该 W 根（不再回主仓共享）；状态卡同样按投影定位。任何角色 enter/create 前与 W 内写动作前幂等 ensure 全局 ignore（`.agents/`、`.dsh-orch/`，不改 git 配置键，失败拒绝、不退回本地 `.gitignore`）。导航守卫在 `tools/execute` 只限制协调者：二次 enter/create 与活动编排期间 exit 拒绝（complete/cancel 后可退），不 blanket 拒绝受管子代理，直派执行者可用自己的工具进入/退出。worktree 内 `git add` / `git commit` 会写共享 git 目录，官方靠 `sandbox-policy-git` 的 linked-worktree grant 放行（Windows 进程忽略该 grant，需要完整权限）。
+- **对会话/子代理的影响**：`enter_worktree` / `exit_worktree` 只经 `workingDirectory.set` 改当前会话的目录投影（追加 durable `workspace-root/change` + 注入 `working-directory` 通知），`session.header.cwd` 不变；之后 spawn 的子代理继承父当前 workingDirectory（见 Subagent 节）；已派出的子代理不受影响。写后快照以 `workingDirectory.get(session)` 取当前检出根，`findStateRoot` 就是该 W 根（不再回主仓共享）；状态卡同样按投影定位。任何角色 enter/create 前与 W 内写动作前幂等 ensure 全局 ignore（`.agents/`、`.dsh-orch/`，不改 git 配置键，失败拒绝、不退回本地 `.gitignore`）。导航守卫在 `tools/execute` 只限制协调者：二次 enter/create 与活动编排期间 exit 拒绝（complete/cancel 后可退），不 blanket 拒绝受管子代理，直派执行者可用自己的工具进入/退出。worktree 内 `git add` / `git commit` 会写共享 git 目录，官方靠 `sandbox-policy-git` 的 linked-worktree grant 放行（Windows 进程忽略该 grant，需要完整权限）。
 - **清理与事件**：归档会话且 `retainOnArchive=false` 时，服务只考察该会话**自己创建的第一个**（owned，非 fork 继承）`create` 记录并登记后台清理；`entered` 进来的 worktree 不会因归档被删；仍被未归档会话引用、git 工作区不干净、有子模块、locked、detached HEAD、分支不匹配或池外路径时保留；只非 force `git worktree remove`，不删分支和提交，失败可能留半成品。**「不干净」看不到 ignored 文件与 skip-worktree/assume-unchanged 改动**，归档清理会连同目录一并删除（分支仍在）——别把 ignored 文件当安全。`worktree/cleanup`（emit）载荷 `{ sessionId, path, cleanup: { revision, status: 'scheduled' | 'retained' | 'removed' | 'failed' } }`：有候选时准入发一次 `scheduled`、结算再发最终态（无候选或 `retainOnArchive=true` 不发）。**没有 worktree 开始/进入事件**；要感知目录变化用 `working-directory/access`（`set`/`ensure` 时的 waterfall，但每次 fs/Shell 的 `ensure` 都会触发，别当变更通知或做重活）或 `session/event` 里的 `workspace-root/change`。同名 worktree 并发创建没有按路径的锁，可能一成一败，失败落在 `WORKTREE_ALREADY_EXISTS` 或 `WORKTREE_COMMAND_FAILED`（推断），需要重试或串行。
 
 ## 事件与 Hook 速查
@@ -157,7 +158,8 @@ sequenceDiagram
 | `tools/pre-execute` | waterfall | `(exec, next) → PreToolDecision` | 可 allow/deny/ask/cancel | 异步策略、询问用户；不拥有决定时 `return next()` |
 | `ctx.tools.guard(fn)` | 同步单调 | `(exec) → string \| { reason, info? } \| undefined` | 拒绝后不可翻案 | 官方前置同步拒绝；本插件未用 |
 | `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 有序流水线：worktree 导航策略/ensure → parent/preset 直通 → `read`/`glob`/`grep` 白名单直接 `next()` → 其余受管工具按检出根串行、前后 Git 快照、证据与违规提交（`src/guards.ts`） |
-| `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
+| `tools/pre-execute` | waterfall | `(exec, next) → PreToolDecision` | 可 allow/deny/ask/cancel；在 guards 前执行 | 写任务门禁：仅 `orch-executor` 的非放行工具在无合格官方 Team 任务时 `deny`（`ORCH_TASK_REQUIRED`、工具体不执行）；只读工具/控制工具/team_task_* 放行 |
+| `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 受保护分支违规/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
 | `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 本插件已不订阅 |
 | `tools/change` | emit | 无载荷 | 否 | 工具注册/遮挡变化；0.2.x `preset-tools` 增量补 deny |
 | `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳仅内存记录活跃直接子代理（排除哨兵） |
@@ -200,7 +202,7 @@ sequenceDiagram
 - **运行期再确认**：`src/auto-memory.ts` 的 `autoMemoryLoaded(ctx)` 先 duck-type 读 `ctx.loader?.entries?.()` 找 name（`dsh-auto-memory` 或本包包装入口 `@wjj865-code/dsh-orchestrator/auto-memory` 都算已加载）；拿不到时回退 `createRequire(import.meta.url).resolve('dsh-auto-memory')`；任何异常都算未加载。未加载时只在状态卡附一行提示并 `warn`，插件照常加载（记忆工具由上游 `dsh-auto-memory` 注册，经本包薄包装入口加载；本插件不实现记忆）。上游工具同名冲突时整个 `orch-auto-memory` 插件中止，零工具/零面板路由/零监听，`warn` 点名冲突工具；`dsh-auto-memory` 仍在 `dependencies` 中，宿主已有行时本插件补位行 disabled。
 - **本机 Desktop 实测（2026-12-15）**：`include:worktree` 活跃、`include:orch-worktree-service` inactive（forge bundle 先提供 service）；`include:orch-auto-memory` 活跃、没有其它 `dsh-auto-memory` 行。
 - **工具行与 service 行的分工**：`dsh-experimental-tool-worktree` 挂在协调者与执行者预设行，`inject: ['tools', 'worktrees']`；它依赖根作用域 `worktrees` service（本插件补位或宿主提供）。service 缺失时该 preset 行会 pending（`waiting for worktrees`），`enter_worktree` 不出现——这是配置错误或依赖缺失，不是运行时降级；插件其余部分仍加载。
-- **排障与验证边界**：看 Plugins 页该行的 `enabled` / `fiberPhase`，或 `cordis_inspect` 的 `Config.listConfigs`；`pnpm run probe` 覆盖真机装载/卸载、7 个预设（含零工具 `orch-sentinel` 空工具表与白名单排除）、独立哨兵行 `orch-sentinel-runtime` 激活与 `settings.describe` 的表单归属（`checks.sentinelRuntime`/`checks.settingsForms`）、`workspace_active_branches` 六个非哨兵预设可见与真机调用、窄 deny 与执行后写域后检 E2E；`test/platform/cordis-patch-yaml.test.ts` 锁 preset 挂载、deny 名单/锚点复用与依赖行条件；`test/kernel/index.test.ts` 覆盖根服务缺失时的 warn 降级，`test/kernel/sentinel-plugin.test.ts` 用真实 Cordis Loader 覆盖独立入口、volatile 热更新启停、旧配置兼容/迁移/失败韧性；`test/kernel/auto-memory-degrade.test.ts` 用真实 Cordis + `ToolsService` 与真实上游覆盖同名冲突整插件跳过与回滚、正常路径与卸载清理。**已知边界**：两处 `!!js` 条件目前只有 `cordis-patch-yaml` 的结构/正则断言与运行态实测，单测与 probe 并不直接求值「宿主已装」分支（probe 走未装时由本插件补位的正常路径，不制造工具冲突）；改条件行或升级宿主后，用 `Config.listConfigs` 确认实际 active/inactive，并补相应测试。新增依赖行时补对应断言，并在文档里登记。
+- **排障与验证边界**：看 Plugins 页该行的 `enabled` / `fiberPhase`，或 `cordis_inspect` 的 `Config.listConfigs`；`pnpm run probe` 覆盖真机装载/卸载、7 个预设（含零工具 `orch-sentinel` 空工具表与白名单排除）、独立哨兵行 `orch-sentinel-runtime` 激活与 `settings.describe` 的表单归属（`checks.sentinelRuntime`/`checks.settingsForms`）、`workspace_active_branches` 六个非哨兵预设可见与真机调用、窄 deny、写任务门禁（无合格任务拒绝/有任务放行、声明外路径 advisory 放行、release/complete 后立即拒写）与受保护分支/证据后检 E2E；`test/platform/cordis-patch-yaml.test.ts` 锁 preset 挂载、deny 名单/锚点复用与依赖行条件；`test/kernel/index.test.ts` 覆盖根服务缺失时的 warn 降级，`test/kernel/sentinel-plugin.test.ts` 用真实 Cordis Loader 覆盖独立入口、volatile 热更新启停、旧配置兼容/迁移/失败韧性；`test/kernel/auto-memory-degrade.test.ts` 用真实 Cordis + `ToolsService` 与真实上游覆盖同名冲突整插件跳过与回滚、正常路径与卸载清理。**已知边界**：两处 `!!js` 条件目前只有 `cordis-patch-yaml` 的结构/正则断言与运行态实测，单测与 probe 并不直接求值「宿主已装」分支（probe 走未装时由本插件补位的正常路径，不制造工具冲突）；改条件行或升级宿主后，用 `Config.listConfigs` 确认实际 active/inactive，并补相应测试。新增依赖行时补对应断言，并在文档里登记。
 
 ## 常用内置插件速查
 
@@ -210,7 +212,7 @@ sequenceDiagram
 | `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只留核心决策、安全不变量与流程路由，细节下放随包技能或工具 description（assistant 无技能，细则在 `src/assistant.ts` 工具描述与 schema），不复制技能正文 |
 | `@deepseek-ai/dsh-agent-instructions` | 读取 `AGENTS.md` 等指令 | `maxBytes: 65536` |
 | `@deepseek-ai/dsh-time-context` | 时间上下文 | 无配置 |
-| `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；只读三角色只开 `read`，executor 全开；Shell/未知工具仍靠执行后后检 |
+| `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；只读三角色只开 `read`，executor 全开（写前受 `tools/pre-execute` 写任务门禁约束，不校验路径） |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob` / `grep` | `sampleOverCapGlobResults: false` |
 | `@deepseek-ai/dsh-tool-bash` / `dsh-tool-pwsh` | Shell | 按平台 `disabled` 二选一（Windows 只有 pwsh） |
 | `@deepseek-ai/dsh-tool-jobs` / `dsh-tool-todo` | 后台任务 `jobs`（本插件不挂）/ 待办 `todo`（仅执行者） | `todo.allowParallelInProgress: true`；受管子代理 Shell 后台与 `promoteOnTimeout` 关闭 |

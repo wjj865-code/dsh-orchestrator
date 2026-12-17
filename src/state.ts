@@ -20,9 +20,17 @@ const violationSchema = z.object({
   time: z.number().int().nonnegative(),
   agent: z.string().min(1),
   paths: z.array(z.string().min(1)),
-  reason: z.string().min(1),
+  reason: z.literal('protected-branch'),
 })
 export type Violation = z.infer<typeof violationSchema>
+
+/** 违规记录只剩受保护分支；旧状态里已移除的写域后检历史读取时丢弃，不使整份状态失效。 */
+const violationsSchema = z.preprocess(
+  value => Array.isArray(value)
+    ? value.filter(item => item !== null && typeof item === 'object' && Reflect.get(item, 'reason') === 'protected-branch')
+    : undefined,
+  z.array(violationSchema).default([]),
+)
 
 const stateSchema = z.object({
   version: z.literal(1),
@@ -30,7 +38,7 @@ const stateSchema = z.object({
   phase: phaseSchema,
   requireWorktreeOnParallel: z.boolean(),
   evidence: z.array(evidenceSchema),
-  violations: z.array(violationSchema).default([]),
+  violations: violationsSchema,
   lastWriteAt: z.number().int().nonnegative().optional(),
   lastSubagentEndAt: z.number().int().nonnegative().optional(),
   updatedAt: z.number().int().nonnegative(),

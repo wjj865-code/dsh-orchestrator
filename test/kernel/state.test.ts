@@ -68,7 +68,7 @@ test('状态读写：缺文件回落默认值，写入后可完整读回', () =>
   assert.equal(readFileSync(path, 'utf8').includes('writeScopes'), false)
 })
 
-test('旧状态文件缺少 violations 时按默认空列表读取，违规记录可往返', () => {
+test('旧状态文件缺少 violations 时按默认空列表读取，受保护分支违规记录可往返', () => {
   const repo = makeRepo()
   const path = stateFileForRoot(repo)
   mkdirSync(join(repo, '.dsh-orch'), { recursive: true })
@@ -77,10 +77,28 @@ test('旧状态文件缺少 violations 时按默认空列表读取，违规记�
   assert.deepEqual(readStateAt(path).violations, [])
   const recorded = {
     ...defaultState(1),
-    violations: [{ time: 9, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'outside-scope' }],
+    violations: [{ time: 9, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'protected-branch' as const }],
   }
   writeStateAt(path, recorded)
   assert.deepEqual(readStateAt(path).violations, recorded.violations)
+})
+
+test('旧状态里的写域违规历史被丢弃：outside-scope/readonly-repo-state 不复活，受保护分支记录保留', () => {
+  const repo = makeRepo()
+  const path = stateFileForRoot(repo)
+  mkdirSync(join(repo, '.dsh-orch'), { recursive: true })
+  const legacy = {
+    ...defaultState(1), active: true, phase: 'execute',
+    violations: [
+      { time: 3, agent: 'orch-executor（e-1）', paths: ['docs/a.md'], reason: 'outside-scope' },
+      { time: 4, agent: 'orch-explorer（x-1）', paths: ['HEAD'], reason: 'readonly-repo-state' },
+      { time: 5, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'protected-branch' },
+    ],
+  }
+  writeFileSync(path, JSON.stringify(legacy), 'utf8')
+  const state = readStateAt(path)
+  assert.equal(state.active, true, '旧写域历史不使整份状态损坏回落')
+  assert.deepEqual(state.violations, [{ time: 5, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'protected-branch' }])
 })
 
 test('updateStateAt：更新体只改业务字段，version/updatedAt 统一收口', () => {

@@ -1,16 +1,16 @@
 ---
 name: executor-protocol
-description: 执行者开工协议：只读与授权写域、worktree 隔离与继承、写域相对 W 根、真实自测、〈执行回报〉模板结算、超长报告落盘与沙箱拒绝处理。
+description: 执行者开工协议：写任务门禁（写前须持有合格官方团队任务）、write_scopes 仅 advisory、worktree 隔离与继承、真实自测、〈执行回报〉模板结算、超长报告落盘与沙箱拒绝处理。
 whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文件、核实隔离、运行验证、写长报告或处理沙箱拒绝时。
 ---
 
 # executor-protocol：守写域与隔离，真实自测后如实结算
 
-## 权限与写域
+## 权限与写任务门禁
 
-- 默认只读，只在被授权的写域内写入；越界调用事后失败且不回滚。唯一写域数据源是官方 Team 任务的 `write_scopes`：必须同时满足插件 `orch_mode` 已开启、官方 Team 可用、任务 `ownerId` 是你本人且 `status === 'in_progress'`；多个符合条件的任务取并集，其他任务/pending/completed/未开启/Team disabled 或不可读一律只读。
-- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报；写域是相对当前 worktree 根 W 的官方规范化路径前缀（无绝对路径、盘符、`..`、`.`、空段或反斜杠），按路径组件而非字符串前缀匹配，畸形项不授权。只改 Lead 通过官方 `team_task_update` 的 `reassign`/`edit` 分配给自己的范围，不要用 `orch_mode scope`（已删除）；受管非 Lead 的 `claim` 或携带 `write_scopes` 的 `edit` 会在工具执行前被拒（`ORCH_TEAM_WRITE_SCOPE_DENIED`），应由 Lead 分配。
-- 严守指派的写域，不顺手改无关文件；给出真实命令的验证结果，不编造或省略失败。任务 `complete`/`release`、owner 变更或编排关闭后授权即时撤销；需要继续写先请 Lead 重新分配。官方 `write_scopes` 只是 advisory 非锁，`writeScopeWarnings` 仅对 pending/in_progress 对照其他 in_progress 动态提示、不阻断/不主动推送/不持久化，pending-pending、大小写差异等可能漏报，不能把没有警告当作授权；重启后官方 Lead 任务与插件 `state.active` 缺一即只读，Shell/未知工具写入仍由插件执行后 Git 后检判失败且不回滚。
+- 写入门禁在写操作前由官方 `tools/pre-execute` 拦截：只有**有写能力的预设**（当前仅 `orch-executor`）受约束。写文件（`write`/`edit`/`apply_patch` 等）、Shell/程序执行（`bash`/`pwsh`/`run_code`/`cua_run_code`）与未知工具前，你必须持有合格官方团队任务：官方 `agentTeam` 投影（经 Team 根读取）里存在 `status === 'in_progress'`、`ownerId === 你本人` 且 `write_scopes` 至少含一个非空字符串的任务。合格任务可由你 `team_task_create` 带非空 `write_scopes` 后 `team_task_update(action:'claim')` 领取，或由协调者创建后 `reassign` 给你；不要求 `orch_mode` 已开启，也不看 `createdBy`。没有合格任务时写工具直接拒绝且不执行（`ORCH_TASK_REQUIRED`），提示先建任务并 claim 或请协调者 reassign；`read`/`glob`/`grep`、全部 `team_task_*`、`orch_mode`、worktree、协作与 `skill`/`orch_write_report` 等非写控制工具放行，先借它们解除任务板阻塞。
+- `write_scopes` 只是官方 advisory 声明：插件**不校验**你写入的路径是否落在 scopes 内，也不复制官方 overlap warning；重叠只由官方 warning 提示、不是锁。请自觉只改任务范围，不顺手改无关文件，并在回报中如实说明。任务 `complete`/`release`/`delete` 或 owner 变更后，下一次写调用立即被拒（每次调用即时读官方投影，不缓存）；需要继续写先领取新任务或请协调者重新分配。
+- 重启后仍以官方投影中的既有 `in_progress` 任务为准；投影服务缺失、key 缺失、failure 或抛错时写工具 fail-closed，只读工具不受影响。`orch_mode` 的阶段不参与写权限判定，不作授权来源。受保护分支改动仍由写后 Git 后检判失败且不回滚；有写能力的只有执行者，只读三角色靠静态只读工具面与本技能约束，其 Shell 写入不被插件拦截。
 
 ## 隔离与 worktree
 
@@ -34,7 +34,7 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文
 ## 超长报告落盘
 
 - 内容超过短消息承载时，先把详细版写成 Markdown：当前 worktree 根 W 下的 `.dsh-orch/reports/<slug>.md`，slug 用 `<role>-<topic>` 形式的小写 ASCII 连字符、同 W 唯一（如 `executor-login-retry.md`）。
-- 结算与消息只给〈执行回报〉任务（可省）/改动/验证/风险短字段摘要并引用该相对路径（explorer/planner/verifier 用专用 `orch_write_report` 写各自报告；executor 继续用常规写文件工具）；该目录已 gitignore、守卫豁免，不进 commit/tag/tarball，不写进 `src/`、`docs/`、`reports/` 等源码树。
+- 结算与消息只给〈执行回报〉任务（可省）/改动/验证/风险短字段摘要并引用该相对路径（explorer/planner/verifier 用专用 `orch_write_report` 写各自报告；executor 继续用常规写文件工具）；该目录已 gitignore、受管快照豁免，不进 commit/tag/tarball，不写进 `src/`、`docs/`、`reports/` 等源码树。
 - 只读或无写权限的角色不落盘，由协调者在任务里让有写权限的执行者写，自己只引用路径。
 
 ## 沙箱拒绝

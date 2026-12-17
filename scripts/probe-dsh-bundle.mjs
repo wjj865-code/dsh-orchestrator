@@ -16,18 +16,17 @@
 //      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
 //      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell；只读三角色挂载层不含 write/edit/apply_patch，
-//        executor 保留全套写文件工具；不挂 tool-jobs、无后台/promote；
+//      //      executor 保留全套写文件工具，但写文件/Shell/程序执行前须持有本人 in_progress 且 write_scopes 非空的官方团队任务；不挂 tool-jobs、无后台/promote；
 //        根作用域夹具工具（plugin_manager / terminal_send）对 standard 预设可见，对四个受管角色与协调者不可见（窄 deny 生效）
 //      - orch-coordinator 与 orch-executor 都挂官方 worktree 导航工具（其余受管角色与助理不挂）；直派 executor 可实际 enter/exit；planner 能加载 skills/planner，executor 能加载 skills/worker
 //      - 主仓里协调者 orch_mode start 被拒、status 只读可读，且不产生 .dsh-orch/state.json 或全局 ignore 副作用；受管子角色调 orch_mode 写动作被拒
 //      - 运行期使用隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG_CONFIG_HOME：协调者首次 enter_worktree 前幂等补齐临时全局 ignore（.agents/、.dsh-orch/），
 //        目标仓本地 .gitignore 不含这些规则且 git check-ignore 生效；不触碰真实 ~ 或用户 git 配置键
-//      - 写域唯一来源是官方 Team 任务 write_scopes，插件 state 不再含 writeScopes、orch_mode 无 scope：协调者 A 的 Team 有 in_progress 遗留任务时 start 被拒，complete 该任务后才可开启；B 独立开启
-//      - 确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 tools.execute（不宣称完整多会话模型调度已实跑）：
-//        执行者作为自己 root 的 Team Lead 调真实官方 team_task_create(write_scopes)→reassign 给具名 lead 获得 in_progress 任务；
-//        B 写入/验证只改 W B；A 写入/验证只改 W A；A 越界写 → ORCH_WRITE_VIOLATION 且不回滚、A 证据全 stale、A complete 被拒，B 状态逐字节不变；
-//        A 复验后官方 release 即时撤权、再次 reassign 恢复、官方 complete 再撤权，均用真实写入与 status 验证；最终复验后 orch_mode complete 通过并保留违规历史、exit_worktree 退回主仓；B 仍保持自己的官方任务/evidence，随后以自己的新鲜证据 complete 通过
-//      - 真实非 Lead 子代理无法在无模型 probe 中自动创建（子代理需创建真实 continuable child）：该来源拒绝由 test/kernel/team-authorization-source.test.ts 的真实 Cordis ToolsService 测试覆盖，probe 不伪称真机覆盖
+//      - 写任务门禁（tools/pre-execute）与官方 advisory：只有 orch-executor 有写能力；协调者 A 的 Team 有 in_progress 遗留任务时 start 被拒，complete 该任务后才可开启；B 独立开启
+//      - 确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 tools.execute（不宣称完整多会话模型调度已实跑）：执行者作为自己 root 的 Team Lead 用真实官方 team_task_create(write_scopes)→reassign 给具名 lead；release 后下一次写调用被前置门禁拒绝（ORCH_TASK_REQUIRED，文件不落盘），reassign 恢复写入、official complete 再拒写；
+//        B 写入/验证只改 W B；A 写入/验证只改 W A；A 写声明外路径 OUT_A.txt 被放行（advisory 不阻断、插件不校验路径）→ 旧证据 stale、A complete 被拒、零违规、B 状态逐字节不变；最终复验后 orch_mode complete 通过、exit_worktree 退回主仓；B 仍保持自己的官方任务/证据，随后以自己的新鲜证据 complete 通过；
+//        probe 不伪造受保护分支违规；受保护分支/证据后检由 write-guard 单测与默认保护 main 的 real-loader 用例覆盖
+//      - 真实非 Lead 子代理自行创建/claim 的官方权限行为不在 probe 中驱动模型；门禁行为矩阵由 test/kernel/write-guard.test.ts 的官方投影替身覆盖，probe 不伪称真机覆盖
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
 // 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build] [--ptc-root]
@@ -744,7 +743,7 @@ export function apply(ctx) {
       }
 
       // C. 四个受管子代理的工具面：只读三角色挂载层不含 write/edit/apply_patch，executor 保留写文件工具；
-      //    四者都保留 read + glob/grep + 平台 Shell（验证必需，写边界仍靠运行时后检）与窄 deny 外部根工具。
+      //    四者都保留 read + glob/grep + 平台 Shell（只读三角色的 Shell 保留用于验证命令，不纳入写任务门禁，是残余风险）。
       const explorer = await inspectPreset('orch-explorer')
       const planner = await inspectPreset('orch-planner')
       const verifier = await inspectPreset('orch-verifier')
@@ -1219,33 +1218,33 @@ export function apply(ctx) {
       if (!evidenceAFresh) report.errors.push('verifier A success did not publish fresh evidence in W A: ' + JSON.stringify(verifiedEvidenceA ?? null))
       if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A verification changed W B state/evidence')
 
-      step('G9: A out-of-scope write fails without rollback, A evidence stale, A complete refused; B unaffected')
+      step('G9: A write outside declared advisory scopes is allowed, evidence goes stale, A complete refused; B unaffected')
       const outFileA = join(wtDirA, 'OUT_A.txt')
-      const outResA = await execOne(execA.agent, 'write', 'probe-out-a', { file_path: outFileA, content: 'out of scope\\n' })
+      const outResA = await execOne(execA.agent, 'write', 'probe-out-a', { file_path: outFileA, content: 'outside declared scopes\\n' })
       const outStateA = readJson(stateFileA)
-      const outViolationA = outStateA.violations[outStateA.violations.length - 1]
+      const outStaleA = outStateA.evidence.length > 0 && outStateA.evidence.every(item => item.stale === true)
       const completeStaleA = await execOne(coord.agent, 'orch_mode', 'probe-complete-a-stale', { action: 'complete' })
       const completeStaleAText = outputOf(completeStaleA)
-      const allStaleA = outStateA.evidence.length > 0 && outStateA.evidence.every(item => item.stale === true)
       report.checks.staleA = {
-        blocked: isViolation(outResA),
+        allowed: outResA?.isError === false,
         fileExists: existsSync(outFileA),
-        reason: outViolationA?.reason ?? null,
-        allStale: allStaleA,
+        fileContent: existsSync(outFileA) ? readFileSync(outFileA, 'utf8').trim() : null,
+        violations: outStateA.violations.length,
+        allStale: outStaleA,
         completeRefused: completeStaleAText.includes('拒绝结单'),
         completeText: completeStaleAText.slice(0, 400),
-        text: outputOf(outResA).slice(0, 800),
+        text: textOf(outResA).slice(0, 800),
       }
-      if (!isViolation(outResA)) report.errors.push('A out-of-scope write was not blocked: ' + textOf(outResA).slice(0, 1200))
-      if (!existsSync(outFileA)) report.errors.push('A out-of-scope write was rolled back or not executed (file missing)')
-      if (!String(outViolationA?.reason).includes('outside-scope')) report.errors.push('A out-of-scope violation missing outside-scope reason: ' + JSON.stringify(outViolationA))
-      if (!allStaleA) report.errors.push('A evidence not all stale after violation: ' + JSON.stringify(outStateA.evidence))
+      if (outResA?.isError !== false) report.errors.push('A advisory-declared-outside write was blocked: ' + textOf(outResA).slice(0, 1200))
+      if (!existsSync(outFileA) || readFileSync(outFileA, 'utf8').trim() !== 'outside declared scopes') report.errors.push('A declared-outside write was not executed verbatim (missing file/content)')
+      if (outStateA.violations.length !== 0) report.errors.push('A declared-outside write recorded a violation unexpectedly: ' + JSON.stringify(outStateA.violations))
+      if (!outStaleA) report.errors.push('A evidence not all stale after real change: ' + JSON.stringify(outStateA.evidence))
       if (!report.checks.staleA.completeRefused || completeStaleAText.includes('结单通过')) report.errors.push('A complete was not refused after evidence went stale: ' + completeStaleAText.slice(0, 800))
-      if (outStateA.violations.length !== 1) report.errors.push('A violations count expected 1, got ' + outStateA.violations.length)
-      if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A violation or refused complete changed W B state/evidence')
+      if (raw(stateFileB) !== stateBAfterVerify) report.errors.push('A write or refused complete changed W B state/evidence')
 
-      step('G10: A re-verifies; official release revokes, reassign restores, official complete revokes again; then orch_mode complete/exit')
+      step('G10: A re-verifies; official release makes next write gate-denied, reassign restores, official complete gate-denies again; then orch_mode complete/exit')
       const parseOrchStatus = (r) => JSON.parse(typeof r?.value === 'string' ? r.value : outputOf(r))
+      const statusHasNoLegacyFields = (status) => status !== undefined && !('writablePaths' in status) && !('readOnly' in status) && !('writeScopes' in status) && !('teamAvailable' in status)
       const revokeFileA = join(wtDirA, 'A-REVOKE.txt')
       const reverifyA = await execOne(verA.agent, shellName, 'probe-reverify-a', { command: verifyACommand, description: '复验 W A 产物' })
       const releaseA = await execOne(execA.agent, 'team_task_update', 'probe-task-release-a', {
@@ -1253,28 +1252,28 @@ export function apply(ctx) {
       })
       const releasedView = releaseA?.value
       const deniedAfterRelease = await execOne(execA.agent, 'write', 'probe-denied-after-release', { file_path: revokeFileA, content: 'released\\n' })
+      const deniedAfterReleaseText = outputOf(deniedAfterRelease)
+      const deniedAfterReleaseOk = codeOf(deniedAfterRelease) === 'ORCH_TASK_REQUIRED' && deniedAfterRelease?.isError === true && deniedAfterReleaseText.includes('team_task_create') && deniedAfterReleaseText.includes('advisory') && !existsSync(revokeFileA)
       const stateAfterRelease = readJson(stateFileA)
-      const releaseViolation = stateAfterRelease.violations[stateAfterRelease.violations.length - 1]
       let statusAfterRelease
       try { statusAfterRelease = parseOrchStatus(await execOne(execA.agent, 'orch_mode', 'probe-status-a-released', { action: 'status' })) } catch { statusAfterRelease = undefined }
-      const readOnlyAfterRelease = statusAfterRelease?.teamAvailable === true && statusAfterRelease?.readOnly === true && Array.isArray(statusAfterRelease?.writablePaths) && statusAfterRelease.writablePaths.length === 0
       const reassignA = await execOne(execA.agent, 'team_task_update', 'probe-task-reassign-a', {
         task_id: taskA.taskId, expected_revision: typeof releasedView?.revision === 'number' ? releasedView.revision : 3, action: 'reassign', owner: 'lead',
       })
       const reassignedView = reassignA?.value
       const restoredWrite = await execOne(execA.agent, 'write', 'probe-write-after-reassign', { file_path: revokeFileA, content: 'restored\\n' })
       const restoredOk = restoredWrite?.isError === false && existsSync(revokeFileA) && readFileSync(revokeFileA, 'utf8').trim() === 'restored'
-      const reverifyA2 = await execOne(verA.agent, shellName, 'probe-reverify-a-2', { command: verifyACommand, description: '重新验证恢复授权后的 W A' })
+      const reverifyA2 = await execOne(verA.agent, shellName, 'probe-reverify-a-2', { command: verifyACommand, description: '重新验证恢复写入后的 W A' })
       const completedTaskA = await execOne(execA.agent, 'team_task_update', 'probe-task-complete-a', {
         task_id: taskA.taskId, expected_revision: typeof reassignedView?.revision === 'number' ? reassignedView.revision : 4, action: 'complete',
       })
       const completedTaskAView = completedTaskA?.value
       const deniedAfterComplete = await execOne(execA.agent, 'write', 'probe-denied-after-complete-task', { file_path: revokeFileA, content: 'task-completed\\n' })
+      const deniedAfterCompleteText = outputOf(deniedAfterComplete)
+      const deniedAfterCompleteOk = codeOf(deniedAfterComplete) === 'ORCH_TASK_REQUIRED' && deniedAfterComplete?.isError === true && readFileSync(revokeFileA, 'utf8').trim() === 'restored'
       const stateAfterTaskComplete = readJson(stateFileA)
-      const completeTaskViolation = stateAfterTaskComplete.violations[stateAfterTaskComplete.violations.length - 1]
       let statusAfterTaskComplete
       try { statusAfterTaskComplete = parseOrchStatus(await execOne(execA.agent, 'orch_mode', 'probe-status-a-task-completed', { action: 'status' })) } catch { statusAfterTaskComplete = undefined }
-      const readOnlyAfterTaskComplete = statusAfterTaskComplete?.teamAvailable === true && statusAfterTaskComplete?.readOnly === true && Array.isArray(statusAfterTaskComplete?.writablePaths) && statusAfterTaskComplete.writablePaths.length === 0
       const finalReverifyA = await execOne(verA.agent, shellName, 'probe-reverify-a-final', { command: verifyACommand, description: '最终复验 W A 产物' })
       const completeA = await execOne(coord.agent, 'orch_mode', 'probe-complete-a', { action: 'complete' })
       const completeAText = outputOf(completeA)
@@ -1286,29 +1285,29 @@ export function apply(ctx) {
       report.checks.taskRevocation = {
         reverifyA: reverifyA?.value?.exitCode ?? null,
         releasedStatus: releasedView?.status ?? null,
-        deniedAfterRelease: isViolation(deniedAfterRelease), deniedAfterReleaseText: outputOf(deniedAfterRelease).slice(0, 500),
-        releaseViolationReason: releaseViolation?.reason ?? null, releaseViolationCount: stateAfterRelease.violations.length,
-        readOnlyAfterRelease, statusAfterRelease,
+        deniedAfterRelease: deniedAfterReleaseOk, deniedAfterReleaseCode: codeOf(deniedAfterRelease) ?? null, deniedAfterReleaseText: deniedAfterReleaseText.slice(0, 500),
+        violationsAfterRelease: stateAfterRelease.violations.length,
+        legacyFieldsAbsentAfterRelease: statusHasNoLegacyFields(statusAfterRelease), statusAfterRelease,
         reassignStatus: reassignedView?.status ?? null, reassignOwner: reassignedView?.owner ?? null, restoredWriteOk: restoredOk,
         reverifyAfterReassign: reverifyA2?.value?.exitCode ?? null,
         completedTaskStatus: completedTaskAView?.status ?? null,
-        deniedAfterTaskComplete: isViolation(deniedAfterComplete), deniedAfterTaskCompleteText: outputOf(deniedAfterComplete).slice(0, 500),
-        completeViolationReason: completeTaskViolation?.reason ?? null, completeViolationCount: stateAfterTaskComplete.violations.length,
-        readOnlyAfterTaskComplete, statusAfterTaskComplete,
+        deniedAfterTaskComplete: deniedAfterCompleteOk, deniedAfterTaskCompleteCode: codeOf(deniedAfterComplete) ?? null, deniedAfterTaskCompleteText: deniedAfterCompleteText.slice(0, 500),
+        violationsAfterTaskComplete: stateAfterTaskComplete.violations.length,
+        legacyFieldsAbsentAfterTaskComplete: statusHasNoLegacyFields(statusAfterTaskComplete), statusAfterTaskComplete,
         finalReverifyExit: finalReverifyA?.value?.exitCode ?? null,
       }
       if (reverifyA?.isError !== false || reverifyA?.value?.exitCode !== 0) report.errors.push('A re-verification failed: ' + textOf(reverifyA).slice(0, 1200))
       if (releaseA?.isError !== false || releasedView?.status !== 'pending') report.errors.push('A official release failed: ' + textOf(releaseA).slice(0, 1000))
-      if (!isViolation(deniedAfterRelease) || !existsSync(revokeFileA)) report.errors.push('A write remained authorized after official release: ' + textOf(deniedAfterRelease).slice(0, 1000))
-      if (releaseViolation?.reason !== 'outside-scope' || stateAfterRelease.violations.length !== 2) report.errors.push('A release revocation violation not recorded as expected: ' + JSON.stringify(releaseViolation ?? null))
-      if (!readOnlyAfterRelease) report.errors.push('A orch_mode status not read-only after official release: ' + JSON.stringify(statusAfterRelease ?? null))
+      if (!deniedAfterReleaseOk) report.errors.push('A write was not gate-denied (ORCH_TASK_REQUIRED) after official release: ' + textOf(deniedAfterRelease).slice(0, 1000))
+      if (stateAfterRelease.violations.length !== 0) report.errors.push('Gate-denied release write recorded violation unexpectedly: ' + JSON.stringify(stateAfterRelease.violations))
+      if (!statusHasNoLegacyFields(statusAfterRelease)) report.errors.push('A orch_mode status still exposes legacy write-domain fields after release: ' + JSON.stringify(statusAfterRelease ?? null))
       if (reassignA?.isError !== false || reassignedView?.status !== 'in_progress' || reassignedView?.owner !== 'lead') report.errors.push('A official reassign after release failed: ' + textOf(reassignA).slice(0, 1000))
       if (!restoredOk) report.errors.push('A write was not restored after official reassign: ' + textOf(restoredWrite).slice(0, 1000))
       if (reverifyA2?.isError !== false || reverifyA2?.value?.exitCode !== 0) report.errors.push('A re-verification after reassign failed: ' + textOf(reverifyA2).slice(0, 1000))
       if (completedTaskA?.isError !== false || completedTaskAView?.status !== 'completed') report.errors.push('A official task complete failed: ' + textOf(completedTaskA).slice(0, 1000))
-      if (!isViolation(deniedAfterComplete) || !existsSync(revokeFileA)) report.errors.push('A write remained authorized after official task complete: ' + textOf(deniedAfterComplete).slice(0, 1000))
-      if (completeTaskViolation?.reason !== 'outside-scope' || stateAfterTaskComplete.violations.length !== 3) report.errors.push('A task-complete revocation violation not recorded as expected: ' + JSON.stringify(completeTaskViolation ?? null))
-      if (!readOnlyAfterTaskComplete) report.errors.push('A orch_mode status not read-only after official task complete: ' + JSON.stringify(statusAfterTaskComplete ?? null))
+      if (!deniedAfterCompleteOk) report.errors.push('A write was not gate-denied after official task complete: ' + textOf(deniedAfterComplete).slice(0, 1000))
+      if (stateAfterTaskComplete.violations.length !== 0) report.errors.push('Gate-denied complete-task write recorded violation unexpectedly: ' + JSON.stringify(stateAfterTaskComplete.violations))
+      if (!statusHasNoLegacyFields(statusAfterTaskComplete)) report.errors.push('A orch_mode status still exposes legacy write-domain fields after task complete: ' + JSON.stringify(statusAfterTaskComplete ?? null))
       if (finalReverifyA?.isError !== false || finalReverifyA?.value?.exitCode !== 0) report.errors.push('A final re-verification failed: ' + textOf(finalReverifyA).slice(0, 1000))
       report.checks.aLifecycle = {
         reverifyExit: finalReverifyA?.value?.exitCode ?? null,
@@ -1326,9 +1325,9 @@ export function apply(ctx) {
       if (!report.checks.aLifecycle.reverifiedEvidence || report.checks.aLifecycle.reverifiedEvidence.stale !== false) report.errors.push('A final re-verification did not publish fresh evidence')
       if (!report.checks.aLifecycle.completeOk) report.errors.push('A complete blocked after fresh evidence: ' + completeAText.slice(0, 800))
       if (deliveredA.active !== false || deliveredA.phase !== 'deliver') report.errors.push('A complete did not close orchestration: ' + JSON.stringify({ active: deliveredA.active, phase: deliveredA.phase }))
-      if (deliveredA.violations.length !== 3) report.errors.push('A violations history not retained: ' + JSON.stringify(deliveredA.violations))
+      if (deliveredA.violations.length !== 0) report.errors.push('A violations history expected empty (gate-denied writes do not run): ' + JSON.stringify(deliveredA.violations))
       if (!report.checks.aLifecycle.exitOk) report.errors.push('coordinator A exit after complete failed: ' + textOf(exitARes).slice(0, 800))
-      if (!stateBUnchangedThroughA) report.errors.push('A lifecycle changed W B state/evidence/violations')
+      if (!stateBUnchangedThroughA) report.errors.push('A lifecycle changed W B state/evidence')
       const bTaskAfterA = taskView(execB, taskB.taskId)
       report.checks.teamTasks.bAfterA = { status: bTaskAfterA?.status ?? null, ownerIdMatches: bTaskAfterA?.ownerId === execB.agent.id, writeScopes: bTaskAfterA?.writeScopes ?? null }
       if (bTaskAfterA?.status !== 'in_progress' || bTaskAfterA?.ownerId !== execB.agent.id || JSON.stringify(bTaskAfterA?.writeScopes) !== JSON.stringify(scopesB)) report.errors.push('W B official task ownership/scopes changed by A lifecycle: ' + JSON.stringify(report.checks.teamTasks.bAfterA))
@@ -1344,7 +1343,6 @@ export function apply(ctx) {
       const deliveredB = readJson(stateFileB)
       let statusBAfterComplete
       try { statusBAfterComplete = parseOrchStatus(await execOne(execB.agent, 'orch_mode', 'probe-status-b-after-complete', { action: 'status' })) } catch { statusBAfterComplete = undefined }
-      const readOnlyBAfterComplete = statusBAfterComplete?.teamAvailable === true && statusBAfterComplete?.readOnly === true && Array.isArray(statusBAfterComplete?.writablePaths) && statusBAfterComplete.writablePaths.length === 0
       report.checks.bLifecycle = {
         completeOk: completeBText.includes('结单通过'),
         completeText: completeBText.slice(0, 500),
@@ -1352,13 +1350,13 @@ export function apply(ctx) {
         phaseAfterComplete: deliveredB.phase,
         violations: deliveredB.violations.length,
         evidenceCount: deliveredB.evidence.length,
-        readOnlyAfterOrchestrationComplete: readOnlyBAfterComplete,
+        legacyFieldsAbsentAfterComplete: statusHasNoLegacyFields(statusBAfterComplete),
         statusAfterComplete: statusBAfterComplete,
       }
       if (!report.checks.bLifecycle.completeOk) report.errors.push('B complete blocked despite own fresh evidence: ' + completeBText.slice(0, 800))
       if (deliveredB.active !== false || deliveredB.phase !== 'deliver') report.errors.push('B complete did not close its own orchestration: ' + JSON.stringify({ active: deliveredB.active, phase: deliveredB.phase }))
       if (deliveredB.violations.length !== 0) report.errors.push('B inherited violations unexpectedly: ' + JSON.stringify(deliveredB.violations))
-      if (!readOnlyBAfterComplete) report.errors.push('B status not read-only after orchestration complete despite in_progress official task: ' + JSON.stringify(statusBAfterComplete ?? null))
+      if (!statusHasNoLegacyFields(statusBAfterComplete) || statusBAfterComplete?.active !== false) report.errors.push('B status after complete missing expected fields or legacy write-domain fields present: ' + JSON.stringify(statusBAfterComplete ?? null))
 
       step('G12: directly dispatched executor still has and can use worktree tools')
       const execDirect = await inspectPreset('orch-executor')
@@ -1493,7 +1491,7 @@ export function apply(ctx) {
   if (!PTC_ROOT) {
     const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
     assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
-    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
+    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离、写任务门禁（拒绝/放行/advisory）与受保护分支/证据后检全部真机通过。')
   } else {
     console.log('[probe-dsh-bundle] PASS (ptc-root overlay): 单次装卸、六受限预设（含零工具哨兵）靠本地 native 根屏蔽 PTC run_code 且保留预期工具面、executor 继承 unscoped PTC 的 run_code 并实际调用只读/写绑定、内置 ptc 正控制全部真机通过。')
   }

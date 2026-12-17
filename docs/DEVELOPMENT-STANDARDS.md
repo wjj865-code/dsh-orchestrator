@@ -13,7 +13,7 @@
 3. 上下文复用与精简，减少重复读取和无效 token 消耗；
 4. 在前述条件不受损的前提下控制协作与并行成本。
 
-运行时默认保持轻量：官方插件与工具能覆盖的，一律不自己实现；本插件只保留官方做不了的「执行期判定」与「每回合不丢的约束」。扩展前先走第 2 节的复用阶梯和第 3 节的 Stop Ladder。
+运行时默认保持轻量：官方插件与工具能覆盖的，一律不自己实现；本插件只保留官方做不了的「执行期判定」与「每回合不丢的约束」。插件功能优先通过官方内置插件暴露的 hook/事件实现（如 tools 的 guard/pre-execute、tools/execute、tools/post-execute、subagent/*、systemPrompt.context 等），避免直接依赖内置插件 API：hook 的变动概率比 API 更低，界面更稳定。扩展前先走第 2 节的复用阶梯和第 3 节的 Stop Ladder。
 
 任务派发与编排流程（任务拆分、续派、并行、派发 Prompt、复核、行为门禁）由协调者 persona 与随包技能描述，本文不重复。
 
@@ -26,9 +26,9 @@
 | 需求形态 | 首选做法 | 例 |
 |---|---|---|
 | 官方工具已能做 | 写进角色提示、任务消息或技能，让模型直接调官方工具；不包装 | `subagent`、`team_task_*`、`session_send_message`、`enter_worktree` / `exit_worktree`、`skill`、`present` |
-| 官方服务/事件可扩展 | 在官方事件或服务上挂薄 Hook（`tools/execute`、`tools/post-execute`、`subagent/start` / `subagent/end`、`systemPrompt.context`、`tools.restrict`） | 本插件 `src/**` 的执行后写域后检、证据门禁、状态卡、看门狗 |
+| 官方服务/事件可扩展 | 优先在官方内置插件暴露的 hook/事件上挂薄层（`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`subagent/start` / `subagent/end`、`systemPrompt.context`、`tools.restrict`）；避免直接依赖内置插件 API（hook 变动概率比 API 更低、界面更稳定） | 本插件 `src/**` 的写任务门禁（`tools/pre-execute`）、受保护分支/证据后检、状态卡、看门狗；官方任务状态只读公开 `agentTeam` 投影而非 `agentTeams` 内部 API |
 | 缺的是通用查询/计算 | 做一个轻量、通用、无状态（或只读）工具，参数显式、可被多个预设调用 | 按工作区 id 与时间范围查活跃分支 |
-| 官方确实没有、且必须由宿主保证的正确性约束 | 才在插件里持有最小状态或串行化；在变更说明里写清官方为何不够、删除成本与失效边界 | `orch_mode` 的阶段/写域/证据状态 |
+| 官方确实没有、且必须由宿主保证的正确性约束 | 才在插件里持有最小状态或串行化；在变更说明里写清官方为何不够、删除成本与失效边界 | `orch_mode` 的阶段/证据状态 |
 
 能靠提示、技能或任务消息解决的一次性流程，不做服务端状态机；能用官方工具解决的生命周期、并发、创建/回收，不在插件里重造。确需越级时，先给出可到达的证据（失败用例、真实错误或用户明确场景），再写代码。
 
@@ -54,7 +54,7 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 - **协调者先进入一次（worktree-first / D2 修订，保留直派执行者能力）**：协调者与执行者预设都挂 `tool-worktree`（保留 `orch-worktree-service` 服务行），共享 deny 不含导航工具名；默认流程协调者在派发前先选 base 并调用 `enter_worktree` 一次进入唯一 W，已在 linked worktree 时二次 enter/create 被导航守卫拒，活动编排期间 exit 被拒（complete/cancel 后可退），该守卫仅作用于协调者 preset。同一任务图的子代理继承同一 W，常规无需再 enter/exit；executor 工具保留、不被硬禁，直派任务按 isolation 自行进入/切换。互不依赖且写域不重叠可并行，重叠或依赖串行；不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用先等前一任务结束续派。任何角色 enter/create 前都先 ensure 全局 ignore。插件不加锁、不维护 in-flight 表/串行队列、不直接调 `worktrees`；官方工具失败由模型换名/报告，失败可能留半成品不自动清理。
 - **base 由用户选择**：唯一活跃候选可采用；多个候选或不确定先问用户，用户指定优先；官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
 - **通用只读工具（M1.1）**：根作用域 `workspace_active_branches`（`src/worktree.ts` 的 `createActiveBranchesTool`）：`workspace_id?` / `workspace_path?` / `days?`（1–365 默认 7）；`workspace_path` 绝对或相对当前会话有效 cwd（都不传用有效 cwd），id+path 同时传按规范化绝对路径严格相等；`workspaceRegistry` 经 `ctx.get` 可选。只列近窗口本地 `refs/heads`（含边界），按最后提交降序并列按名称升序；第一块主检出分支不带 `worktreePath`，linked worktree 分支带路径且不排除；最多 50 条带 `truncated`；错误返回可读中文文本；不写状态，六个预设可见且不在任何 deny 名单。
-- **执行后写域后检与兼容（D1②/D3 + worktree-first）**：状态按当前检出根隔离；`orch_mode` 写动作 start/phase/complete（`scope` 已删除）只能在 linked worktree 根执行，`start` 还要求官方 Agent Teams 可用且本 Team 无遗留 in_progress 任务；主仓/普通目录拒绝且不写状态，`status` 任意目录只读，`cancel` 任意目录清理旧状态；写动作前与任何角色 enter/create 前幂等 ensure 全局 git ignore（只追加、保留原格式、不改 git 配置键、失败拒绝；相对 core.excludesfile 按目标检出根解析），`status`/`cancel`/只读工具不 ensure。主分支保护始终生效（只看 `protectDefaultBranch`，默认 true，显式 false 才放行，不要求编排开启）；越界/只读/主分支/后检不可用判失败（`ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE`）但不回滚，违规入 `state.violations` 与 `violations.jsonl`；`.dsh-orch` 与 ignore 命中豁免。`read`/`glob`/`grep` 只读白名单直接透传不取快照/锁；其余工具默认后检。只读三角色（explorer/planner/verifier）静态挂载层关闭 `write`/`edit`/`apply_patch`，保留 `read`+`glob`/`grep`+Shell；Shell/未知/`run_code` 继续后检；executor 保留全套写文件工具（动态授权靠 `state.active` + 官方 Team 任务板 `ownerId===调用者 && status==='in_progress'` 的规范化相对 `write_scopes` 并集，不落第二份状态）。`write_scopes` 是唯一写域源且仅 advisory；官方 overlap warning 只动态提示、不阻断/不授权/不推送/不持久化，pending-pending 与大小写等盲区不保证告警；插件不复制 warning，只以后检与授权来源薄层强制（受管 non-Lead 的 claim/携带 write_scopes 的 edit 在 `next()` 前 `ORCH_TEAM_WRITE_SCOPE_DENIED`；官方工具/schema 不改；complete/release 即时撤权；Team 不可用/异常/未 active/重启缺一只读）。快照优化：先剔除 `.dsh-orch` 候选，空候选跳过 `check-ignore`；HEAD/main/master 合并为一次 `show-ref --head`；`ls-files --stage` 始终保留；不改 async、不做 after 缓存。`state.writeScopes` 已删除，旧 state 残留读取忽略；`state.requireWorktreeOnParallel` 是废弃持久化兼容位（schema 保留读旧 state，但 `start`/`cancel` 不更新、`orch_mode status` 不返回、不驱动保护）。`worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段已移除，strict schema 拒绝旧字段。
+- **写任务门禁与保留的后检（2026-12-18 修订，取代旧写域后检与 PR #62 方向）**：按用户原则「插件功能优先通过官方内置插件暴露的 hook/事件实现，避免直接依赖内置插件 API——hook 变动概率比 API 更低、界面更稳定」，写域强制改为官方 `tools/pre-execute` 轻量门禁：集中常量 `WRITABLE_PRESETS`（当前仅 `orch-executor`，测试与 `cordis.patch.yml` 挂载面对照防漂移）的写文件、Shell、程序执行与未知工具，在无合格团队任务时返回 `{kind:'deny', reason}`（`ORCH_TASK_REQUIRED`）且工具体不执行；合格谓词只有一条：官方 `agentTeam` 投影（`subagents.rootOf(caller)` → `sessionProjections.getProjections(root.session, ['agentTeam'])`）中存在 `status==='in_progress' && ownerId===exec.agent.id && writeScopes` 含至少一个非空字符串项的任务。preset 优先 `agentPresets.presetForSession(session)`、回退 header；不要求 orch_mode active，不要求 createdBy，不校验写入路径，不复制官方 advisory warning；投影缺失、key 缺失、`failure`、抛错 fail-closed，只读工具与 `team_task_*`、`orch_mode`、worktree、协作等非写控制工具始终放行。删除插件自实现的写域后检（outside-scope/readonly-repo-state、写域路径包含/规范化授权、动态无写域即只读、写域违规文案与回执）与受管非 Lead `claim`/携带 `write_scopes` 的 `edit` 自授权拒绝薄层（`ORCH_TEAM_WRITE_SCOPE_DENIED`）；`src/team.ts` 不再直调 `agentTeams`，executor 可自行 `team_task_create` + `claim`，由官方 Team 权限与 advisory 承担。保留：受保护分支检测与 `ORCH_WRITE_VIOLATION`/`ORCH_POSTCHECK_UNAVAILABLE` fail-closed、根锁、前后 Git 快照、证据 stale/`lastWriteAt`/`evidenceGate`；`state.violations` 仅保留 `protected-branch`（读取旧状态时丢弃写域历史）；程序工具守卫、worktree 导航、只读三角色静态无写文件工具与 `orch_write_report` 边界不变。只读三角色保留 Shell 用于验证命令、不纳入门禁：Shell 写入不被插件拦截，只靠静态工具面、persona/技能与写后证据失效，文档须诚实标注为残余风险。`orch_mode` 写动作仍只能在 linked worktree 根执行，`start` 改用同一官方投影且要求 `enabled===true`、无其他 `in_progress` 遗留任务；任何角色 enter/create 前与 W 内 orch_mode 写动作前仍幂等 ensure 全局 ignore，`state.requireWorktreeOnParallel` 为废弃持久化兼容位。
 - **验收**：`pnpm run typecheck`、`pnpm test`（含 pretest 全部静态门禁与全量 `node:test`）、`pnpm run probe`、`pnpm run check:version` 以最后一次改动后的输出为准；契约/度量基线按实际变化更新（只改 `tool-fs` 布尔不改变契约键；`toolMentions` 仍含两代导航名）。
 ### 2.4 插件依赖与加载
 
