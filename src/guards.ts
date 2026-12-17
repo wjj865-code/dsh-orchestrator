@@ -1,9 +1,9 @@
-// 执行期守卫（唯一规则源）：协调者有 worktree 导航限制（二次 enter/active exit），任何角色 enter/create 前先 ensure 全局 ignore；
-// 受管子代理的 read/glob/grep 白名单直接透传，其余根调用前后用 Git 快照比较净变化，越界/只读由 tools/post-execute 改成失败且不回滚；协调者/助理/未知角色其余调用透传。
+// 执行期守卫（唯一规则源）：有写能力的预设必须先持有合格官方团队任务（tools/pre-execute 门禁）；
+// 受管角色写后由 Git 快照发现受保护分支改动并作废旧证据；另有 worktree 导航与程序工具守卫。
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { PostToolDecision, ToolDispatchExecution, ToolErrorInfo, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Context } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
@@ -13,7 +13,7 @@ import {
   violationsFileForRoot,
 } from './state.ts'
 import type { Evidence, OrchState, Violation } from './state.ts'
-import { invoke, isTeamLead, writableScopesOf } from './team.ts'
+import { invoke, writableTaskOf } from './team.ts'
 
 export const COORDINATOR_PRESET = 'orch-coordinator'
 export const EXECUTOR_PRESET = 'orch-executor'
@@ -35,10 +35,30 @@ const UNAVAILABLE_INFO: ToolErrorInfo = { name: 'OrchestratorPostcheckUnavailabl
 const NAVIGATION_INFO: ToolErrorInfo = { name: 'OrchestratorWorktreeNavigationDenied', code: 'ORCH_WORKTREE_NAV_DENIED' }
 const GITIGNORE_INFO: ToolErrorInfo = { name: 'OrchestratorGitIgnoreUnavailable', code: 'ORCH_GITIGNORE_UNAVAILABLE' }
 const PROGRAM_TOOL_DENIED_INFO: ToolErrorInfo = { name: 'OrchestratorProgramToolDenied', code: 'ORCH_PROGRAM_TOOL_DENIED' }
+const TASK_REQUIRED_INFO: ToolErrorInfo = { name: 'OrchestratorTaskRequired', code: 'ORCH_TASK_REQUIRED' }
 const WORKTREE_ENTER_TOOLS: ReadonlySet<string> = new Set(['enter_worktree', 'create_worktree'])
 const WORKTREE_EXIT_TOOLS: ReadonlySet<string> = new Set(['exit_worktree'])
 const WORKTREE_NAV_TOOLS: ReadonlySet<string> = new Set([...WORKTREE_ENTER_TOOLS, ...WORKTREE_EXIT_TOOLS])
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read', 'glob', 'grep'])
+
+/** 有写能力的预设：唯一完整挂载文件写工具并可执行程序工具的 orch-executor；只读三角色靠静态工具面。 */
+export const WRITABLE_PRESETS: ReadonlySet<string> = new Set([EXECUTOR_PRESET])
+export const hasWriteCapability = (preset: string | undefined): preset is string =>
+  preset !== undefined && WRITABLE_PRESETS.has(preset)
+
+/** 无合格写任务时仍放行的非写控制工具（精确名；team_task_* 另按前缀放行），其余一律 fail-closed。 */
+const TASK_GATE_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
+  'read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch',
+  'orch_mode', 'orch_write_report', 'workspace_active_branches',
+  'enter_worktree', 'create_worktree', 'exit_worktree',
+  'list_agents', 'send_message', 'session_send_message', 'wait_agent', 'interrupt_agent', 'list_subagent_models',
+  'ask_user_question', 'skill', 'present', 'todo_write', 'todo_read',
+  'memory_search', 'memory_read', 'memory_write', 'memory_list', 'memory_delete', 'memory_prune',
+  'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view',
+  'session_search', 'session_trace', 'session_event_read', 'session_event_search', 'session_event_trace',
+  'load_workspace_dependencies', 'list_host',
+])
+export const taskGateExempt = (tool: string): boolean => TASK_GATE_EXEMPT_TOOLS.has(tool) || tool.startsWith('team_task_')
 
 /** 宿主 agent 的宽松投影：官方 `Agent` 可直接传入；字段校验仍留给 presetOf/cwdOf，兼容 0.2/0.3。 */
 export interface GuardAgent {
@@ -57,13 +77,15 @@ const nonEmpty = (value: unknown): string | undefined => typeof value === 'strin
 export const presetOf = (agent: GuardAgent | undefined): string | undefined => nonEmpty(agent?.session?.header?.agentPreset)
 export const cwdOf = (agent: GuardAgent | undefined): string => nonEmpty(agent?.session?.header?.cwd) ?? process.cwd()
 
-const normalizeCase = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
-const pathWithin = (base: string, target: string): boolean => {
-  const rel = relative(normalizeCase(base), normalizeCase(target))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+/** 当前 preset：优先宿主 agentPresets.presetForSession(session)，服务缺失/抛错/空值回退 header 读取。 */
+const currentPresetOf = (ctx: Context, agent: GuardAgent | undefined): string | undefined => {
+  const session = agent?.session
+  if (session !== undefined) {
+    const preset = invoke(invoke(ctx, 'get', 'agentPresets'), 'presetForSession', session)
+    if (typeof preset === 'string' && preset !== '') return preset
+  }
+  return presetOf(agent)
 }
-const scopeAllows = (root: string, scopePath: string, relPath: string): boolean =>
-  pathWithin(resolve(root, scopePath), resolve(root, relPath))
 
 const describeError = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -170,8 +192,8 @@ interface CheckResult {
   readonly entries: readonly { readonly path: string; readonly reason: string }[]
 }
 
-/** 对比前后快照：受管路径按写域判定；只读时 Git 状态变化也是违规；保护分支只认 main/master。 */
-const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapshot, writable: readonly string[]): CheckResult => {
+/** 对比前后快照：净变化用于作废旧证据；违规只认受保护分支 main/master。 */
+const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapshot): CheckResult => {
   const entries: Array<{ path: string; reason: string }> = [],
     onProtected = start.protectionOn && (isProtectedRef(before.headRef) || isProtectedRef(after.headRef)),
     add = (path: string, reasons: string[]): void => { if (reasons.length > 0) entries.push({ path, reason: reasons.join(', ') }) }
@@ -179,24 +201,18 @@ const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapsho
   for (const path of new Set([...before.paths.keys(), ...after.paths.keys()])) {
     if (before.paths.get(path) === after.paths.get(path)) continue
     changed = true
-    const reasons: string[] = []
-    if (!writable.some(scopePath => scopeAllows(start.root, scopePath, path))) reasons.push('outside-scope')
-    if (onProtected) reasons.push('protected-branch')
-    add(path, reasons)
+    if (onProtected) add(path, ['protected-branch'])
   }
   const fields: ReadonlyArray<readonly [path: string, changed: boolean, protectedField: boolean]> = [
     ['HEAD', before.headRef !== after.headRef || before.headOid !== after.headOid, onProtected],
     ['index', before.index !== after.index, onProtected],
     ['refs/heads/main', before.mainTip !== after.mainTip, true],
     ['refs/heads/master', before.masterTip !== after.masterTip, true],
-  ], readonly = writable.length === 0
+  ]
   for (const [path, fieldChanged, protectedField] of fields) {
     if (!fieldChanged) continue
     changed = true
-    add(path, [
-      ...(protectedField && start.protectionOn ? ['protected-branch'] : []),
-      ...(readonly ? ['readonly-repo-state'] : []),
-    ])
+    if (protectedField && start.protectionOn) add(path, ['protected-branch'])
   }
   return { changed, entries }
 }
@@ -251,21 +267,20 @@ const failureResult = (message: string, info?: ToolErrorInfo): ToolExecutionResu
 const statusText = (result: ToolExecutionResult | undefined): string =>
   result === undefined ? '异常（原始错误保留在上方）' : result.isError ? '失败（原始输出保留在上方）' : '成功（原始输出保留在上方）'
 
-const formatViolation = (start: CallStart, entries: CheckResult['entries'], result: ToolExecutionResult | undefined, writable: readonly string[]): string => [
-  '【编排写域后检】发现越界改动：工具已执行，改动未回滚。',
+const formatViolation = (start: CallStart, entries: CheckResult['entries'], result: ToolExecutionResult | undefined): string => [
+  '【编排后检】发现受保护分支改动：工具已执行，改动未回滚。',
   `原工具结果：${statusText(result)}。`,
   `角色：${start.preset}${start.agentId === undefined ? '' : `（${start.agentId}）`}。`,
-  `有效写域：${writable.length === 0 ? '只读（无有效写域）' : writable.join('、')}。`,
   `违规清单（${entries.length} 项）：`,
   ...entries.map(entry => `- ${entry.path}：${entry.reason}`),
-  '已记录违规（state.violations 与 .dsh-orch/violations.jsonl）；旧验证证据已作废，请改回越界改动后重新验证。',
+  '已记录违规（state.violations 与 .dsh-orch/violations.jsonl）；旧验证证据已作废，请切回功能分支后重新验证。',
 ].join('\n')
 
 const formatUnavailable = (reason: string, result: ToolExecutionResult | undefined): string => [
-  '【编排写域后检】不可用：工具已执行，改动未回滚。',
+  '【编排后检】不可用：工具已执行，改动未回滚。',
   `原工具结果：${statusText(result)}。`,
   `原因：${reason}`,
-  '无法确认改动是否越界；旧验证证据已作废。请修复后重新验证。',
+  '无法确认改动是否触碰受保护分支或使证据失效；旧验证证据已作废。请修复后重新验证。',
 ].join('\n')
 
 const staleAll = (evidence: readonly Evidence[]): Evidence[] =>
@@ -290,9 +305,9 @@ const commitOutcome = (
   const added: Evidence | undefined = verifiedCommand !== undefined && !invalidated && latest.active && start.active
     ? { command: verifiedCommand, at: now, exitCode: 0, stale: false } : undefined
   if (added !== undefined) next = { ...next, evidence: [...next.evidence, added].slice(-MAX_EVIDENCE) }
-  const agent = start.agentId === undefined ? start.preset : `${start.preset}（${start.agentId}）`, violations: Violation[] = [...new Set(check.entries.map(entry => entry.reason))].map(reason => ({
-    time: now, agent, reason, paths: check.entries.filter(entry => entry.reason === reason).map(entry => entry.path),
-  }))
+  const agent = start.agentId === undefined ? start.preset : `${start.preset}（${start.agentId}）`, violations: Violation[] = check.entries.length === 0 ? [] : [{
+    time: now, agent, reason: 'protected-branch', paths: [...new Set(check.entries.map(entry => entry.path))],
+  }]
   if (violations.length > 0) next = { ...next, violations: [...next.violations, ...violations].slice(-MAX_VIOLATIONS) }
   if (next === latest) return
   updateStateAt(start.statePath, () => next, now)
@@ -317,13 +332,6 @@ const originOf = (ctx: Context, exec: ToolDispatchExecution, preset: string): Ca
 const startOf = (origin: CallOrigin, options: WriteGuardOptions): CallStart => ({
   ...origin, active: readStateAt(origin.statePath).active, protectionOn: options.protectDefaultBranch?.() ?? true,
 })
-
-/** 授权来源薄层：写域只能由 Lead 经官方板分配，受管非 Lead 不得自行 claim 或改写 write_scopes。 */
-const selfGrantAction = (raw: unknown): unknown => {
-  if (raw === null || typeof raw !== 'object') return undefined
-  const action: unknown = Reflect.get(raw, 'action')
-  return action === 'claim' || action === 'edit' && Object.hasOwn(raw, 'write_scopes') ? action : undefined
-}
 
 /** worktree 导航策略：协调者只进一次、活动编排期间不得退出；任何角色 enter/create 前先确保全局 ignore。 */
 const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution): Promise<ToolExecutionResult | undefined> => {
@@ -356,8 +364,13 @@ const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution): 
   return undefined
 }
 
+/** 写任务门禁 reason：只解释缺什么与如何取得合格任务，不声称做路径校验。 */
+const taskGateReasonOf = (detail: string): string =>
+  `【编排写任务门禁】本次写工具已拒绝且未执行：${detail}。请先 team_task_create 带非空 write_scopes 并 team_task_update(action='claim') 领取（或请协调者创建并 reassign），再写入；write_scopes 只由官方 advisory warning 提示重叠、不是锁，插件不校验写入路径。`
+
 /**
- * 注册执行后写域守卫：tools/execute 负责串行、快照与提交，tools/post-execute 负责把违规/后检不可用改成失败。
+ * 注册执行期守卫：tools/pre-execute 是写任务门禁（只针对有写能力预设，fail-closed）；
+ * tools/execute 负责程序工具守卫、导航与受保护分支/证据的根锁快照提交，tools/post-execute 把受保护分支违规/后检不可用改成失败。
  * 每个真实检出根一条 promise 队列，不同 worktree 并行；返回后由 ctx 生命周期销毁监听。
  */
 export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}): void {
@@ -400,7 +413,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         receipts.set(exec, { kind: 'unavailable', text: formatUnavailable(`after 快照失败：${describeError(error)}`, result) })
         return original()
       }
-      const verified = verificationOf(exec, result, start.preset), writable = writableScopesOf(ctx, readStateAt(start.statePath), exec.agent), check = checkChanges(start, before, after, writable)
+      const verified = verificationOf(exec, result, start.preset), check = checkChanges(start, before, after)
       try { commitOutcome(start, check, Date.now(), verified, warn) } catch (error) {
         warn(`后检状态提交失败：${describeError(error)}`)
         invalidate(start, warn)
@@ -408,7 +421,7 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         return original()
       }
       if (check.entries.length > 0) {
-        receipts.set(exec, { kind: 'violation', text: formatViolation(start, check.entries, result, writable) })
+        receipts.set(exec, { kind: 'violation', text: formatViolation(start, check.entries, result) })
         return original()
       }
       if (thrown !== undefined) throw thrown
@@ -416,19 +429,20 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
     })
   }
 
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const preset = currentPresetOf(ctx, exec.agent)
+    if (!hasWriteCapability(preset) || taskGateExempt(exec.name)) return await next()
+    const gate = writableTaskOf(ctx, exec.agent)
+    if (gate.ok) return await next()
+    return { kind: 'deny', reason: taskGateReasonOf(gate.reason), info: TASK_REQUIRED_INFO }
+  })
+
   ctx.on('tools/execute', async (exec, next) => {
-    const preset = presetOf(exec.agent)
+    const preset = currentPresetOf(ctx, exec.agent)
     if (preset !== undefined && RESTRICTED_PROGRAM_PRESETS.has(preset) && PROGRAM_TOOLS.has(exec.name)) {
       return failureResult(
         `【编排权限】受限预设 ${preset} 不得直接调用程序执行工具 ${exec.name}；程序执行仅允许 orch-executor。`,
         PROGRAM_TOOL_DENIED_INFO,
-      )
-    }
-    const deniedAction = preset !== undefined && isManagedPreset(preset) && exec.name === 'team_task_update' ? selfGrantAction(exec.arguments) : undefined
-    if (deniedAction !== undefined && !isTeamLead(ctx, exec.agent)) {
-      return failureResult(
-        `【编排授权】受管子代理（${preset}）不得通过 team_task_update 的 ${String(deniedAction)} 自行认领任务或修改 write_scopes；写域只能由 Team Lead 通过官方任务板分配，无法确认 Lead 身份时按非 Lead 拒绝。`,
-        { name: 'OrchestratorTeamWriteScopeDenied', code: 'ORCH_TEAM_WRITE_SCOPE_DENIED' },
       )
     }
     const navigation = await worktreeNavigationOf(ctx, exec)

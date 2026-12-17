@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 28,
-    "totalLines": 5544,
-    "codeLines": 4879,
-    "commentLines": 185,
-    "blankLines": 480,
-    "astStatements": 4205
+    "totalLines": 5581,
+    "codeLines": 4901,
+    "commentLines": 196,
+    "blankLines": 484,
+    "astStatements": 4235
   },
   "type": {
     "asExpressions": 57,
     "asConst": 11,
-    "questionTokens": 363,
-    "conditionalExpressions": 237,
-    "catchClauses": 108,
+    "questionTokens": 359,
+    "conditionalExpressions": 233,
+    "catchClauses": 109,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 3,
@@ -84,13 +84,13 @@
       },
       {
         "file": "src/state.ts",
-        "line": 100,
+        "line": 108,
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       },
       {
         "file": "src/state.ts",
-        "line": 115,
+        "line": 123,
         "classification": "validated",
         "reason": "peekStateAt 由 zod stateSchema.safeParse 校验，失败返回 undefined 且不改名不写盘"
       }
@@ -240,20 +240,20 @@
     }
   ],
   "assertions": {
-    "raw": 2623,
-    "adjusted": 2614,
+    "raw": 2638,
+    "adjusted": 2638,
     "implementationLock": 0,
-    "duplicateScenario": 9,
+    "duplicateScenario": 0,
     "rewriteRemoved": 95,
-    "ledgerEntries": 34,
+    "ledgerEntries": 32,
     "skipped": 0
   },
   "tests": {
-    "files": 39,
-    "lines": 10636
+    "files": 38,
+    "lines": 10514
   },
   "docs": {
     "files": 11,
-    "lines": 1231
+    "lines": 1240
   }
 }

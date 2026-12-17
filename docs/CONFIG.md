@@ -5,7 +5,7 @@
 ## 配置
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `protectDefaultBranch` | `true` | 四个受管子代理的调用若让目标检出根停留在/切到 `main` / `master`，或本地 `main` / `master` tip 变化，执行后判失败（`ORCH_WRITE_VIOLATION`，改动不回滚）；不要求编排已开启，仅显式设为 `false` 才放行。状态里的 `requireWorktreeOnParallel` 是废弃持久化兼容位：`start`/`cancel` 不再更新、`orch_mode status` 不再返回、不驱动保护 |
+| `protectDefaultBranch` | `true` | 四个受管子代理的调用若让目标检出根停留在/切到 `main` / `master`，或本地 `main` / `master` tip 变化，执行后判失败（`ORCH_WRITE_VIOLATION`，改动不回滚，受保护分支违规记入 `violations`）；不要求编排已开启，仅显式设为 `false` 才放行。它不涉及写域路径校验。状态里的 `requireWorktreeOnParallel` 是废弃持久化兼容位：`start`/`cancel` 不再更新、`orch_mode status` 不再返回、不驱动保护 |
 | `idleWatchdog` | `true` | 编排子代理从激活起超过汇报超时仍未结束时，向父会话投递一条提醒；只提醒，不取消、不改任务状态 |
 | `idleWatchdogMinutes` | `15` | 自子代理激活起算的汇报超时（分钟）。别设得比典型子任务时长短，否则正常任务也会被提醒 |
 | `idleWatchdogIntervalMinutes` | `5` | 巡检间隔（分钟） |
@@ -33,7 +33,7 @@
 |---|---|
 | 保存位置、校验与提交 | 设置页经宿主 config editor 写入当前 profile 的 `cordis.patch.yml` 用户层，不是插件目录。根表单只读写 `orchestrator` 行的 4 键（看门狗与派发并发），哨兵表单只读写 `orch-sentinel-runtime` 行的 14 键；两张表单各自校验快照/revision、各自提交。分钟等数值字段须为有限正数，每小时审视/提醒上限、`sentinelContextChars` 与 `maxActiveTaskSessions` 四个整数字段须为正整数；只提交与当前快照不同的字段，不改其它键。「恢复默认」先暂存为编辑草稿，保存时只对本表所属行用 `unset` 让字段回落 schema 默认值，而不是把当前默认值写死；其它键手改仍可继续使用 |
 | 生效方式 | 两张表单的字段都声明为 volatile：各自保存或宿主触发热更新时 loader 直接更新对应行运行中的配置引用，根看门狗/派发并发与独立哨兵/心跳各自热读；哨兵新行在事件服务不可用时 warn 降级不创建运行时。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
-| 作用范围 | 只影响本插件的程序工具守卫、执行后写域后检、看门狗、哨兵、进度心跳与助理派发准入；不改变官方预设的可见工具面或宿主沙箱。受限预设直接调用 `run_code`/`cua_run_code` 会被执行层拒绝，但模型仍可能看见 `cua_run_code` 的 schema（见[已知限制](LIMITATIONS.md#后检不是沙箱)）。模型调用只在 `sentinel=true` 时发生，心跳只读本地日志；并行上限不是安全或成本硬隔离，只约束助理这一工具入口所在宿主进程 |
+| 作用范围 | 只影响本插件的写任务门禁、程序工具守卫、受保护分支/证据后检、看门狗、哨兵、进度心跳与助理派发准入；不改变官方预设的可见工具面或宿主沙箱。受限预设直接调用 `run_code`/`cua_run_code` 会被执行层拒绝，但模型仍可能看见 `cua_run_code` 的 schema（见[已知限制](LIMITATIONS.md#后检不是沙箱)）。模型调用只在 `sentinel=true` 时发生，心跳只读本地日志；并行上限不是安全或成本硬隔离，只约束助理这一工具入口所在宿主进程 |
 
 示例：
 
@@ -48,17 +48,17 @@
 
 | 路径 | 内容 |
 |---|---|
-| `<当前检出根>/.dsh-orch/state.json` | `active` / `phase` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；不再含写域。旧文件里的 `writeScopes` 读取时忽略、下次写入丢弃；`requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不更新/返回/参与判定 |
+| `<当前检出根>/.dsh-orch/state.json` | `active` / `phase` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；不含写域。旧文件里的 `writeScopes` 读取时忽略、下次写入丢弃；`violations` 只保留受保护分支记录（旧写域历史读取时丢弃）；`requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不更新/返回/参与判定 |
 | `<当前检出根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
-| `<当前检出根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
+| `<当前检出根>/.dsh-orch/violations.jsonl` | 受保护分支违规审计追加记录：`{ time, agent, reason, paths }`（新的 `reason` 只有 `protected-branch`；旧写域记录不再新增） |
 | `<当前检出根>/.dsh-orch/reports/sentinel-*.md` / `heartbeat-*.md` | 哨兵达标提醒的独占报告与心跳催办的本地证据报告（`wx` 不覆盖；报告写失败时心跳仍发无路径短提醒） |
 | `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本（派发侧中性模块 `src/dispatch-ledger.ts` 所有，助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账；独立哨兵插件只读，文件名与格式沿用旧版） |
 | `$DSH_HOME/state/orchestrator/sentinel-state.json` | 独立哨兵插件私有运行态：审视限频/退避/类别窗口/指纹与每目标可选 `heartbeat` 锚点（原子写，损坏回默认；旧版本无 `heartbeat` 仍可读；路径与字段不变） |
 
 - 状态根是当前检出根：主仓与每个 linked worktree 各一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态。`orch_mode` 写动作（start/phase/complete）只允许在 linked worktree 根执行，`scope` 已删除；`status` 任意目录只读可用，`cancel` 任意目录可用作旧主仓 active 清理出口。
 - 原子写（`.tmp` + rename）；损坏文件改名为 `state.json.corrupt-<时间戳>` 后回落默认值。
-- 全局 git ignore 由插件在任何角色 enter/create 与 W 内 orch_mode 写动作前幂等补齐 `.agents/` 与 `.dsh-orch/`（优先 `core.excludesfile` 最后非空值、相对路径按目标检出根解析，否则 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、保留原格式、不改 git 配置键、不改仓库 `.gitignore`，同进程单飞；失败则拒绝进入/start 且不写状态，不静默退回本地 ignore）。`.dsh-orch` 下的路径由后检无条件豁免；`status`/`cancel`/`read`/`glob`/`grep` 不 ensure。
-- `violations` 上限 50 条，超过丢最旧；`start` / `complete` / `cancel` 都保留历史。写域不在状态文件：只读官方 Team 任务上 `ownerId===调用者 id && status==='in_progress'` 的 `write_scopes` 并集，仅接受官方规范化相对 W 根前缀，畸形/绝对/`..` 不授权。`state.active=false`、Team disabled/缺失/异常、无本人 in_progress 任务或空写域一律只读；`complete`/`release` 或 owner 变更后即时撤权。重启需官方 Lead 日志恢复任务且插件 state 恢复 `active=true`，缺一只读；`start` 要求 Team 可用且无遗留 in_progress，避免旧授权复活。
+- 全局 git ignore 由插件在任何角色 enter/create 与 W 内 orch_mode 写动作前幂等补齐 `.agents/` 与 `.dsh-orch/`（优先 `core.excludesfile` 最后非空值、相对路径按目标检出根解析，否则 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、保留原格式、不改 git 配置键、不改仓库 `.gitignore`，同进程单飞；失败则拒绝进入/start 且不写状态，不静默退回本地 ignore）。`.dsh-orch` 下的路径由受管快照无条件豁免；`status`/`cancel`/`read`/`glob`/`grep` 不 ensure。
+- `violations` 上限 50 条，超过丢最旧；`start` / `complete` / `cancel` 都保留历史。只记录受保护分支违规（`reason: 'protected-branch'`）；写域不存状态文件，写任务门禁每次即时读官方 `agentTeam` 投影（经 `subagents.rootOf(caller)` → `sessionProjections.getProjections(root.session, ['agentTeam'])`），存在本人 `in_progress` 且 `write_scopes` 至少含一个非空项的任务即放行 executor 的写工具，不要求 `state.active`，不按路径校验，也不复制官方 advisory warning。任务 `complete`/`release`/`delete` 或 owner 变更后下一次写调用立即被拒；投影服务/ key 缺失、`failure` 或抛错 fail-closed。重启后凭官方投影中的既有任务仍可识别；`start` 要求 Team 可用且无遗留 in_progress 任务。
 - 旧版 SQLite/台账/日志数据不被读取或删除；同目录下本版只使用 `workspace/`（指挥舱，`src/cabin.ts`）、`logs/`（`preset-tools` 审计）与 `sentinel-bindings.jsonl`/`sentinel-state.json`（哨兵/心跳）。
 
 ## 已删除的配置

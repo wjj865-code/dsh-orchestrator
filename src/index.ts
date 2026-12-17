@@ -1,4 +1,4 @@
-// v1 Hook 内核入口：只注入 tools + systemPrompt，注册执行后写域后检、1 张状态卡、1 个 orch_mode 工具与看门狗。
+// v1 Hook 内核入口：只注入 tools + systemPrompt，注册写任务门禁与受保护分支/证据后检、1 张状态卡、1 个 orch_mode 工具与看门狗。
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
@@ -19,7 +19,7 @@ import type { OrchState } from './state.ts'
 import { parseVolatileConfig } from './volatile-config.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 import { createActiveBranchesTool } from './worktree.ts'
-import { inProgressTaskIds, invoke, teamBoardOf, writableScopesOf } from './team.ts'
+import { inProgressTaskIds, invoke, teamProjectionOf } from './team.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
@@ -72,20 +72,13 @@ const summaryOf = (state: OrchState): string => JSON.stringify({
   lastWriteAt: state.lastWriteAt,
 }, null, 2)
 
-const managedStatusOf = (ctx: Context, state: OrchState, preset: string, agent: Agent | undefined): string => {
-  const writablePaths = writableScopesOf(ctx, state, agent)
-  return JSON.stringify({
-    active: state.active,
-    phase: state.phase,
-    preset,
-    agentId: typeof agent?.id === 'string' && agent.id !== '' ? agent.id : undefined,
-    writeScopes: writablePaths,
-    writablePaths,
-    readOnly: writablePaths.length === 0,
-    teamAvailable: teamBoardOf(ctx, agent).available,
-    violations: { total: state.violations.length, recent: state.violations.slice(-5) },
-  }, null, 2)
-}
+const managedStatusOf = (state: OrchState, preset: string, agent: Agent | undefined): string => JSON.stringify({
+  active: state.active,
+  phase: state.phase,
+  preset,
+  agentId: typeof agent?.id === 'string' && agent.id !== '' ? agent.id : undefined,
+  violations: { total: state.violations.length, recent: state.violations.slice(-5) },
+}, null, 2)
 
 const stateTarget = (ctx: Context, agent: Agent | undefined): { root: string; path: string } => {
   const root = findStateRoot(workingDirectoryOf(ctx, agent) ?? cwdOf(agent))
@@ -99,7 +92,7 @@ const errorMessageOf = (error: unknown): string => error instanceof Error ? erro
 function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTool {
   return {
     name: 'orch_mode',
-    description: '查询/切换编排状态与结单门禁。写域不在此登记: 唯一来源是官方 Team 任务板的 team_task_update(write_scopes)，只有 state.active 且归属本人的 in_progress 任务才授权。写动作（start/phase/complete/cancel）仅 orch-coordinator 可执行；start/phase/complete 只能在协调者已进入的 linked worktree 根执行，start 还要求官方 Team 可用且本 Team 无 in_progress 遗留任务；status 在任意目录只读可用，cancel 是任意目录可用的清理逃生口；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。',
+    description: '查询/切换编排状态与结单门禁。不登记写域：有写能力的 orch-executor 写前必须持有本人 in_progress 且 write_scopes 非空的官方团队任务（tools/pre-execute 门禁），write_scopes 仅 advisory、插件不做路径后检。写动作（start/phase/complete/cancel）仅 orch-coordinator 可执行；start/phase/complete 只能在协调者已进入的 linked worktree 根执行，start 还要求官方 Team 可用且本 Team 无 in_progress 遗留任务；status 在任意目录只读可用，cancel 是任意目录可用的清理逃生口；受管子代理只能 action="status" 查看阶段与近期违规摘要。',
     parameters,
     output,
     async execute(rawArgs, exec): Promise<string> {
@@ -110,9 +103,9 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       const args: ToolArgs = parsed.data, preset = presetOf(exec?.agent)
       if (preset !== COORDINATOR_PRESET) {
         if (args.action === 'status' && isManagedPreset(preset)) {
-          return managedStatusOf(ctx, readStateAt(target.path), preset, exec?.agent)
+          return managedStatusOf(readStateAt(target.path), preset, exec?.agent)
         }
-        return 'orch_mode 写动作仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看自己的有效写域与近期违规摘要。'
+        return 'orch_mode 写动作仅 orch-coordinator 可执行；受管子代理只能 action="status" 查看阶段与近期违规摘要。'
       }
       if (args.action === 'status') return summaryOf(readStateAt(target.path))
       if (args.action === 'cancel') {
@@ -132,9 +125,12 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       }
       switch (args.action) {
         case 'start': {
-          const board = teamBoardOf(ctx, exec?.agent)
+          const board = teamProjectionOf(ctx, exec?.agent)
+          if (!board.ok || board.enabled !== true) {
+            const why = board.ok ? 'Team 模式未启用' : board.reason
+            return `拒绝 orch_mode start：官方 Team 不可用（${why}；需要在同一 root 开启 Agent Teams 且官方 agentTeam 投影可读），未开启编排。`
+          }
           const leftovers = inProgressTaskIds(board.tasks)
-          if (!board.available) return '拒绝 orch_mode start：官方 Team 不可用（需要在同一 root 开启 Agent Teams 且本 Team 任务板可读），未开启编排。'
           if (leftovers.length > 0) return `拒绝 orch_mode start：本 Team 仍有 ${leftovers.length} 个 in_progress 遗留任务（${leftovers.join('、')}），请先由 Team Lead 通过 team_task_update complete 或 release 处理，避免旧任务写域在重启后复活；未开启编排。`
           const next = updateStateAt(target.path, state => ({
             ...state,
@@ -143,7 +139,7 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
             evidence: [],
             lastWriteAt: undefined,
           }))
-          return `编排模式已开启（阶段 ${next.phase}，旧证据已清空，历史违规保留 ${next.violations.length} 条）。用 team_task_create 建 DAG，把写域写在官方任务 write_scopes 上并由 Lead 分配给负责人；受管子代理只对本人 in_progress 任务的写域有授权，越界改动执行后判失败且不回滚。`
+          return `编排模式已开启（阶段 ${next.phase}，旧证据已清空，历史违规保留 ${next.violations.length} 条）。用 team_task_create 建 DAG 并把相对写域写在官方 write_scopes 上；执行者写前须持有本人 in_progress 且 write_scopes 非空的任务（自行 claim 或由 Lead reassign），否则写工具与 Shell 被拒；write_scopes 仅 advisory，插件不校验写入路径。`
         }
         case 'phase': {
           const phase = args.phase
@@ -170,7 +166,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   getConfig()
   ctx.effect(() => bindDispatchLimit(ctx, () => getConfig().maxActiveTaskSessions))
   if (ctx.on === undefined) {
-    warn('orchestrator: 事件服务不可用，写域后检未注册（受管子代理的工具调用不会被拦截）')
+    warn('orchestrator: 事件服务不可用，写任务门禁与受保护分支后检未注册（受管子代理的工具调用不会被拦截）')
   } else {
     // 提问转发必须在写域守卫之前安装，命中时直接短路，不取受管根锁、不做 Git 快照。
     installQuestionForward(ctx)
