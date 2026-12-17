@@ -16,7 +16,7 @@
 
 **兼容影响**：可编辑字段少 1 项、哨兵行配置少 1 键；旧 YAML 残留的 `progressSourceNotice` 成为未知键被忽略，不告警、不自动删除；若其旧值 `true`，升级后该源知情提示静默失效（不再发送）。不再新增完整心跳/哨兵报告文件，旧报告链接对新提醒不再适用；已存在的报告文件仍可打开。不改变公开包导出、工具名与入参、事件来源 kind、根配置、状态文件路径/版本与旧配置迁移语义。
 
-**验证**：定稿树（合并 origin/main `682f779` 后）实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，396 pass / 0 fail / 0 skipped）、`pnpm run check:version`（2.4.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`）均退出码 0；`pnpm run check:metrics` 通过（assert 2605/2596、死导出 17、≥120 行函数 2，断言账本与基线一致）。2.4.0 的版本号、安装命令与发布说明已在本条目就位，实际发布未在本轮执行。
+**验证**：定稿树（合并 origin/main `682f779`、`cbe7bb9` 后）实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，396 pass / 0 fail / 0 skipped）、`pnpm run check:version`（2.4.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`）均退出码 0；`pnpm run check:metrics` 通过（assert 2605/2596、死导出 17、≥120 行函数 2，断言账本与基线一致）。2.4.0 的版本号、安装命令与发布说明已在本条目就位，实际发布未在本轮执行。
 
 ## 2.3.0（2026-12-18）—— 主会话提问转发与助理只读技能
 
