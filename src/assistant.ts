@@ -1,7 +1,9 @@
 // 助理预设的服务端工具：列出工作区、创建（或复用）会话并投递首条任务。
 // 隔离只靠任务消息里的确定性指令：服务端不查 git、不预建 worktree、不维护在途写者或串行队列；并发准入只读官方运行态。
 import { randomUUID } from 'node:crypto'
+import { TextDecoder } from 'node:util'
 import { z } from 'zod'
+import { livePresetOf } from './agents.ts'
 import {
   brandId,
   type Context, type HostToolOutput, type HostWorkspace, type SessionId, type SessionRequestId,
@@ -49,17 +51,9 @@ const executorIsolation = (isolation: IsolationChoice): string =>
     : `【隔离要求】动手修改任何文件前，先在你自己的会话调用 ${worktreeCall(isolation)} 新建独立 worktree（0.2.x 为 create_worktree，参数相同）。进入后核实实际分支与 worktree 路径符合任务要求再改。${WORKTREE_RULES}`
 
 const retrySuffix = (agentPreset: string, isolation: IsolationChoice | undefined): string => {
-  if (agentPreset === ASSISTANT_EXECUTOR_PRESET) {
-    if (isolation !== undefined) {
-      return `。可带 reuse_session_id 重试；reuse 不能传 isolation，重试时请把同样的隔离指令写进 task 正文：${worktreeCall(isolation)}（保持 worktree name/base 不变）。`
-    }
-    return '。可带 reuse_session_id 重试；reuse 不会追加隔离块，重试时请在 task 正文写明 worktree 隔离要求（先查 workspace_active_branches 选 base、不猜，先调用 enter_worktree/create_worktree 进入独立 worktree 再改）。'
-  }
-  if (agentPreset !== ASSISTANT_COORDINATOR_PRESET) return '。可带 reuse_session_id 重试。'
-  if (isolation !== undefined) {
-    return `。可带 reuse_session_id 重试；reuse 不能传 isolation，也不会自动追加隔离指令，重试时请把「先调用 ${worktreeCall(isolation)} 进入该 worktree」写在 task 正文最前。`
-  }
-  return '。可带 reuse_session_id 重试；reuse 不会追加隔离块，也不会自动带隔离，重试时请在 task 正文最前写明：先用 workspace_active_branches 选 base（不猜），再调用 enter_worktree({ name, from }) 进入唯一 worktree。'
+  if (agentPreset !== ASSISTANT_COORDINATOR_PRESET && agentPreset !== ASSISTANT_EXECUTOR_PRESET) return '。可带 reuse_session_id 重试。'
+  const marker = encodeRetryEnvelope(agentPreset, isolation)
+  return `。可带 reuse_session_id 重试补投（仍不能传 isolation 或 agent_preset）：请把下面整行标记逐字放在 task 第一行，换行后原样接上原任务正文，工具会按原创建角色还原与新建同源的隔离块与回报模板；本次不会自动重试，仍需你显式再次调用：\n${marker}`
 }
 
 const isolationInstruction = (agentPreset: string, isolation: IsolationChoice | undefined): string | undefined => {
@@ -98,7 +92,7 @@ const createParameters: Record<string, unknown> = {
     task: { type: 'string', description: '交给目标会话的完整任务描述；下发用〈任务单〉模板：目标写可观测结果，范围写允许写入的路径/写域或交付物（只读写只读），验收写通过标准与必跑命令/输出摘要，边界写隔离要求、禁止事项、依赖与已知风险；可在任务中指定其他回报模板（id 或中文名，如通用回报），未指定时工具按目标 preset 动态追加对应回报模板要求。正文尽量≤200字，超长由有写权限的 orch-executor 落当前 W 下 .dsh-orch/reports/ 并引用相对路径' },
     workspace_id: { type: 'string', description: '从 assistant_list_workspaces 结果里选中的工作区 id；新建会话必填。先列工作区按标题/路径判断，判断不了就用 ask_user_question 问用户，不猜' },
     title: { type: 'string', description: '会话标题（可选）' },
-    reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；复用不注入隔离块，沿用该会话当前权限；投递重试需把同样的 worktree 隔离要求写进 task 正文；复用无法得知目标 preset，尾部回报要求回退〈通用回报〉（结论/改动/验证/风险），任务显式指定其他模板以任务为准' },
+    reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；复用沿用该会话当前权限且永不新增隔离块，尾部回报按目标 live 当前有效 preset 动态选择（coordinator→〈交付汇报〉、explorer→〈探索回报〉并保留原生回传段、executor→〈执行回报〉、planner→〈计划摘要〉、verifier→〈验收回报〉、assistant→〈交付汇报〉；查不到、未知或服务异常回退〈通用回报〉），任务显式指定其他模板以任务为准。若新建 coordinator/executor 首投失败，失败文案末尾会给出整行补投标记：可将其逐字放在 task 第一行、换行后接原任务正文并传同一 reuse_session_id 显式补投，工具按原创建角色还原同源隔离块与回报模板；标记畸形或缺正文报参数错误；普通复用不要带此标记' },
     agent_preset: {
       type: 'string',
       description: '目标会话 preset（可选）：默认 orch-coordinator。仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本的任务（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略本参数交给协调者，由协调者进入 worktree、start 开启编排并在官方 Team 任务 write_scopes 记录写域后派执行者；也可按 main 既有能力直派 orch-executor（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入）。与 reuse_session_id 互斥；仅 orch-coordinator 或 orch-executor 可配 isolation，explorer、planner、verifier 或复用传 isolation 报参数错误。目标 preset 决定工具动态追加的回报模板：orch-coordinator→〈交付汇报〉、orch-explorer→〈探索回报〉、orch-executor→〈执行回报〉',
@@ -189,13 +183,12 @@ type ReuseOutcome = { readonly ok: true; readonly text: string } | { readonly ok
 
 const reuseSession = async (
   controller: NonNullable<Context['sessionController']>,
-  assistantSessionId: string,
   sessionId: string,
-  task: string,
+  content: string,
   signal: AbortSignal,
 ): Promise<ReuseOutcome> => {
   try {
-    const error = await prompted(controller, brandId<SessionId>(sessionId), taskMessage(task, undefined, assistantSessionId, 'after', undefined), signal)
+    const error = await prompted(controller, brandId<SessionId>(sessionId), content, signal)
     if (error !== undefined) return { ok: false, text: error }
     return { ok: true, text: JSON.stringify({ sessionId, reused: true }) }
   } catch (error) {
@@ -216,10 +209,52 @@ const recordDispatchSafely = async (ctx: Context, sourceSessionId: string, targe
 const taskField = z.string().trim().min(1)
 const titleField = z.string().trim().min(1).optional()
 const agentPresetField = z.enum(ASSISTANT_AGENT_PRESETS).optional()
-const isolationField = z.strictObject({
+const isolationSchema = z.strictObject({
   name: z.string().trim().min(1),
   from: z.string().trim().min(1).optional(),
-}).optional()
+})
+const isolationField = isolationSchema.optional()
+
+type WritePreset = typeof ASSISTANT_COORDINATOR_PRESET | typeof ASSISTANT_EXECUTOR_PRESET
+const RETRY_ENVELOPE_PREFIX = '[dsh-orch-retry:v1:'
+const RETRY_ENVELOPE_LINE = /^\[dsh-orch-retry:v1:([A-Za-z0-9_-]+)\](?:\r\n|\n)/
+const RETRY_ENVELOPE_INVALID = 'assistant_create_coordinator 参数非法：task 首行的 dsh-orch-retry 补投标记无效。请原样复制上次投递失败文案给出的整行标记放在 task 第一行，换行后原样接上原任务正文；普通复用不要带此标记。'
+const retryEnvelopePayload = z.strictObject({
+  v: z.literal(1),
+  preset: z.enum([ASSISTANT_COORDINATOR_PRESET, ASSISTANT_EXECUTOR_PRESET]),
+  isolation: isolationSchema.optional(),
+})
+
+// 补投信封只回放本次创建已解析的写角色与 worktree 意图；它不存服务端状态，也不构成鉴权或一次性凭据。
+const encodeRetryEnvelope = (preset: WritePreset, isolation: IsolationChoice | undefined): string => {
+  const encodedIsolation = isolation === undefined
+    ? undefined
+    : isolation.from === undefined ? { name: isolation.name } : { name: isolation.name, from: isolation.from }
+  const payload = { v: 1, preset, ...(encodedIsolation === undefined ? {} : { isolation: encodedIsolation }) }
+  return `${RETRY_ENVELOPE_PREFIX}${Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')}]`
+}
+
+type DecodedRetryEnvelope =
+  | { readonly ok: true; readonly preset: WritePreset; readonly isolation: IsolationChoice | undefined; readonly task: string }
+  | { readonly ok: false; readonly message: string }
+
+const decodeRetryEnvelope = (task: string): DecodedRetryEnvelope | undefined => {
+  if (!task.startsWith(RETRY_ENVELOPE_PREFIX)) return undefined
+  const match = RETRY_ENVELOPE_LINE.exec(task)
+  if (match === null) return { ok: false, message: RETRY_ENVELOPE_INVALID }
+  const remaining = task.slice(match[0].length)
+  if (remaining.trim() === '') return { ok: false, message: RETRY_ENVELOPE_INVALID }
+  try {
+    const bytes = Buffer.from(match[1] ?? '', 'base64url')
+    if (bytes.toString('base64url') !== match[1]) return { ok: false, message: RETRY_ENVELOPE_INVALID }
+    const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    const parsed = retryEnvelopePayload.safeParse(raw)
+    if (!parsed.success) return { ok: false, message: RETRY_ENVELOPE_INVALID }
+    return { ok: true, preset: parsed.data.preset, isolation: parsed.data.isolation, task: remaining }
+  } catch {
+    return { ok: false, message: RETRY_ENVELOPE_INVALID }
+  }
+}
 
 const reuseArgs = z.strictObject({
   mode: z.literal('reuse'),
@@ -294,15 +329,28 @@ const createCoordinator = async (ctx: Context, rawArgs: unknown, exec: GuardExec
     if (args.isolation !== undefined) {
       return 'assistant_create_coordinator 参数非法：isolation 仅可用于新建 orch-coordinator 或 orch-executor 会话，复用已有会话不能传 isolation（续派请在 task 里写清隔离要求）。'
     }
+    const retryIntent = decodeRetryEnvelope(args.task)
+    if (retryIntent !== undefined && !retryIntent.ok) return retryIntent.message
     const admission = admitDispatch(ctx, assistantSessionId, args.reuse_session_id)
     if (!admission.ok) return admission.message
     let outcome: ReuseOutcome
     try {
-      outcome = await reuseSession(controller, assistantSessionId, args.reuse_session_id, args.task, signal)
+      const content = retryIntent === undefined
+        ? taskMessage(args.task, undefined, assistantSessionId, 'after', livePresetOf(ctx, args.reuse_session_id))
+        : taskMessage(
+          retryIntent.task,
+          isolationInstruction(retryIntent.preset, retryIntent.isolation),
+          assistantSessionId,
+          retryIntent.preset === ASSISTANT_COORDINATOR_PRESET ? 'before' : 'after',
+          retryIntent.preset,
+        )
+      outcome = await reuseSession(controller, args.reuse_session_id, content, signal)
     } finally {
       admission.release()
     }
-    if (!outcome.ok) return outcome.text
+    if (!outcome.ok) {
+      return retryIntent === undefined ? outcome.text : `${outcome.text}${retrySuffix(retryIntent.preset, retryIntent.isolation)}`
+    }
     await recordDispatchSafely(ctx, assistantSessionId, args.reuse_session_id)
     return outcome.text
   }
@@ -375,7 +423,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。先判级：无需工作区访问或一句话能答的直接回答，不派会话；仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略 agent_preset 交给协调者，由协调者进入 worktree、start 开启编排并在官方 Team 任务 write_scopes 记录写域后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入任务指定的 worktree）。派会话前先调 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问用户，不猜。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id，延续不能与 agent_preset 或 isolation 同用，独立任务新建。隔离仅用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 见 schema，from 为选定 base；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree，复用前先等前一任务结束）；先按 isolation 参数说明用 workspace_active_branches 选 base。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start，并在官方 Team 任务 write_scopes 记录写域后再任何工作；未传 isolation 给 workspace_active_branches 通用兜底，base 以任务正文或用户确认为准，不猜），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己的会话调用 enter_worktree({ name, from }) 新建，省略 from 只传 name 复用；未传给 workspace_active_branches 兜底），汇报最后；复用会话不注入 enter 或隔离块。explorer、planner、verifier 或复用传 isolation 报参数错误。每个独立顶层写任务使用唯一 name/worktree，并行写任务 name 必须唯一，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 worktree 无需再 enter/exit，直派 executor 可自行切换 worktree；官方工具失败由模型换唯一 name 或停下报告，不自动清理半成品。服务端不查 git、不预建 worktree、不校验分支存在性、不检测同工作区写冲突、不自动重试。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。并行上限（根配置 maxActiveTaskSessions，默认 4）：名额为宿主内除当前主会话外的运行中顶层普通会话（含手动会话与 side/rewind，不含子代理）；新建或唤醒空闲/冷会话复用占名额，向已运行会话续派不占；满额或 agents 运行态不可用时直接返回普通文本拒绝，本次不创建、不投递、不排队，不循环重试、不换会话绕过，请等任务结束空闲后重试或请用户在「设置 → 智能编排 → 派发并发」调高上限。创建后结束回合，等会话汇报；收到汇报后按〈交付汇报〉模板向用户总结（交付/验证/风险/后续；长细节引用执行者已落盘的 .dsh-orch/reports/<slug>.md 相对路径，自己不写盘），不要自己拆任务或改文件。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。先判级：无需工作区访问或一句话能答的直接回答，不派会话；仅纯只读查证（单文件读取、单一事实查询、简单统计、一句话改写）可传 agent_preset 为 orch-explorer；任何可能写文件、生成源码/测试/配置/脚本（含小改动，不确定时也按写任务），或需拆解、并行、多轮验证、跨模块改动的任务省略 agent_preset 交给协调者，由协调者进入 worktree、start 开启编排并在官方 Team 任务 write_scopes 记录写域后派执行者；保留直派 orch-executor 入口（执行者有自己的 worktree 工具，可用 isolation 要求它自行进入任务指定的 worktree）。派会话前先调 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问用户，不猜。新任务传 task + workspace_id；同一目标的延续传 task + reuse_session_id，延续不能与 agent_preset 或 isolation 同用，独立任务新建。隔离仅用于新建 orch-coordinator 或 orch-executor：传 isolation 对象（name 见 schema，from 为选定 base；有 from 表示新建，省略 from 只传 name 表示复用已有同名 worktree，复用前先等前一任务结束）；先按 isolation 参数说明用 workspace_active_branches 选 base。新建 coordinator 的任务消息最前是 enter_worktree 前置块（先进入，再 orch_mode start，并在官方 Team 任务 write_scopes 记录写域后再任何工作；未传 isolation 给 workspace_active_branches 通用兜底，base 以任务正文或用户确认为准，不猜），正文随后、汇报最后；新建 executor 沿用既有行为：正文开头，隔离要求居中（有 isolation 要求执行者自己的会话调用 enter_worktree({ name, from }) 新建，省略 from 只传 name 复用；未传给 workspace_active_branches 兜底），汇报最后。普通复用只投递一条消息：沿用当前权限，不新建、不改角色或模型，不注入 enter 或隔离块；尾部回报按目标 live 当前有效 preset 动态选择（coordinator→〈交付汇报〉、explorer→〈探索回报〉并保留原生回传段、executor→〈执行回报〉、planner→〈计划摘要〉、verifier→〈验收回报〉、assistant→〈交付汇报〉；查不到、未知或服务异常回退〈通用回报〉）。新建 coordinator/executor 首投失败时，失败文案给出首行补投标记：把整行标记逐字放在 task 第一行、换行后原样接上原任务正文并传同一 reuse_session_id，即显式补投，按原创建角色还原与新建同源的隔离块与回报模板（仍不能传 isolation 或 agent_preset；标记畸形或缺正文报参数错误，不降级成普通投递）；不自动重试，须由调用者显式再次调用，且每次调用只投一条消息。explorer、planner、verifier 或复用传 isolation 报参数错误；explorer 首投失败不生成补投标记。每个独立顶层写任务使用唯一 name/worktree，并行写任务 name 必须唯一，同一 worktree 不得被两个独立协调者并发占用；常规协调者派发的子代理继承同一 worktree 无需再 enter/exit，直派 executor 可自行切换 worktree；官方工具失败由模型换唯一 name 或停下报告，不自动清理半成品。服务端不查 git、不预建 worktree、不校验分支存在性、不检测同工作区写冲突、不自动重试。新建会话（含其子代理）以完整权限（danger-full-access）运行；复用已有会话时沿用该会话当前权限。并行上限（根配置 maxActiveTaskSessions，默认 4）：名额为宿主内除当前主会话外的运行中顶层普通会话（含手动会话与 side/rewind，不含子代理）；新建或唤醒空闲/冷会话复用占名额，向已运行会话续派不占；满额或 agents 运行态不可用时直接返回普通文本拒绝，本次不创建、不投递、不排队，不循环重试、不换会话绕过，请等任务结束空闲后重试或请用户在「设置 → 智能编排 → 派发并发」调高上限。创建后结束回合，等会话汇报；收到汇报后按〈交付汇报〉模板向用户总结（交付/验证/风险/后续；长细节引用执行者已落盘的 .dsh-orch/reports/<slug>.md 相对路径，自己不写盘），不要自己拆任务或改文件。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

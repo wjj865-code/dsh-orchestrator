@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { agentById } from './agents.ts'
+import { agentById, effectivePresetOf } from './agents.ts'
 import type { Context } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
 import { COORDINATOR_PRESET, cwdOf, type GuardAgent } from './guards.ts'
@@ -96,16 +96,6 @@ const serviceOf = (ctx: Context, name: string): unknown => {
 }
 
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
-
-const effectivePresetOf = (ctx: Context, agent: unknown): string | undefined => {
-  if (!isObject(agent)) return undefined
-  const registry = serviceOf(ctx, 'agentPresets') as Partial<AgentPresetsLike> | undefined
-  if (registry === undefined || typeof registry.presetForSession !== 'function') return undefined
-  try {
-    const value = registry.presetForSession(agent.session)
-    return typeof value === 'string' && value !== '' ? value : undefined
-  } catch { return undefined }
-}
 
 const followupOf = (agent: unknown): ((message: SentinelMessage) => void) | undefined => {
   if (!isObject(agent)) return undefined
