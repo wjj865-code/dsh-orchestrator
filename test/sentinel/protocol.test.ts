@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  buildSentinelPacket, goalRevisionOf, humanSourceEvents, parseSentinelOutput, renderSentinelNotice, renderSentinelReport,
+  buildSentinelPacket, goalRevisionOf, humanSourceEvents, parseSentinelOutput, renderSentinelNotice,
 } from '../../src/sentinel-protocol.ts'
 
 const user = (seq: number, text: string, kind = 'user', extra: Record<string, unknown> = {}) => ({
@@ -133,15 +133,17 @@ test('数据包：总预算硬上限，保留最早请求与最新修订、首�
   }
 })
 
-test('提醒与报告确定性组装：四字段文案、只读声明、证据与置信度、报告含完整内容', () => {
+test('提醒确定性组装：四字段文案、只读声明、证据与置信度、建议归一化后随提醒发出且无详情或路径', () => {
   const finding = valid().findings[0]!
-  const notice = renderSentinelNotice({ finding: finding as never, reportRelativePath: '.dsh-orch/reports/sentinel-x.md' })
+  const notice = renderSentinelNotice({ finding: finding as never })
   assert.ok(notice.text.startsWith('[系统·哨兵审视｜建议非命令] 结论：需求要求删除又要求保留；改动：无（只读提醒）；验证：goal:S1（置信度 0.90，基于日志证据非实跑证明）；风险：'))
-  assert.match(notice.text, /可自行核对后忽略；不替代用户决定。详情：\.dsh-orch\/reports\/sentinel-x\.md$/)
-  const report = renderSentinelReport({ targetSessionId: 'target-1', binding: binding() as never, goalRevision: 'rev-1', finding: finding as never, generatedAt: 2000 })
-  assert.match(report, /哨兵审视报告/)
-  assert.match(report, /goal:S1/)
-  assert.match(report, /请核对取舍/)
-  assert.match(report, /不是实际运行证明/)
-  assert.match(report, /2020-01-01T00:00:02\.000Z|1970-01-01T00:00:02\.000Z/)
+  for (const field of ['结论：', '；改动：无（只读提醒）；验证：', '；风险：', '建议：', '不替代用户决定。']) assert.ok(notice.text.includes(field), field)
+  assert.ok(notice.text.endsWith('。建议：请核对取舍。可自行核对后忽略；不替代用户决定。'))
+  assert.equal(notice.text.includes('详情：'), false)
+  assert.equal(notice.text.includes('.md'), false)
+  assert.equal(notice.text.includes('.dsh-orch/reports'), false)
+  assert.equal(notice.text.includes('\n'), false)
+  assert.ok(notice.summary.startsWith('哨兵审视发现 instruction/high：需求要求删除又要求保留'))
+  const padded = renderSentinelNotice({ finding: { ...finding, suggestion: '  先核对取舍  ' } as never })
+  assert.ok(padded.text.endsWith('。建议：先核对取舍。可自行核对后忽略；不替代用户决定。'))
 })

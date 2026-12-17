@@ -154,7 +154,8 @@ test('安装态入口 / preset-tools 都可加载，内核只注入 tools + syst
   assert.equal(typeof sentinel.apply, 'function'); assert.equal(sentinel.name, 'dsh-orchestrator-sentinel')
   assert.deepEqual(sentinel.inject, [])
   const sentinelConfig = sentinel.Config as { dict: Record<string, { meta?: { default?: unknown } }> }
-  assert.equal(Object.keys(sentinelConfig.dict).length, 14)
+  assert.equal(Object.keys(sentinelConfig.dict).length, 13)
+  assert.equal('progressSourceNotice' in sentinelConfig.dict, false)
   assert.equal(sentinelConfig.dict.sentinel?.meta?.default, false)
   assert.equal(sentinelConfig.dict.progressHeartbeat?.meta?.default, true)
 })

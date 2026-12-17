@@ -22,5 +22,4 @@ export const DEFAULT_SENTINEL_FIELDS: SentinelFields = {
   progressHeartbeatMinutes: 10,
   progressStallMinutes: 20,
   progressCooldownMinutes: 15,
-  progressSourceNotice: false,
 }

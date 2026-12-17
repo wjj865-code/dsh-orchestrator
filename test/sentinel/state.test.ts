@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import {
   appendSentinelBinding, dispatchWatermarkFromEvents, latestBindingsByTarget, readSentinelBindings, sentinelBindingsPath,
 } from '../../src/dispatch-ledger.ts'
-import { readSentinelStore, sentinelStorePath, writeSentinelReport, writeSentinelStore } from '../../src/sentinel-state.ts'
+import { readSentinelStore, sentinelStorePath, writeSentinelStore } from '../../src/sentinel-state.ts'
 import { defaultState, peekStateAt, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import { tempDir } from '../helpers.ts'
 
@@ -49,19 +49,37 @@ test('私有状态：原子写入可读回；损坏/半写状态回默认且不�
   assert.deepEqual(readSentinelStore(join(home, 'none.json')), { version: 1, audits: [], targets: {} })
 })
 
-test('报告：独占创建不覆盖已有文件，重名自动换后缀，返回相对目标根路径', () => {
-  const root = tempDir('orch-sentinel-reports-')
-  const first = writeSentinelReport(root, '第一份', 2000, () => 'abcd1234')
-  const second = writeSentinelReport(root, '第二份', 2000, () => 'abcd1234')
-  assert.notEqual(first.absolutePath, second.absolutePath)
-  assert.ok(first.relativePath.startsWith('.dsh-orch/reports/sentinel-'))
-  assert.match(first.relativePath, /^\.dsh-orch\/reports\/sentinel-\d{8}T\d{6}\d{3}Z-abcd1234\.md$/)
-  assert.equal(readFileSync(first.absolutePath, 'utf8'), '第一份')
-  assert.equal(readFileSync(second.absolutePath, 'utf8'), '第二份')
-  assert.equal(readdirSync(join(root, '.dsh-orch', 'reports')).length, 2)
-  const heartbeat = writeSentinelReport(root, '心跳报告', 2000, () => 'beef0011', 'heartbeat')
-  assert.match(heartbeat.relativePath, /^\.dsh-orch\/reports\/heartbeat-19700101T000002000Z-beef0011\.md$/)
-  assert.equal(readFileSync(heartbeat.absolutePath, 'utf8'), '心跳报告')
+test('私有状态 v1：旧文件含已删诊断字段仍可读；错误、退避、指纹、小时窗口与心跳保留，重写后剥离旧键', () => {
+  const home = tempDir('orch-sentinel-legacy-v1-')
+  const path = sentinelStorePath({ DSH_HOME: home })
+  mkdirSync(join(path, '..'), { recursive: true })
+  const target = {
+    bindingId: 'b', goalRevision: 'r', firstSeenAt: 1, lastSeenAt: 2, lastAuditAt: 8, lastAuditedProgressSeq: 6, lastProgressSeq: 4, lastProgressAt: 4,
+    stallAudited: true, failures: 2, backoffUntil: 99, lastError: { at: 7, code: 'timeout', message: '审视超时' },
+    lastAuditFinishedAt: 8, lastAuditOutcome: { outcome: 'qualified-deferred', findingCount: 2, reason: 'window' },
+    lastNoticeAt: [1, 5], categoryNotices: { instruction: 1 }, fingerprints: [{ hash: 'fp-1', at: 1 }],
+    heartbeat: { dispatchedAt: 0, lastReportSeq: 1, lastReportAt: 2, lastProgressSeq: 4, lastProgressAt: 4, lastProgressRemindedSeq: 0, stallNotified: true, notices: 2, lastNoticeAt: 5, lastNoticeKind: 'stall' },
+  }
+  const legacyText = `${JSON.stringify({ version: 1, audits: [1, 5], targets: { t: target }, updatedAt: 9 })}\n`
+  writeFileSync(path, legacyText, 'utf8')
+  const store = readSentinelStore(path)
+  assert.equal(store.version, 1)
+  assert.deepEqual(store.audits, [1, 5])
+  const restored = store.targets.t!
+  assert.equal(Object.hasOwn(restored, 'lastAuditOutcome'), false, '已删诊断键被忽略')
+  assert.equal(Object.hasOwn(restored, 'lastAuditFinishedAt'), false)
+  assert.deepEqual(restored.lastError, { at: 7, code: 'timeout', message: '审视超时' })
+  assert.deepEqual([restored.failures, restored.backoffUntil, restored.lastAuditAt, restored.lastAuditedProgressSeq, restored.stallAudited], [2, 99, 8, 6, true])
+  assert.deepEqual(restored.lastNoticeAt, [1, 5])
+  assert.deepEqual(restored.categoryNotices, { instruction: 1 })
+  assert.deepEqual(restored.fingerprints, [{ hash: 'fp-1', at: 1 }])
+  assert.deepEqual(restored.heartbeat, target.heartbeat)
+  assert.equal(readFileSync(path, 'utf8'), legacyText, '读取不改写旧文件')
+  writeSentinelStore(path, store)
+  const rewritten = readFileSync(path, 'utf8')
+  assert.equal(rewritten.includes('lastAuditOutcome'), false)
+  assert.equal(rewritten.includes('lastAuditFinishedAt'), false)
+  assert.deepEqual(readSentinelStore(path).targets.t?.lastError, target.lastError, '重写后仍保留失败原因')
 })
 
 test('私有状态 v1：heartbeat 为可选兼容字段；缺失按默认次数 0/未催停滞，旧状态仍可读', () => {
