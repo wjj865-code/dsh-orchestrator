@@ -7,8 +7,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { evaluate, interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { tempDir } from '../helpers.ts'
 const PATCH_FILE = new URL('../../cordis.patch.yml', import.meta.url)
@@ -349,6 +349,33 @@ test('受管子代理统一文件/Shell 工具面：执行者保留写文件工�
     assert.equal(pluginById(plugins, 'tool-worktree') !== undefined, preset === 'orch-executor-preset', `${preset} worktree 仅执行者（协调者另外独挂）`)
   }
   for (const tool of ['enter_worktree', 'create_worktree', 'exit_worktree']) assert.equal(MANAGED_ROOT_DENY.includes(tool), false, `受管 deny 不得遮挡执行者 worktree 工具 ${tool}`)
+})
+
+test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill，随包技能目录可按需加载 karpathy-guidelines 且不改写授权', () => {
+  const plugins = presetPlugins('orch-verifier-preset')
+  const filesystemRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'skill-filesystem')
+  const skillRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-skill')
+  assert.equal(filesystemRows.length, 1, '验收者必须恰挂一条 skill-filesystem')
+  assert.equal(skillRows.length, 1, '验收者必须恰挂一条 tool-skill，skill 工具才真正可用')
+  const filesystem = filesystemRows[0] as YamlRow
+  assert.equal(childOf(filesystem, 'name')?.text, "name: '@deepseek-ai/dsh-skill-filesystem'", '验收者 skill-filesystem 插件名不符')
+  assert.equal(childOf(skillRows[0] as YamlRow, 'name')?.text, "name: '@deepseek-ai/dsh-tool-skill'", '验收者 tool-skill 插件名不符')
+  const config = childOf(filesystem, 'config')
+  assert.ok(config !== undefined, '验收者 skill-filesystem 缺 config')
+  const customDirs = childOf(config, 'customSkillDirs')
+  assert.ok(customDirs !== undefined, '验收者 skill-filesystem 缺 customSkillDirs')
+  assert.equal(customDirs.children.length, 1, '验收者只追加随包 worker 技能目录')
+  const entry = customDirs.children[0] as YamlRow
+  assert.ok(entry.text.startsWith('- !!js '), 'customSkillDirs 条目应为 !!js 相对包根解析表达式')
+  const baseUrl = new URL('../../cordis.patch.yml', import.meta.url).href
+  const resolved = evaluate({ process, baseUrl }, entry.text.slice('- !!js '.length).trim()) as unknown
+  const packageRoot = dirname(fileURLToPath(new URL('../../package.json', import.meta.url)))
+  assert.equal(resolved, join(packageRoot, 'skills', 'worker'), 'customSkillDirs 必须按包根解析到 skills/worker（技能群目录，而不是单个技能子目录）')
+  const skillFile = readFileSync(new URL('../../skills/worker/karpathy-guidelines/SKILL.md', import.meta.url), 'utf8')
+  assert.match(skillFile, /^name:\s*karpathy-guidelines\s*$/m, '随包技能目录必须提供 persona 引用的真实技能 karpathy-guidelines')
+  const rootTools = pluginById(plugins, 'preset-tools')
+  assert.ok(rootTools !== undefined, '验收者缺 preset-tools')
+  assert.equal(listOf(childOf(rootTools, 'config') as YamlRow, 'deny').includes('skill'), false, '窄 deny 不得遮挡 skill 工具')
 })
 
 test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理只增官方技能栈与回传工具，deny 原样保留', () => {

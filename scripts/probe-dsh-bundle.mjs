@@ -11,12 +11,12 @@
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
 //        解析出的新会话工具表仍直接包含它，并由该 explorer 实际调用它向 assistant 会话回传成功
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor；verifier 同样发现随包 worker 技能并实际调用 skill 加载 karpathy-guidelines
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
 //      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为上游整包 dsh-auto-memory）；协调者具备 memory_search/read/list/delete/prune/write；宿主 clientModules 的真实模块图含上游 dsh-auto-memory 且初始 application batch 覆盖它，从该行取到的 bundle 由上游 dsh-auto-memory/lib/client.js 提供并注册记忆侧栏入口
 //      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell + ask_user_question；只读三角色挂载层不含 write/edit/apply_patch，
-//        executor 保留全套写文件工具；不挂 tool-jobs、无后台/promote；
+//        executor 保留全套写文件工具；verifier 额外有只读 skill 工具；不挂 tool-jobs、无后台/promote；
 //        根作用域夹具工具（plugin_manager / terminal_send）对 standard 预设可见，对四个受管角色与协调者不可见（窄 deny 生效）
 //      - orch-coordinator 与 orch-executor 都挂官方 worktree 导航工具（其余受管角色与助理不挂）；直派 executor 可实际 enter/exit；planner 能加载 skills/planner，executor 能加载 skills/worker
 //      - 主仓里协调者 orch_mode start 被拒、status 只读可读，且不产生 .dsh-orch/state.json 或全局 ignore 副作用；受管子角色调 orch_mode 写动作被拒
@@ -398,7 +398,7 @@ export function apply(ctx) {
           'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
           'orch-explorer': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report'],
           'orch-planner': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report'],
-          'orch-verifier': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report'],
+          'orch-verifier': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report', 'skill'],
           'orch-sentinel': [],
         }
         const restrictedSummary = {}
@@ -868,6 +868,19 @@ export function apply(ctx) {
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
+      const missingVerifierSkills = ['karpathy-guidelines'].filter(s => !verifier.skillNames.includes(s))
+      report.checks.verifier.missingSkills = missingVerifierSkills
+      if (missingVerifierSkills.length > 0) report.errors.push('missing verifier skills: ' + missingVerifierSkills.join(', '))
+      const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-karpathy-guidelines', { name: 'karpathy-guidelines' })
+      const verifierSkillText = outputOf(verifierSkillResult)
+      const verifierSkillOk = verifierSkillResult?.isError === false && verifierSkillText.trim().length > 0
+      report.checks.verifier.karpathySkill = {
+        ok: verifierSkillOk,
+        isError: verifierSkillResult?.isError ?? null,
+        chars: verifierSkillText.length,
+        preview: verifierSkillText.slice(0, 120),
+      }
+      if (!verifierSkillOk) report.errors.push('verifier could not load karpathy-guidelines via skill tool: ' + JSON.stringify(verifierSkillResult ?? null).slice(0, 1000))
       // 第七预设 orch-sentinel：独立零工具审视者，工具表必须为空（无任何工具、无 run_code），且不进协调者/助理白名单。
       const sentinel = await inspectPreset('orch-sentinel')
       const sentinelTools = sentinel.toolNames
@@ -895,7 +908,7 @@ export function apply(ctx) {
         ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
         ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report']],
         ['planner', planner, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report']],
-        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report']],
+        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report', 'skill']],
         ['sentinel', sentinel, []],
       ]
       const ptcRestricted = {}

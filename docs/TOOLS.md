@@ -66,7 +66,7 @@
 | `cua_run_code`（Desktop dsh-cua） | 可见，执行被拒 | 可见，执行被拒 | 可见，执行被拒 | 守卫放行 | 可见，执行被拒 | dsh-cua 私有 PTC runtime 经 agent-own scope include 注册，不是继承工具，不受预设 deny/restrict 影响；`tools/execute` 最前层程序工具守卫拒绝六个受限预设（含助理与哨兵）直接调用（`ORCH_PROGRAM_TOOL_DENIED`），executor/非编排预设放行；可见 schema 不等于可执行 |
 | `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | ✓ | — | — | ✓ | — | `dsh-experimental-tool-worktree`（协调者与执行者各挂一行；其余角色默认不挂） |
 | `web_fetch` / `web_search` | — | ✓ | ✓ | ✓ | — | `dsh-tool-web` |
-| `skill` | ✓ | — | ✓ | ✓ | — | `dsh-tool-skill`（助理预设也挂 `skill-filesystem`+`tool-skill`，仅加载技能正文；无 `read` 不能读附件） |
+| `skill` | ✓ | — | ✓ | ✓ | ✓ | `dsh-tool-skill`（助理预设另挂 `skill-filesystem`+`tool-skill`，仅加载技能正文；验收者只读加载随包 `skills/worker`，按需引用 `karpathy-guidelines`） |
 | `todo` | — | — | — | ✓ | — | `dsh-tool-todo`（四个受管子代理都不挂 `tool-jobs`，无 `job_*` 与后台 Shell） |
 
 协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`。默认流程协调者先 `workspace_active_branches` 选 base 再 `enter_worktree` 一次进入唯一 W，活动编排期间 exit 被拒，complete/cancel 后放行；协调者已在 linked W 时二次 enter/create 被拒。执行者同样保留官方 worktree 工具，常规由协调者派发时继承同一 W 无需再 enter/exit，助理直派时可用 `isolation` 要求执行者自己进入/切换；任何角色 enter/create 前都先 ensure 全局 ignore。探索者、计划者与验收者不挂 `write`/`edit`/`apply_patch`（仅 `read` + `glob`/`grep` + 平台 Shell 探索/验证），Shell 写入与未知/新工具仍由执行后后检兜底（只读三角色保留平台 Shell 用于探索与验证，写边界仍靠后检而非前置阻止）；它们不是安全沙箱，空写域后写不允许，动态只读由后检覆盖。执行者始终保留写文件工具与 Shell，写权限由 `state.active` + 本人官方 `in_progress` 任务 `write_scopes` 即时授权并在执行后判定，越界不回滚；受管 non-Lead 的 `claim` 或携带 `write_scopes` 的 edit 被前置拒绝，Lead 用官方 `reassign`/`edit` 分配。主分支保护始终对受管子代理生效（仅 `protectDefaultBranch: false` 关闭）。`read`/`glob`/`grep` 白名单跳过快照/锁；其余默认后检。`working_directory` 对协调者与四个受管子代理都遮掉，避免会话 cwd 漂移。
@@ -95,10 +95,11 @@
 | 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-memory`（记忆查询、写入与清理）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、派发硬规则、〈任务单〉与回报模板路由）、`orch-verify`（按需复核与交付汇报）、`plan-protocol` |
 | 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
 | 执行者 | `skills/worker` | `executor-protocol`（写域、隔离、真实自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines`、`refactor` |
+| 验收者 | `skills/worker` | `karpathy-guidelines`（按需加载，作为改动量与简化审查的参考；通用写码准则，不等于项目规范清单）；同一目录实际还含 `executor-protocol`、`refactor` |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 
-七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（根继承的既有 `memory_*`/`plugin_manager` 见上），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 与 verifier 不挂技能，只读检索/证据分级或只读验收的核心自含 persona；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
+七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（根继承的既有 `memory_*`/`plugin_manager` 见上），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/worker`（复用执行者同一官方配置，不新增写文件/Shell 能力），改动量与项目规范符合度审查项常驻 persona，需要简化/外科手术式改动的判据时按需引用 `karpathy-guidelines`，技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
 
 ## 旧工具
 
