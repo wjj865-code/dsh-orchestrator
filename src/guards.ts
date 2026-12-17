@@ -113,6 +113,17 @@ export interface RepoSnapshot {
   readonly masterTip: string | null
 }
 
+/** status 与 HEAD 树差异共用同一豁免口径：插件产物与 ignore 命中的路径不进入受管集合。 */
+const unexemptPaths = (root: string, candidates: readonly string[], runGit: SnapshotGit): ReadonlySet<string> => {
+  const managed = candidates.filter(path => !path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
+  if (managed.length > 0) {
+    const checked = runGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], managed.map(path => `${path}\0`).join(''))
+    if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
+    for (const path of checked.stdout.split('\0')) ignored.add(path)
+  }
+  return new Set(managed.filter(path => !ignored.has(path)))
+}
+
 /** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；ignore 命中与插件自身产物目录不计入受管改动。 */
 export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnapshot => {
   const status = runGit(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all']), parsed: Array<{ path: string; header: string }> = []
@@ -126,15 +137,9 @@ export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnaps
     if (fields.length <= pathIndex) throw new Error('git status 条目格式异常')
     parsed.push({ path: fields.slice(pathIndex).join(' '), header: fields.slice(0, pathIndex).join(' ') })
   }
-  const candidates = parsed.filter(item => !item.path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
-  if (candidates.length > 0) {
-    const checked = runGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(item => `${item.path}\0`).join(''))
-    if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
-    for (const path of checked.stdout.split('\0')) ignored.add(path)
-  }
-  const paths = new Map<string, string>()
-  for (const item of candidates) {
-    if (ignored.has(item.path)) continue
+  const managed = unexemptPaths(root, parsed.map(item => item.path), runGit), paths = new Map<string, string>()
+  for (const item of parsed) {
+    if (!managed.has(item.path)) continue
     paths.set(item.path, `${item.header} ${fingerprintOf(resolve(root, item.path))}`)
   }
   const head = runGit(root, ['symbolic-ref', '-q', 'HEAD'])
@@ -150,6 +155,26 @@ export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnaps
     mainTip: refs.mainTip,
     masterTip: refs.masterTip,
   }
+}
+
+/** HEAD 树变化展开为受管路径：提交、切分支、reset 后 status 已干净，仍需按树差异逐路径判写域。 */
+const headTreeDeltaPathsOf = (
+  root: string, beforeOid: string | null, afterOid: string | null, runGit: SnapshotGit = git,
+): readonly string[] => {
+  if (beforeOid === afterOid) return []
+  let listed: string[]
+  if (beforeOid === null || afterOid === null) {
+    const oid = beforeOid ?? afterOid
+    if (oid === null) return []
+    const result = runGit(root, ['ls-tree', '-r', '--name-only', '-z', oid])
+    if (result.status !== 0) throw new Error(`git ls-tree 失败：${result.stderr.trim()}`)
+    listed = result.stdout.split('\0').filter(Boolean)
+  } else {
+    const result = runGit(root, ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', beforeOid, afterOid])
+    if (result.status !== 0) throw new Error(`git diff 失败：${result.stderr.trim()}`)
+    listed = result.stdout.split('\0').filter(Boolean)
+  }
+  return [...unexemptPaths(root, listed, runGit)]
 }
 
 const isProtectedRef = (ref: string | null): boolean => ref === 'refs/heads/main' || ref === 'refs/heads/master'
@@ -171,13 +196,16 @@ interface CheckResult {
 }
 
 /** 对比前后快照：受管路径按写域判定；只读时 Git 状态变化也是违规；保护分支只认 main/master。 */
-const checkChanges = (start: CallStart, before: RepoSnapshot, after: RepoSnapshot, writable: readonly string[]): CheckResult => {
+const checkChanges = (
+  start: CallStart, before: RepoSnapshot, after: RepoSnapshot, writable: readonly string[], headDeltaPaths: readonly string[],
+): CheckResult => {
   const entries: Array<{ path: string; reason: string }> = [],
     onProtected = start.protectionOn && (isProtectedRef(before.headRef) || isProtectedRef(after.headRef)),
     add = (path: string, reasons: string[]): void => { if (reasons.length > 0) entries.push({ path, reason: reasons.join(', ') }) }
+  const headDelta = new Set(headDeltaPaths)
   let changed = false
-  for (const path of new Set([...before.paths.keys(), ...after.paths.keys()])) {
-    if (before.paths.get(path) === after.paths.get(path)) continue
+  for (const path of new Set([...before.paths.keys(), ...after.paths.keys(), ...headDelta])) {
+    if (!headDelta.has(path) && before.paths.get(path) === after.paths.get(path)) continue
     changed = true
     const reasons: string[] = []
     if (!writable.some(scopePath => scopeAllows(start.root, scopePath, path))) reasons.push('outside-scope')
@@ -400,7 +428,13 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
         receipts.set(exec, { kind: 'unavailable', text: formatUnavailable(`after 快照失败：${describeError(error)}`, result) })
         return original()
       }
-      const verified = verificationOf(exec, result, start.preset), writable = writableScopesOf(ctx, readStateAt(start.statePath), exec.agent), check = checkChanges(start, before, after, writable)
+      let headDeltaPaths: readonly string[]
+      try { headDeltaPaths = headTreeDeltaPathsOf(start.root, before.headOid, after.headOid) } catch (error) {
+        invalidate(start, warn)
+        receipts.set(exec, { kind: 'unavailable', text: formatUnavailable(`HEAD 树差异读取失败：${describeError(error)}`, result) })
+        return original()
+      }
+      const verified = verificationOf(exec, result, start.preset), writable = writableScopesOf(ctx, readStateAt(start.statePath), exec.agent), check = checkChanges(start, before, after, writable, headDeltaPaths)
       try { commitOutcome(start, check, Date.now(), verified, warn) } catch (error) {
         warn(`后检状态提交失败：${describeError(error)}`)
         invalidate(start, warn)
