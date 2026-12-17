@@ -1,5 +1,13 @@
 # Changelog
 
+## 未发布（待发版定稿）
+
+**修复：默认安装下自动记忆入口不显示**。记忆工具仍由上游注册，但 `orch-auto-memory` 原先以本包包装子路径 `@wjj865-code/dsh-orchestrator/auto-memory` 为 `name`；DSH 按活跃 Loader 行所属 npm 包收拢 `dsh.client`，这条行只让编排包自己的客户端入图，上游 `dsh-auto-memory` 的 web client 不会进入浏览器模块图。
+
+- **改法**：`orch-auto-memory` 行保留 id 和 `disabled` 让位语义，`name` 改为上游整包 `dsh-auto-memory`，使上游 server `apply` 与上游 web client 由同一活跃行提供。已有其它 `dsh-auto-memory` 行或旧包装入口行时本行仍禁用以免重复注册；模块不可解析时仍禁用降级。
+- **兼容影响**：默认路径不再经过 #36 的薄包装，记忆工具同名冲突按上游原生行为处理，不再保证整插件回滚/跳过；`src/auto-memory-plugin.ts`、`./auto-memory` 导出与原有隔离测试保留为显式备用，只有显式引用该导出的消费者仍获得回滚。无新增配置键、依赖或宿主改动。
+- **回归/文档**：`cordis-patch-yaml.test.ts` 覆盖默认行身份、自有行不误禁用、已有上游/旧包装行让位与解析失败降级；`probe` 在隔离真实 `dsh web` 中断言加载行、真实 `ctx.clientModules.graph()`、初始 application batch、上游 `lib/client.js` bundle 的实际服务与记忆模块/侧栏入口注册。同步契约基线、ARCHITECTURE、DSH-BUILTINS、compat、CONTRIBUTING 与薄包装注释；发版时把本段定稿为 SemVer 版本条目。
+
 ## 2.3.0（2026-12-18）—— 主会话提问转发与助理只读技能
 
 **一句话**：在 v2.2.1 基础上，为主会话助理派发链（协调者及探索者/计划者/执行者/验收者等后代）的 `ask_user_question` 增加最外层拦截、投递到源助理并经 `assistant_answer_question` 回传真实回答，同时给主助理预设开放官方只读技能正文加载；向后兼容的新功能，按 SemVer 从 2.2.1 升至 2.3.0。

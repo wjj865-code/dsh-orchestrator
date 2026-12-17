@@ -1,4 +1,6 @@
-// #36：薄包装已安装的 dsh-auto-memory。只把上游 apply 收到的 ctx.tools.register 包一层：
+// #36 的显式备用薄包装，不再由 bundle 的 orch-auto-memory 默认行加载（默认行直接加载上游整包，
+// 让 server apply 与上游 web client 同源；只有显式引用 ./auto-memory 的消费者才获得以下回滚）。
+// 包装已安装的 dsh-auto-memory：只把上游 apply 收到的 ctx.tools.register 包一层：
 // 记录每次成功注册的 disposer；上游因同名工具冲突（宿主两条完整文案之一，普通 Error）中止时，
 // 回滚本次已注册的全部工具并跳过整个插件（不注册任何记忆工具、面板路由或监听），不做逐工具降级。
 import { Config as upstreamConfig, apply as upstreamApply, inject as upstreamInject } from 'dsh-auto-memory'
