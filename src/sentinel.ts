@@ -1,7 +1,6 @@
 // 独立哨兵插件装配的只读审视运行时：周期找到期目标 → 独立无工具哨兵 → 严格校验 → 策略/去重 → 持久化判定 → followup。
 // 提醒只是给协调者的建议，不改任务状态、证据、代码或 git；所有失败按退避吞掉，不让插件崩溃。
-import { randomBytes, randomUUID } from 'node:crypto'
-import { rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { agentById } from './agents.ts'
@@ -9,22 +8,21 @@ import type { Context } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
 import { COORDINATOR_PRESET, cwdOf, type GuardAgent } from './guards.ts'
 import {
-  evaluateProgressHeartbeat, extractProgressSignals, heartbeatNoticeCommitted, HEARTBEAT_RECENT_ACTIVITY_MS, renderHeartbeatNotice, renderHeartbeatReport, renderProgressSourceNotice,
-  type HeartbeatReminder, type HeartbeatRunningEvidence, type ProgressSignals,
+  evaluateProgressHeartbeat, extractProgressSignals, heartbeatNoticeCommitted, renderHeartbeatNotice,
+  type HeartbeatReminder, type ProgressSignals,
 } from './progress-watch.ts'
 import { auditDue, pruneCategoryNotices, pruneNoticeWindow, selectNotice, SENTINEL_DEFAULTS, sentinelBackoffMs } from './sentinel-policy.ts'
 import {
-  buildSentinelPacket, clipText, goalRevisionOf, humanSourceEvents, parseSentinelOutput, renderSentinelNotice, renderSentinelReport, SENTINEL_PRESET, sentinelTargetSignals,
+  buildSentinelPacket, clipText, goalRevisionOf, humanSourceEvents, parseSentinelOutput, renderSentinelNotice, SENTINEL_PRESET, sentinelTargetSignals,
   type BuiltSentinelPacket, type SentinelFinding,
 } from './sentinel-protocol.ts'
 import {
-  defaultHeartbeatState, latestBindingsByTarget, readSentinelBindings, readSentinelStore, readSessionEvents, sentinelBindingsPath, sentinelStorePath, writeSentinelReport, writeSentinelStore,
+  defaultHeartbeatState, latestBindingsByTarget, readSentinelBindings, readSentinelStore, readSessionEvents, sentinelBindingsPath, sentinelStorePath, writeSentinelStore,
   type SentinelBinding, type SentinelHeartbeatState, type SentinelStore, type SentinelTargetState,
 } from './sentinel-state.ts'
 import { findStateRoot, peekStateAt, stateFileForRoot } from './state.ts'
 
 export const DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS = 5 * 60_000
-export const DEFAULT_SENTINEL_MONITOR_MS = 2000
 const MAX_TARGETS = 64
 const TARGET_INACTIVE_RETENTION_MS = 7 * 24 * 60 * 60_000
 
@@ -42,13 +40,10 @@ export interface SentinelOptions {
   maxNoticesPerHour?: NumberSource
   contextChars?: NumberSource
   timeoutMs?: NumberSource
-  monitorMs?: NumberSource
   progressHeartbeatMs?: NumberSource
   progressStallMs?: NumberSource
   progressCooldownMs?: NumberSource
-  progressSourceNotice?: () => boolean
   now?: () => number
-  randomId?: () => string
   newMessageId?: () => string
   env?: NodeJS.ProcessEnv
   home?: string
@@ -70,8 +65,6 @@ interface SentinelMessage {
 }
 
 interface AgentLike extends GuardAgent {
-  id?: string
-  session?: { id?: string; header?: { agentPreset?: string; cwd?: string } }
   followup?: (message: SentinelMessage) => void
 }
 
@@ -81,8 +74,6 @@ interface SubagentsLike { startActivation: (spec: Record<string, unknown>) => Pr
 interface SessionQueryLike { readSession: (sessionId: string) => Promise<unknown> }
 interface AgentsLike { get: (id: string) => unknown }
 interface AgentPresetsLike { presetForSession: (session: unknown) => unknown }
-interface AgentStatusInfoLike { agent?: { id?: unknown }; id?: unknown; status?: unknown }
-interface SubagentRunInfoLike { id?: unknown; parentSessionId?: unknown; provider?: unknown }
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object'
 
@@ -184,7 +175,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
   const storePath = sentinelStorePath(env, home)
   const bindingsPath = sentinelBindingsPath(env, home)
   const nowFn = options.now ?? (() => Date.now())
-  const randomId = options.randomId ?? (() => randomBytes(4).toString('hex'))
   const newMessageId = options.newMessageId ?? (() => randomUUID())
   const enabled = options.enabled ?? (() => true)
   const heartbeatEnabled = options.heartbeatEnabled ?? (() => true)
@@ -224,50 +214,9 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
     maxNotices: (): number => Math.max(0, Math.trunc(readNumber(options.maxNoticesPerHour, SENTINEL_DEFAULTS.sentinelMaxNoticesPerHour))),
     contextChars: (): number => Math.max(0, Math.floor(readNumber(options.contextChars, SENTINEL_DEFAULTS.sentinelContextChars))),
     timeoutMs: (): number => Math.max(1, readNumber(options.timeoutMs, DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS)),
-    monitorMs: (): number => Math.max(0, readNumber(options.monitorMs, DEFAULT_SENTINEL_MONITOR_MS)),
     heartbeatMs: (): number => ms(options.progressHeartbeatMs, 10),
     heartbeatStallMs: (): number => ms(options.progressStallMs, 20),
     heartbeatCooldownMs: (): number => ms(options.progressCooldownMs, 15),
-  }
-  const showSourceNotice = options.progressSourceNotice ?? (() => false)
-  const runningAgents = new Set<string>()
-  const directChildren = new Map<string, Map<string, string>>()
-  const eventOn = (ctx as unknown as { on?: (event: string, handler: (info: unknown) => void) => unknown }).on
-  if (typeof eventOn === 'function') {
-    eventOn.call(ctx, 'agent/status', info => {
-      if (!isObject(info)) return
-      const payload = info as AgentStatusInfoLike
-      const id = isObject(payload.agent) && typeof payload.agent.id === 'string' ? payload.agent.id : typeof payload.id === 'string' ? payload.id : undefined
-      if (id === undefined || id === '') return
-      if (payload.status === 'running') runningAgents.add(id)
-      else runningAgents.delete(id)
-    })
-    eventOn.call(ctx, 'subagent/start', info => {
-      if (!isObject(info)) return
-      const payload = info as SubagentRunInfoLike
-      const id = typeof payload.id === 'string' ? payload.id : undefined
-      const parent = typeof payload.parentSessionId === 'string' ? payload.parentSessionId : undefined
-      if (id === undefined || parent === undefined) return
-      const registry = serviceOf(ctx, 'agents') as Partial<AgentsLike> | undefined
-      const child = registry !== undefined && typeof registry.get === 'function' ? agentById(registry, id) : undefined
-      const preset = effectivePresetOf(ctx, child)
-        ?? (isObject(child) && isObject(child.session) && isObject(child.session.header) && typeof child.session.header.agentPreset === 'string'
-          ? child.session.header.agentPreset
-          : typeof payload.provider === 'string' ? payload.provider : 'subagent')
-      if (preset === SENTINEL_PRESET) return
-      const children = directChildren.get(parent) ?? new Map<string, string>()
-      children.set(id, preset)
-      directChildren.set(parent, children)
-    })
-    eventOn.call(ctx, 'subagent/end', info => {
-      if (!isObject(info)) return
-      const id = typeof (info as SubagentRunInfoLike).id === 'string' ? (info as SubagentRunInfoLike).id as string : undefined
-      if (id === undefined) return
-      for (const [parent, children] of directChildren) {
-        children.delete(id)
-        if (children.size === 0) directChildren.delete(parent)
-      }
-    })
   }
 
   interface InFlight {
@@ -278,7 +227,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
     promise?: Promise<void>
     activation?: SubagentActivationLike
     timeoutTimer?: ReturnType<typeof setTimeout>
-    monitorTimer?: ReturnType<typeof setInterval>
   }
   let inFlight: InFlight | undefined
   let stopped = false
@@ -316,7 +264,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       target.failures = failuresBefore + 1
       target.backoffUntil = at + sentinelBackoffMs(failuresBefore)
       target.lastError = { at, code, message: clipText(message, 400) }
-      target.lastAuditFinishedAt = at
       if (previous.lastAuditedProgressSeq === undefined) delete target.lastAuditedProgressSeq
       else target.lastAuditedProgressSeq = previous.lastAuditedProgressSeq
       target.lastSeenAt = at
@@ -329,7 +276,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
 
   const clearInFlightTimers = (cur: InFlight): void => {
     if (cur.timeoutTimer !== undefined) { clearTimeout(cur.timeoutTimer); cur.timeoutTimer = undefined }
-    if (cur.monitorTimer !== undefined) { clearInterval(cur.monitorTimer); cur.monitorTimer = undefined }
   }
 
   const cancelInFlight = (reason: string): void => {
@@ -396,16 +342,9 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       const target = reconcileTarget(store.targets[targetId], binding, goalRevision, scanStarted)
       const heartbeat = target.heartbeat ?? defaultHeartbeatState(binding.dispatchedAt)
       const signals: ProgressSignals = extractProgressSignals(binding, targetEvents)
-      const running: HeartbeatRunningEvidence = {
-        agentRunning: runningAgents.has(targetId),
-        activeSubagents: directChildren.get(targetId)?.size ?? 0,
-        pendingToolCalls: signals.pendingToolCalls,
-        recentActivity: signals.latestActivityAt > 0 && scanStarted - signals.latestActivityAt <= HEARTBEAT_RECENT_ACTIVITY_MS,
-      }
       const evaluation = evaluateProgressHeartbeat({
         state: heartbeat, binding, signals, now: scanStarted,
         config: { heartbeatMs: current.heartbeatMs(), stallMs: current.heartbeatStallMs(), cooldownMs: current.heartbeatCooldownMs() },
-        evidence: running,
       })
       target.heartbeat = evaluation.state
       target.lastSeenAt = scanStarted
@@ -421,16 +360,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       const exactTarget = agentById(agentRegistry, targetId)
       if (exactTarget !== liveTarget || followupOf(exactTarget) === undefined) continue
 
-      let reportFile: { absolutePath: string; relativePath: string } | undefined
-      try {
-        const report = renderHeartbeatReport({ binding, goalRevision, signals, reminder, now: scanStarted, state: evaluation.state })
-        reportFile = writeSentinelReport(root, report, scanStarted, randomId, 'heartbeat')
-      } catch (error) {
-        warn(`orchestrator progress: 心跳报告写入失败，仍发送短提醒且不引用报告路径：${errorText(error)}`)
-      }
-      const notice = renderHeartbeatNotice({
-        reminder, ...(reportFile === undefined ? {} : { reportRelativePath: reportFile.relativePath }),
-      })
+      const notice = renderHeartbeatNotice({ reminder })
       const message: SentinelMessage = {
         id: newMessageId(), role: 'user', content: [{ type: 'text', text: notice.text }],
         source: { kind: 'orchestrator-progress', form: 'notice', summary: notice.summary },
@@ -441,47 +371,19 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
         writeSentinelStore(storePath, store)
       } catch (error) {
         target.heartbeat = evaluation.state
-        if (reportFile !== undefined) { try { rmSync(reportFile.absolutePath, { force: true }) } catch { /* 孤立报告清理失败只告警 */ } }
         warn(`orchestrator progress: 心跳催办状态落盘失败，已放弃本次入箱：${errorText(error)}`)
         continue
       }
-      let delivered = false
       try {
         const followup = followupOf(exactTarget)
         if (followup === undefined) throw new Error('目标 followup 不可用')
         followup.call(exactTarget, message)
-        delivered = true
       } catch (error) {
         target.heartbeat = evaluation.state
         try { writeSentinelStore(storePath, store) } catch (rollbackError) {
           warn(`orchestrator progress: 心跳投递失败后的状态回滚失败：${errorText(rollbackError)}`)
         }
-        if (reportFile !== undefined) { try { rmSync(reportFile.absolutePath, { force: true }) } catch { /* 未投递不留报告 */ } }
         warn(`orchestrator progress: 向协调者 ${targetId} 投递心跳失败，不记成功并回滚次数/冷却：${errorText(error)}`)
-      }
-      if (!delivered) continue
-
-      if (showSourceNotice() && !stopped && !cur.cancelled && heartbeatEnabled()) {
-        const latestSource = latestBindingsByTarget(readSentinelBindings(bindingsPath)).get(targetId)
-        if (latestSource?.bindingId === binding.bindingId && binding.sourceSessionId !== targetId) {
-          const sourceAgent = agentById(agentRegistry, binding.sourceSessionId)
-          if (isObject(sourceAgent) && sourceAgent.id === binding.sourceSessionId && sourceAgent !== exactTarget) {
-            const sourceFollowup = followupOf(sourceAgent)
-            if (sourceFollowup !== undefined) {
-              const sourceNotice = renderProgressSourceNotice({
-                targetSessionId: targetId, reminder,
-                ...(reportFile === undefined ? {} : { reportRelativePath: reportFile.relativePath }),
-              })
-              const sourceMessage: SentinelMessage = {
-                id: newMessageId(), role: 'user', content: [{ type: 'text', text: sourceNotice.text }],
-                source: { kind: 'orchestrator-progress', form: 'notice', summary: sourceNotice.summary },
-              }
-              try { sourceFollowup.call(sourceAgent, sourceMessage) } catch (error) {
-                warn(`orchestrator progress: 可选源主会话只读知情投递失败（不回滚已成功的协调者催办）：${errorText(error)}`)
-              }
-            }
-          }
-        }
       }
     }
 
@@ -595,22 +497,6 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       }, current.timeoutMs())
       cur.timeoutTimer = timeout
 
-      const monitorMs = current.monitorMs()
-      if (monitorMs > 0) {
-        const monitor = (): void => {
-          if (cur.cancelled || cur.timedOut) return
-          const alive = agentById(agentRegistry, targetId)
-          if (alive === undefined || alive === null || followupOf(alive) === undefined) { cancelInFlight('target-gone'); return }
-          if (effectivePresetOf(ctx, alive) !== COORDINATOR_PRESET) { cancelInFlight('preset-changed'); return }
-          const latest = latestBindingsByTarget(readSentinelBindings(bindingsPath)).get(targetId)
-          if (latest === undefined || latest.bindingId !== binding.bindingId) { cancelInFlight('binding-changed'); return }
-          const activeNow = peekStateAt(stateFileForRoot(root))
-          if (activeNow === undefined || !activeNow.active) cancelInFlight('target-inactive')
-        }
-        cur.monitorTimer = setInterval(monitor, monitorMs)
-        cur.monitorTimer.unref?.()
-      }
-
       const spec: Record<string, unknown> = {
         provider: 'spawn',
         agentPreset: SENTINEL_PRESET,
@@ -664,7 +550,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       const finishedAt = nowFn()
 
       // 结果回来后重新核实：目标仍精确在线、仍是协调者、绑定未换、源目标版本未改、active 仍为 true。
-      const revalidated = await (async (): Promise<{ ok: true; agent: AgentLike; root: string } | { ok: false; reason: string }> => {
+      const revalidated = await (async (): Promise<{ ok: true; agent: AgentLike } | { ok: false; reason: string }> => {
         if (stopped || !enabled()) return { ok: false, reason: 'disabled' }
         const live = agentById(agentRegistry, targetId)
         if (live === undefined || live === null || followupOf(live) === undefined) return { ok: false, reason: 'target-gone' }
@@ -681,7 +567,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
         const rootNow = findStateRoot(cwdNow)
         const stateNow = peekStateAt(stateFileForRoot(rootNow))
         if (stateNow === undefined || !stateNow.active) return { ok: false, reason: 'target-inactive' }
-        return { ok: true, agent: live as AgentLike, root: rootNow }
+        return { ok: true, agent: live as AgentLike }
       })()
       if (!revalidated.ok) {
         rollbackAttempt(binding, goalRevision, startedAt, previous)
@@ -715,14 +601,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
         targetId, goalRevision, findings, state: previousTarget, now: finishedAt,
         duplicateMs: current.duplicateMs(), maxNoticesPerHour: current.maxNotices(),
       })
-      const qualifiedDeferred = selection.deferred.filter(item => item.reason !== 'below-threshold')
-      const outcome = {
-        at: finishedAt,
-        findings: findings.length,
-        deferred: qualifiedDeferred.map(item => ({ category: item.finding.category, severity: item.finding.severity, confidence: item.finding.confidence })),
-      }
       freshTarget.lastAuditAt = startedAt
-      freshTarget.lastAuditFinishedAt = finishedAt
       freshTarget.lastAuditedProgressSeq = progressSeq
       freshTarget.lastSeenAt = finishedAt
       freshTarget.failures = 0
@@ -732,24 +611,13 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       freshStore.updatedAt = finishedAt
 
       if (selection.delivered === undefined) {
-        freshTarget.lastAuditOutcome = outcome
         freshStore.targets[targetId] = freshTarget
         try { writeSentinelStore(storePath, freshStore) } catch (error) { warn(`orchestrator sentinel: 保存审视结论失败：${errorText(error)}`) }
         return
       }
 
       const candidate = selection.delivered
-      const report = renderSentinelReport({
-        targetSessionId: targetId, binding, goalRevision, finding: candidate.finding, generatedAt: finishedAt,
-      })
-      let reportFile: { absolutePath: string; relativePath: string }
-      try {
-        reportFile = writeSentinelReport(revalidated.root, report, finishedAt, randomId)
-      } catch (error) {
-        recordFailure(binding, goalRevision, previous, 'report-write-failed', `哨兵报告写入失败：${errorText(error)}`)
-        return
-      }
-      const notice = renderSentinelNotice({ finding: candidate.finding, reportRelativePath: reportFile.relativePath })
+      const notice = renderSentinelNotice({ finding: candidate.finding })
       const message: SentinelMessage = {
         id: newMessageId(), role: 'user', content: [{ type: 'text', text: notice.text }],
         source: { kind: 'orchestrator-sentinel', form: 'notice', summary: notice.summary },
@@ -759,15 +627,10 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       freshTarget.categoryNotices = categoryNotices
       freshTarget.fingerprints = [...freshTarget.fingerprints, { hash: candidate.fingerprint, at: finishedAt }]
       freshTarget.lastNoticeAt = [...pruneNoticeWindow(freshTarget.lastNoticeAt, finishedAt), finishedAt]
-      freshTarget.lastAuditOutcome = {
-        ...outcome,
-        delivered: { category: candidate.finding.category, severity: candidate.finding.severity, confidence: candidate.finding.confidence },
-      }
       freshStore.targets[targetId] = freshTarget
       try {
         writeSentinelStore(storePath, freshStore)
       } catch (error) {
-        try { removeReport(reportFile.absolutePath) } catch { /* 孤立报告清理失败只告警 */ }
         recordFailure(binding, goalRevision, previous, 'state-commit-failed', `投递判定落盘失败：${errorText(error)}`)
         return
       }
@@ -777,13 +640,11 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
         if (followup === undefined) throw new Error('目标 followup 不可用')
         followup.call(revalidated.agent, message)
       } catch (error) {
-        try { removeReport(reportFile.absolutePath) } catch { /* 报告清理失败不回滚已判定未投递语义 */ }
         // 回滚已投递判定（指纹、类别冷却、小时窗口、消耗的进展），并从这个版本已有失败次数开始退避。
         try {
           const rollbackStore = readSentinelStore(storePath)
           const rollbackTarget = structuredClone(previousTarget)
           rollbackTarget.lastAuditAt = startedAt
-          rollbackTarget.lastAuditFinishedAt = finishedAt
           rollbackTarget.lastSeenAt = finishedAt
           rollbackTarget.failures = previousTarget.failures + 1
           rollbackTarget.backoffUntil = finishedAt + sentinelBackoffMs(previousTarget.failures)
@@ -854,8 +715,4 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
   if (active()) armTimer()
   ctx.effect?.(() => stop)
   return { scan, refresh, stop }
-}
-
-const removeReport = (absolutePath: string): void => {
-  rmSync(absolutePath, { force: true })
 }

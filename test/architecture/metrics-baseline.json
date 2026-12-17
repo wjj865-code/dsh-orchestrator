@@ -8,39 +8,33 @@
   },
   "code": {
     "files": 28,
-    "totalLines": 5544,
-    "codeLines": 4879,
-    "commentLines": 185,
-    "blankLines": 480,
-    "astStatements": 4205
+    "totalLines": 5212,
+    "codeLines": 4566,
+    "commentLines": 180,
+    "blankLines": 466,
+    "astStatements": 3990
   },
   "type": {
-    "asExpressions": 57,
+    "asExpressions": 49,
     "asConst": 11,
-    "questionTokens": 363,
-    "conditionalExpressions": 237,
-    "catchClauses": 108,
+    "questionTokens": 318,
+    "conditionalExpressions": 215,
+    "catchClauses": 100,
     "anyKeywords": 0,
     "tsIgnore": 0,
-    "longFunctionCount": 3,
+    "longFunctionCount": 2,
     "longFunctions": [
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 181,
-        "lines": 677
-      },
-      {
-        "file": "src/sentinel.ts",
-        "name": "runHeartbeatScan",
-        "line": 344,
-        "lines": 149
+        "line": 172,
+        "lines": 547
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 494,
-        "lines": 316
+        "line": 396,
+        "lines": 275
       }
     ]
   },
@@ -54,7 +48,7 @@
       },
       {
         "file": "src/progress-watch.ts",
-        "line": 87,
+        "line": 82,
         "classification": "best-effort",
         "reason": "解析工具调用参数字符串仅用于提取 session_id；解析失败按非匹配处理，不信任结构"
       },
@@ -78,7 +72,7 @@
       },
       {
         "file": "src/sentinel-state.ts",
-        "line": 93,
+        "line": 79,
         "classification": "validated",
         "reason": "私有状态 JSON.parse 后经 zod storeSchema.safeParse，坏内容回落空状态"
       },
@@ -108,7 +102,7 @@
     },
     "errorText": {
       "declarations": 1,
-      "calls": 19
+      "calls": 16
     },
     "errorTextOf": {
       "declarations": 0,
@@ -133,13 +127,7 @@
     {
       "file": "src/progress-watch.ts",
       "name": "HEARTBEAT_KIND_LABEL",
-      "line": 15,
-      "kind": "value"
-    },
-    {
-      "file": "src/progress-watch.ts",
-      "name": "describeRunningEvidence",
-      "line": 282,
+      "line": 13,
       "kind": "value"
     },
     {
@@ -223,37 +211,31 @@
     {
       "file": "src/sentinel-state.ts",
       "name": "emptySentinelStore",
-      "line": 87,
+      "line": 73,
       "kind": "value"
     },
     {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS",
-      "line": 26,
-      "kind": "value"
-    },
-    {
-      "file": "src/sentinel.ts",
-      "name": "DEFAULT_SENTINEL_MONITOR_MS",
-      "line": 27,
+      "line": 25,
       "kind": "value"
     }
   ],
   "assertions": {
-    "raw": 2623,
-    "adjusted": 2614,
+    "raw": 2606,
+    "adjusted": 2597,
     "implementationLock": 0,
     "duplicateScenario": 9,
-    "rewriteRemoved": 95,
-    "ledgerEntries": 34,
+    "rewriteRemoved": 187,
+    "ledgerEntries": 46,
     "skipped": 0
   },
   "tests": {
     "files": 39,
-    "lines": 10636
+    "lines": 10542
   },
   "docs": {
     "files": 11,
-    "lines": 1231
+    "lines": 1240
   }
 }

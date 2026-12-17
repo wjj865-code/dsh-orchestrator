@@ -124,7 +124,7 @@ sequenceDiagram
 本插件助理路径：`create({ workspaceId, agentPreset })` → `ctx.get('permissionPresets')?.setPreset({ sessionId, preset: 'danger-full-access' })` → `rename`（可选）→ `prompt(...)`。创建失败与投递失败分开报告；`reuse_session_id` 只 `prompt`、不改权限。主管道只写 `sessionController`；`ctx.get('agents')` 是官方只读运行态：`agents.list()` 按登记顺序返回全部 live Agent（含 idle），`agents.get(id)` 返回 live Agent 或 `undefined`（冷会话）。本插件派发并发只同步读这两个方法与 `Agent.status`、`session.header.origin`：除当前 caller 外所有 `running` 且 `origin !== 'subagent'` 的 live 会话计入，idle 与子代理不计；不订阅 `agent/status`、不镜像 running 集合、不把账本当运行态。缺 `agents`、缺/坏 `list`/`get`、调用抛错或返回畸形时 fail-closed，拒绝新建与唤醒空闲/冷复用，不退回无限制；该能力读取失败不改变现有其他路径的 warn 降级策略。
 
 - 原始日志读取：`ctx.sessionQuery.readSession(sessionId)` 返回 `{ session, inheritedEventCount, events }`，事件为 `{ seq, time, type, data }`；`user/message` 的 `data` 即 UserMessage（`source.kind` 在顶层），`assistant/message` 在 `data.message.content`，工具调用/结果在 `data.name`/`data.arguments`/`data.message.isError`。本插件哨兵与进度心跳只读来源/目标原始事件，不写日志；读不到时 warn 一次并跳过本轮，缺 `sessionQuery.readSession` 时哨兵与心跳都降级跳过。
-- 直接 `followup`：看门狗、哨兵、心跳与可选源提示在目标精确 live 时向 `agent.followup(userMessage)` 入箱一条只读用户消息（`source.kind` 分别为 `orchestrator-watchdog` / `orchestrator-sentinel` / `orchestrator-progress`，后两者 `form: 'notice'`）；只是入箱，不代表模型已经读或执行，也不取消、不阻塞、不改任务状态。缺少 `agents.get`/`agentPresets.presetForSession` 或目标 not live/inactive 时心跳与哨兵降级跳过；可选源提示只对精确 live 源会话入箱，失败不回滚已成功的协调者催办。
+- 直接 `followup`：看门狗、哨兵与心跳在目标精确 live 时向 `agent.followup(userMessage)` 入箱一条只读用户消息（`source.kind` 分别为 `orchestrator-watchdog` / `orchestrator-sentinel` / `orchestrator-progress`，后两者 `form: 'notice'`）；只是入箱，不代表模型已经读或执行，也不取消、不阻塞、不改任务状态。缺少 `agents.get`/`agentPresets.presetForSession` 或目标 not live/inactive 时心跳与哨兵降级跳过。心跳与哨兵都只提醒协调者，不向源主会话另发知情提示，也不生成完整报告文件。
 
 - `ctx.workspaceRegistry`（`@deepseek-ai/dsh-workspace`）：`list(): Workspace[]`（`{ id, title, path }`）、`resolveByPath(path)`、`create(path, title?)`。`assistant_list_workspaces` 来自 `list()`；指挥舱来自 `resolveByPath` / `create`。
 - `ctx.get('permissionPresets').setPreset({ sessionId, preset })` → `{ currentValue }`；本插件用 `danger-full-access`。只对 live session 生效，未知 preset/非 live 报 `gateway/bad-request`；不在 `inject` 里，缺失只 warn/降级。
@@ -166,11 +166,11 @@ sequenceDiagram
 | `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
 | `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 本插件已不订阅 |
 | `tools/change` | emit | 无载荷 | 否 | 工具注册/遮挡变化；0.2.x `preset-tools` 增量补 deny |
-| `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳仅内存记录活跃直接子代理（排除哨兵） |
-| `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档（不再写 `lastSubagentEndAt`）；哨兵/心跳清内存运行迹象，不写任务状态 |
+| `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳不订阅、不记录运行迹象 |
+| `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档（不再写 `lastSubagentEndAt`）；哨兵/心跳不订阅、不写任务状态 |
 | `subagent/provider-added` / `-removed` | emit | `SubagentProvider` / `name` | `provider-added` 同步抛错会使 provider 注册失败并回滚；`-removed` 否 | tool-subagent 随 provider 注册/卸载工具 |
 | `agent/created` | serial | `{ agent, source, signal? }` | 可 await | per-agent 初始化（在 `agent.ctx` 注册行为，建议按 practices 包装 effect） |
-| `agent/status` | emit | `{ agent, status: 'idle' \| 'running' }` | 否 | 只观察；不要轮询。哨兵/心跳仅用它维护内存运行迹象，不进判定、不落盘；派发并发不订阅该事件，每次派发同步读 `agents.list/get` |
+| `agent/status` | emit | `{ agent, status: 'idle' \| 'running' }` | 否 | 只观察；不要轮询。派发并发不订阅该事件，每次派发同步读 `agents.list/get`；哨兵/心跳不订阅 |
 | `agent/turn-stopping` | serial | `{ agent, turn, signal }` | 可 await，但不能否决收尾；要继续须 `agent.steer()`（抛错会走错误路径） | 回合收尾前检查/补通知 |
 | `agent/pre-step` | waterfall | `({ agent, messages, turn, step, signal, modelSelection }, next) → PreStepDecision` | 可拒绝；可改步进消息 | `next()` 已含 runtime context（工作目录/时间等），改写请基于 `await next()` 的结果展开保留字段；`next()` 只能调一次 |
 | `agent/assistant-stream` | emit | `{ agent, frame }` | 否 | 流式 UI/进度，不做持久状态 |
@@ -180,7 +180,7 @@ sequenceDiagram
 | `worktree/cleanup` | emit | `{ sessionId, path, cleanup }` | 否 | 观察归档清理；无 start/enter 事件 |
 | `workspace/session-activity` / `session-archived` / `session-stop` / `session-unarchiving` | waterfall / parallel | `SessionActivityRequest` | 可协作停止/跟随 | 归档生命周期；worktree 清理由它驱动 |
 | `system-prompt/assemble` | waterfall | `(assembly, context, next)` | 可整份替换 | 不要用来改工具或加文本；用 `systemPrompt.context`/`section` |
-| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 5 键（看门狗/派发并发热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 14 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
+| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 5 键（看门狗/派发并发热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 13 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
 
 > 事件模式：`emit` 只通知；`serial` 依次 await；`parallel` 并行 await；`waterfall` 可拦截/改写，不拥有决定时必须 `return next()`。完整列表以 `cordis_inspect` 的 `Event.listEvents` 为准。`tools/pre-execute` 不能改 `exec.arguments`；`tools.guard` 不能异步；没有 subagent 专属的可否决开始事件（`subagent/start` 只读），但 `agent/created`（含子代理创建）抛错可让创建失败；worktree 没有开始/进入事件。
 > serial 事件要谨慎：`agent/created` 抛错会让 Agent 创建失败，`agent/turn-stopping` / `agent/created` 返回非空值会跳过后续监听器；`tools/change` 监听器抛错会回滚触发它的注册/限制；`session/created` 的同步抛错可 veto 创建（异步拒绝不行），且此时 Agent 尚未注册、不能 append。订阅者不要做无界或阻塞的工作。

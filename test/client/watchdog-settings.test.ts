@@ -27,7 +27,6 @@ const SENTINEL_BASE: SentinelFields = {
   progressHeartbeatMinutes: 10,
   progressStallMinutes: 20,
   progressCooldownMinutes: 15,
-  progressSourceNotice: false,
 }
 
 const withWatchdogDraft = (patch: Partial<DraftOf<WatchdogFields>>): DraftOf<WatchdogFields> =>
@@ -39,7 +38,7 @@ const withSentinelDraft = (patch: Partial<DraftOf<SentinelFields>>): DraftOf<Sen
 const watchdogDict = KernelConfig.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
 const sentinelDict = SentinelConfig.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
 
-test('默认值与各自服务端 Config schema、运行时默认值一致：根 4 可编辑键 + 哨兵行 14 键，共 18 键且互不重叠', () => {
+test('默认值与各自服务端 Config schema、运行时默认值一致：根 4 可编辑键 + 哨兵行 13 键，共 17 键且互不重叠', () => {
   assert.deepEqual(DEFAULT_WATCHDOG_FIELDS, { idleWatchdog: true, idleWatchdogMinutes: 15, idleWatchdogIntervalMinutes: 5, maxActiveTaskSessions: 4 })
   assert.deepEqual(DEFAULT_SENTINEL_FIELDS, {
     sentinel: false,
@@ -55,14 +54,14 @@ test('默认值与各自服务端 Config schema、运行时默认值一致：根
     progressHeartbeatMinutes: 10,
     progressStallMinutes: 20,
     progressCooldownMinutes: 15,
-    progressSourceNotice: false,
   })
   assert.deepEqual(Object.keys(DEFAULT_WATCHDOG_FIELDS).sort(), [...WATCHDOG_MODEL.editableKeys].sort())
   assert.deepEqual(Object.keys(DEFAULT_SENTINEL_FIELDS).sort(), [...SENTINEL_MODEL.editableKeys].sort())
   assert.equal(WATCHDOG_MODEL.editableKeys.length, 4)
-  assert.equal(SENTINEL_MODEL.editableKeys.length, 14)
+  assert.equal(SENTINEL_MODEL.editableKeys.length, 13)
   const all = [...WATCHDOG_MODEL.editableKeys, ...SENTINEL_MODEL.editableKeys]
-  assert.equal(new Set(all).size, 18)
+  assert.equal(new Set(all).size, 17)
+  assert.equal((all as readonly string[]).includes('progressSourceNotice'), false, '退役键不可编辑')
   assert.equal((all as readonly string[]).includes('protectDefaultBranch'), false)
 
   assert.deepEqual(Object.keys(watchdogDict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch'])
@@ -87,7 +86,7 @@ test('默认值与各自服务端 Config schema、运行时默认值一致：根
   }
 })
 
-test('readFields：根表单只取看门狗与派发并发 4 键，哨兵行只取自己的 14 键；旧行遗留键与另一行键都忽略', () => {
+test('readFields：根表单只取看门狗与派发并发 4 键，哨兵行只取自己的 13 键；旧行遗留键、退役键与另一行键都忽略', () => {
   assert.deepEqual(WATCHDOG_MODEL.readFields({
     protectDefaultBranch: false,
     ...WATCHDOG_BASE,
@@ -108,7 +107,8 @@ test('readFields：根表单只取看门狗与派发并发 4 键，哨兵行只�
   }
   assert.equal(WATCHDOG_MODEL.readFields({ ...WATCHDOG_BASE, idleWatchdog: 'yes' }), undefined)
   assert.equal(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, sentinel: 'yes' }), undefined)
-  assert.equal(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, progressSourceNotice: 1 }), undefined)
+  assert.equal(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, progressHeartbeat: 'yes' }), undefined)
+  assert.deepEqual(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, progressSourceNotice: true }), SENTINEL_BASE, '退役键被忽略，不阻断其余字段回显')
 })
 
 test('readFields：任一数值缺失或不符合运行端口径都按空态处理', () => {
@@ -185,7 +185,7 @@ test('parseDraft：分钟允许正小数，整数字段接受正整数并返回�
     sentinelMaxNoticesPerHour: '2.0',
     sentinelContextChars: '1e4',
     sentinel: true,
-    progressSourceNotice: true,
+    progressHeartbeat: false,
   })
   const parsed = SENTINEL_MODEL.parseDraft(draft)
   assert.equal(parsed.ok, true)
@@ -202,7 +202,7 @@ test('parseDraft：分钟允许正小数，整数字段接受正整数并返回�
   assert.equal(parsed.fields.sentinelMaxNoticesPerHour, 2)
   assert.equal(parsed.fields.sentinelContextChars, 10000)
   assert.equal(parsed.fields.sentinel, true)
-  assert.equal(parsed.fields.progressSourceNotice, true)
+  assert.equal(parsed.fields.progressHeartbeat, false)
   assert.equal(draft.sentinelIntervalMinutes, '0.5', '草稿文本不应被解析结果覆盖')
   assert.deepEqual(Object.keys(parsed.fields).sort(), [...SENTINEL_MODEL.editableKeys].sort())
 })
@@ -218,7 +218,7 @@ test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有
       assert.notEqual(parsed.errors[key], '')
     }
   }
-  for (const key of SENTINEL_MODEL.editableKeys.filter(item => !['sentinel', 'progressHeartbeat', 'progressSourceNotice', 'sentinelMaxAuditsPerHour', 'sentinelMaxNoticesPerHour', 'sentinelContextChars'].includes(item))) {
+  for (const key of SENTINEL_MODEL.editableKeys.filter(item => !['sentinel', 'progressHeartbeat', 'sentinelMaxAuditsPerHour', 'sentinelMaxNoticesPerHour', 'sentinelContextChars'].includes(item))) {
     for (const bad of decimalBad) {
       const parsed = SENTINEL_MODEL.parseDraft(withSentinelDraft({ [key]: bad }))
       assert.equal(parsed.ok, false, `sentinel ${key}=${bad} 应拒绝`)
@@ -269,15 +269,15 @@ test('saveOps（无重置意图）：每张表单只提交自己行内与快照�
   ])
   const sentinelOps = SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({
     sentinel: true,
+    progressHeartbeat: false,
     sentinelIntervalMinutes: '0.5',
     sentinelMaxNoticesPerHour: '4',
-    progressSourceNotice: true,
   }))
   assert.deepEqual(sentinelOps, [
     { op: 'set', path: ['sentinel'], value: true },
     { op: 'set', path: ['sentinelIntervalMinutes'], value: 0.5 },
     { op: 'set', path: ['sentinelMaxNoticesPerHour'], value: 4 },
-    { op: 'set', path: ['progressSourceNotice'], value: true },
+    { op: 'set', path: ['progressHeartbeat'], value: false },
   ])
   assert.equal(sentinelOps.some(op => op.path[0]?.startsWith('idleWatchdog')), false, '哨兵表单不得提交看门狗键')
   assert.equal(sentinelOps.some(op => op.path[0] === 'maxActiveTaskSessions'), false, '哨兵表单不得提交派发并发键')
@@ -308,7 +308,7 @@ test('保存操作拒绝非法草稿，不产生任何 set/unset', () => {
   }
 })
 
-test('saveOps：恢复默认只 unset 各自插件行的全部键——根 4 键、哨兵行 14 键，不触碰另一行或 protectDefaultBranch', () => {
+test('saveOps：恢复默认只 unset 各自插件行的全部键——根 4 键、哨兵行 13 键，不触碰另一行或 protectDefaultBranch', () => {
   const watchdogBase: WatchdogFields = { ...DEFAULT_WATCHDOG_FIELDS, idleWatchdog: false, idleWatchdogMinutes: 7.5 }
   const watchdogOps = WATCHDOG_MODEL.saveOps(watchdogBase, WATCHDOG_MODEL.draftOf(DEFAULT_WATCHDOG_FIELDS), WATCHDOG_MODEL.editableKeys)
   assert.deepEqual(watchdogOps, WATCHDOG_MODEL.editableKeys.map(key => ({ op: 'unset', path: [key] })))
@@ -316,26 +316,26 @@ test('saveOps：恢复默认只 unset 各自插件行的全部键——根 4 键
   assert.deepEqual(watchdogOps.find(op => op.path[0] === 'maxActiveTaskSessions'), { op: 'unset', path: ['maxActiveTaskSessions'] })
   assert.equal(watchdogOps.some(op => op.path[0] === 'protectDefaultBranch'), false)
 
-  const sentinelBase: SentinelFields = { ...DEFAULT_SENTINEL_FIELDS, sentinel: true, sentinelContextChars: 8000, progressSourceNotice: true }
+  const sentinelBase: SentinelFields = { ...DEFAULT_SENTINEL_FIELDS, sentinel: true, sentinelContextChars: 8000, progressHeartbeat: false }
   const sentinelOps = SENTINEL_MODEL.saveOps(sentinelBase, SENTINEL_MODEL.draftOf(DEFAULT_SENTINEL_FIELDS), SENTINEL_MODEL.editableKeys)
   assert.deepEqual(sentinelOps, SENTINEL_MODEL.editableKeys.map(key => ({ op: 'unset', path: [key] })))
-  assert.equal(sentinelOps.length, 14)
+  assert.equal(sentinelOps.length, 13)
   assert.equal(sentinelOps.some(op => op.path[0] === 'protectDefaultBranch' || op.path[0] === 'idleWatchdog'), false)
   assert.equal(sentinelOps.some(op => op.op === 'set' || 'value' in op), false)
 })
 
 test('saveOps：恢复默认后重新改过的键回普通脏键规则，其余重置键继续 unset', () => {
   const sentinelBase: SentinelFields = { ...DEFAULT_SENTINEL_FIELDS, sentinel: true }
-  const resetExceptEdited = SENTINEL_MODEL.editableKeys.filter(key => key !== 'progressSourceNotice' && key !== 'progressCooldownMinutes')
+  const resetExceptEdited = SENTINEL_MODEL.editableKeys.filter(key => key !== 'progressHeartbeat' && key !== 'progressCooldownMinutes')
   const draft = withSentinelDraft({
-    progressSourceNotice: true,
+    progressHeartbeat: false,
     progressCooldownMinutes: '12.5',
   })
   const ops = SENTINEL_MODEL.saveOps(sentinelBase, draft, resetExceptEdited)
-  assert.equal(ops.filter(op => op.op === 'unset').length, 12)
+  assert.equal(ops.filter(op => op.op === 'unset').length, 11)
   assert.deepEqual(ops.filter(op => op.op === 'set'), [
+    { op: 'set', path: ['progressHeartbeat'], value: false },
     { op: 'set', path: ['progressCooldownMinutes'], value: 12.5 },
-    { op: 'set', path: ['progressSourceNotice'], value: true },
   ])
   assert.equal(ops.some(op => op.path[0] === 'idleWatchdogMinutes' || op.path[0] === 'idleWatchdog'), false)
   assert.equal(ops.some(op => op.op === 'set' && op.path[0] === 'sentinel'), false, '未重新改动的哨兵键仍走 unset')

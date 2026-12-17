@@ -5,7 +5,7 @@
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：7 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier / orch-sentinel）全部就绪
-//      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 14 键
+//      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 13 键（减重后：哨兵 9 + 心跳 4）
 //      - orch-assistant 工具面完整允许清单：assistant_list_workspaces / assistant_create_coordinator / assistant_answer_question / skill / ask_user_question + 根继承 workspace_active_branches、既有 memory_*（orch-auto-memory 补位行直接加载上游 dsh-auto-memory）、探针根夹具 plugin_manager；仍无 write/edit/apply_patch/bash/pwsh/read/glob/grep/终端/任务板/orch_mode/cua_run_code/wait_agent
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
@@ -258,7 +258,7 @@ export function apply(ctx) {
         rootRows: allLoaderEntries.filter(entry => entry.parent?.ctx?.fiber?.entry === undefined).map(loaderEntrySnapshot),
         registryEntries: allLoaderEntries.filter(entry => String(entry.options?.name ?? '').includes('tool-registry') || String(entry.options?.id ?? '').includes('tool-registry')).map(loaderEntrySnapshot),
       }
-      // 独立哨兵运行时：新行由 Loader 激活，设置面按插件归属拆成根 4 键（含只读 YAML 的 protectDefaultBranch）与新行 14 键。
+      // 独立哨兵运行时：新行由 Loader 激活，设置面按插件归属拆成根 5 键（含只读 YAML 的 protectDefaultBranch）与新行 13 键。
       const sentinelRuntimeRows = allLoaderEntries.filter(entry => entry.options?.name === '@wjj865-code/dsh-orchestrator/sentinel').map(loaderEntrySnapshot)
       const sentinelRuntime = sentinelRuntimeRows.length === 1 ? sentinelRuntimeRows[0] : null
       report.checks.sentinelRuntime = { rows: sentinelRuntimeRows }
@@ -277,7 +277,7 @@ export function apply(ctx) {
           report.checks.settingsForms = { root: rootFields, sentinel: sentinelFields }
           const expectedRoot = ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch']
           if (JSON.stringify(rootFields) !== JSON.stringify(expectedRoot)) report.errors.push('orchestrator settings form fields mismatch: ' + JSON.stringify(rootFields))
-          if (sentinelFields.length !== 14 || !sentinelFields.includes('sentinel') || !sentinelFields.includes('sentinelIntervalMinutes') || !sentinelFields.includes('progressHeartbeat') || !sentinelFields.includes('progressSourceNotice')) report.errors.push('sentinel settings form fields mismatch: ' + JSON.stringify(sentinelFields))
+          if (sentinelFields.length !== 13 || !sentinelFields.includes('sentinel') || !sentinelFields.includes('sentinelIntervalMinutes') || !sentinelFields.includes('progressHeartbeat') || sentinelFields.includes('progressSourceNotice')) report.errors.push('sentinel settings form fields mismatch: ' + JSON.stringify(sentinelFields))
           if (sentinelFields.some(field => field.startsWith('idleWatchdog'))) report.errors.push('sentinel settings form leaked watchdog fields: ' + JSON.stringify(sentinelFields))
         } catch (err) {
           report.errors.push('settings describe failed: ' + String(err?.message ?? err).slice(0, 500))

@@ -1,15 +1,13 @@
-// 进度心跳纯逻辑：只读原始日志信号，判定是否催协调者向源主会话阶段汇报或说明卡点。
-// 不调用模型/工具，不取消、不判定死锁；通知自身、失败与仍在运行迹象都不刷新确认进展锚点。
+// 进度心跳纯逻辑：只读原始日志信号，判定是否催协调者阶段汇报或说明卡点。
+// 不调用模型/工具，不取消、不判定死锁；通知自身、失败与重试都不刷新确认进展锚点。
 import { defaultHeartbeatState, type SentinelBinding, type SentinelHeartbeatState } from './sentinel-state.ts'
 
 export const HEARTBEAT_MAX_NOTICES = 3
-export const HEARTBEAT_RECENT_ACTIVITY_MS = 5 * 60_000
 export const PROGRESS_HEARTBEAT_DEFAULTS = {
   progressHeartbeat: true,
   progressHeartbeatMinutes: 10,
   progressStallMinutes: 20,
   progressCooldownMinutes: 15,
-  progressSourceNotice: false,
 } as const
 export type HeartbeatKind = 'report' | 'stall'
 export const HEARTBEAT_KIND_LABEL: Record<HeartbeatKind, string> = { report: '阶段汇报', stall: '卡点说明' }
@@ -61,9 +59,6 @@ export interface ProgressSignals {
   progressSinceReport: ConfirmedProgressSignal[]
   lastProgressSinceReportSeq?: number
   lastProgressSinceReportAt?: number
-  pendingToolCalls: number
-  /** 仅由工作类日志事件推得；不含插件提醒、用户消息或失败通知。 */
-  latestActivityAt: number
 }
 
 interface ToolCallInfo { name: string; arguments: unknown }
@@ -89,23 +84,17 @@ const reportTargetsSource = (rawArguments: unknown, sourceSessionId: string): bo
   return stringAt(args, 'session_id') === sourceSessionId
 }
 
-/** 从目标原始日志提取确认进展、成功对外汇报与仅在途证据；各类锚点全部来自日志时间与 seq。 */
+/** 从目标原始日志提取确认进展与成功对外汇报；各类锚点全部来自日志时间与 seq。 */
 export function extractProgressSignals(binding: Pick<SentinelBinding, 'sourceSessionId' | 'targetSeqAtDispatch'>, events: readonly unknown[]): ProgressSignals {
   const calls = new Map<string, ToolCallInfo>()
-  const pending = new Set<string>()
   const confirmed: ConfirmedProgressSignal[] = []
   const reports: Array<{ seq: number; time: number }> = []
-  let latestActivityAt = 0
   for (const event of rawEvents(events)) {
     if (event.seq < binding.targetSeqAtDispatch) continue
     const data = isObject(event.data) ? event.data : undefined
-    if (event.type === 'assistant/message' || event.type === 'tool/call' || event.type === 'tool/result') {
-      latestActivityAt = Math.max(latestActivityAt, event.time)
-    }
     if (event.type === 'tool/call') {
       const callId = stringAt(data, 'callId')
       if (callId === undefined || callId === '') continue
-      pending.add(callId)
       const name = stringAt(data, 'name')
       if (name !== undefined && name !== '') calls.set(callId, { name, arguments: data?.arguments })
       continue
@@ -113,7 +102,6 @@ export function extractProgressSignals(binding: Pick<SentinelBinding, 'sourceSes
     if (event.type === 'tool/result') {
       const message = recordAt(data, 'message')
       const callId = stringAt(message, 'toolCallId') ?? stringAt(message, 'callId') ?? stringAt(data, 'callId') ?? stringAt(sourceOf(message), 'callId')
-      if (callId !== undefined) pending.delete(callId)
       const failed = message?.isError === true || data?.error !== undefined
       if (failed) continue
       const call = callId === undefined ? undefined : calls.get(callId)
@@ -141,16 +129,7 @@ export function extractProgressSignals(binding: Pick<SentinelBinding, 'sourceSes
     ...(lastOverall === undefined ? {} : { lastConfirmedProgressSeq: lastOverall.seq, lastConfirmedProgressAt: lastOverall.time }),
     progressSinceReport,
     ...(lastSinceReport === undefined ? {} : { lastProgressSinceReportSeq: lastSinceReport.seq, lastProgressSinceReportAt: lastSinceReport.time }),
-    pendingToolCalls: pending.size,
-    latestActivityAt,
   }
-}
-
-export interface HeartbeatRunningEvidence {
-  agentRunning: boolean
-  activeSubagents: number
-  pendingToolCalls: number
-  recentActivity: boolean
 }
 
 export interface HeartbeatConfig {
@@ -171,7 +150,6 @@ export interface HeartbeatReminder {
   progressCount: number
   lastProgressSeq?: number
   progressSeqAtNotice?: number
-  evidence: HeartbeatRunningEvidence
 }
 
 export interface HeartbeatEvaluation {
@@ -192,7 +170,6 @@ export function evaluateProgressHeartbeat(input: {
   signals: ProgressSignals
   now: number
   config: HeartbeatConfig
-  evidence?: Partial<HeartbeatRunningEvidence>
 }): HeartbeatEvaluation {
   const { binding, signals, now, config } = input
   let state: SentinelHeartbeatState = { ...input.state, stallNotified: input.state.stallNotified ?? false, notices: input.state.notices ?? 0 }
@@ -224,12 +201,6 @@ export function evaluateProgressHeartbeat(input: {
 
   const noReportAnchor = Math.max(binding.dispatchedAt, state.lastReportAt ?? 0)
   const notices = state.notices
-  const evidence: HeartbeatRunningEvidence = {
-    agentRunning: input.evidence?.agentRunning === true,
-    activeSubagents: Math.max(0, Math.trunc(input.evidence?.activeSubagents ?? 0)),
-    pendingToolCalls: Math.max(0, Math.trunc(input.evidence?.pendingToolCalls ?? 0)),
-    recentActivity: input.evidence?.recentActivity === true,
-  }
   if (notices >= HEARTBEAT_MAX_NOTICES) return { state }
   const cooldown = notices > 0 && state.lastNoticeAt !== undefined ? heartbeatCooldownForNext(notices, config.cooldownMs) : 0
   if (notices > 0 && state.lastNoticeAt !== undefined && now - state.lastNoticeAt < cooldown) return { state }
@@ -250,7 +221,7 @@ export function evaluateProgressHeartbeat(input: {
       reminder: {
         kind: 'report', number, maxNotices: HEARTBEAT_MAX_NOTICES, nextCooldownMinutes,
         minutesSinceReport, quietMinutes, progressCount: signals.progressSinceReport.length,
-        lastProgressSeq, progressSeqAtNotice: lastProgressSeq, evidence,
+        lastProgressSeq, progressSeqAtNotice: lastProgressSeq,
       },
     }
   }
@@ -260,7 +231,7 @@ export function evaluateProgressHeartbeat(input: {
       reminder: {
         kind: 'stall', number, maxNotices: HEARTBEAT_MAX_NOTICES, nextCooldownMinutes,
         minutesSinceReport, quietMinutes, progressCount: signals.progressSinceReport.length,
-        ...(lastProgressSeq === undefined ? {} : { lastProgressSeq }), evidence,
+        ...(lastProgressSeq === undefined ? {} : { lastProgressSeq }),
       },
     }
   }
@@ -279,15 +250,6 @@ export function heartbeatNoticeCommitted(state: SentinelHeartbeatState, reminder
   }
 }
 
-export function describeRunningEvidence(evidence: HeartbeatRunningEvidence): string {
-  const parts: string[] = []
-  if (evidence.agentRunning) parts.push('协调者运行中')
-  if (evidence.activeSubagents > 0) parts.push(`${evidence.activeSubagents}个子代理活跃`)
-  if (evidence.pendingToolCalls > 0) parts.push(`${evidence.pendingToolCalls}个工具未完成`)
-  if (evidence.recentActivity) parts.push('近期有活动')
-  return parts.length === 0 ? '暂未见仍在运行迹象（不等于已停摆）' : parts.join('、')
-}
-
 const clip = (text: string, max: number): string => {
   if (max <= 0) return ''
   if (text.length <= max) return text
@@ -300,10 +262,9 @@ const cooldownText = (reminder: HeartbeatReminder): string =>
 
 export interface HeartbeatNoticeInput {
   reminder: HeartbeatReminder
-  reportRelativePath?: string
 }
 
-/** 固定四字段短提醒；含报告路径也硬限制在 200 字以内。报告缺失时不引用任何路径。 */
+/** 固定四字段短提醒，硬限制在 200 字以内。 */
 export function renderHeartbeatNotice(input: HeartbeatNoticeInput): { text: string; summary: string } {
   const { reminder } = input
   const label = HEARTBEAT_KIND_LABEL[reminder.kind]
@@ -312,14 +273,14 @@ export function renderHeartbeatNotice(input: HeartbeatNoticeInput): { text: stri
     : `已${reminder.quietMinutes}分钟无新确认进展，请说明卡点；不判定卡死`
   const evidence = reminder.kind === 'report'
     ? `确认进展${reminder.progressCount}项${reminder.lastProgressSeq === undefined ? '' : `，最后T${reminder.lastProgressSeq}`}；第${reminder.number}/${reminder.maxNotices}次，${cooldownText(reminder)}`
-    : `无进展${reminder.quietMinutes}分钟；${describeRunningEvidence(reminder.evidence)}；第${reminder.number}/${reminder.maxNotices}次，${cooldownText(reminder)}`
+    : `无进展${reminder.quietMinutes}分钟；第${reminder.number}/${reminder.maxNotices}次，${cooldownText(reminder)}`
   const risk = reminder.kind === 'report'
     ? '仅据日志推断，可能正在汇报途中'
     : '未确认进展不等于停摆，仅据日志，可能误报'
   const prefix = '[系统·进度心跳｜只读催办] '
   const middle = '；改动：无（只读）；验证：'
   const riskLabel = '；风险：'
-  const tail = input.reportRelativePath === undefined ? '。' : `。详情：${input.reportRelativePath}`
+  const tail = '。'
   const fixed = prefix.length + '结论：'.length + middle.length + riskLabel.length + tail.length
   const budget = Math.max(0, 200 - fixed)
   const riskLength = Math.min(risk.length, Math.min(24, Math.floor(budget * 0.24)))
@@ -330,72 +291,4 @@ export function renderHeartbeatNotice(input: HeartbeatNoticeInput): { text: stri
   const r = clip(risk, riskLength)
   const text = `${prefix}结论：${c}${middle}${e}${riskLabel}${r}${tail}`
   return { text, summary: `${label}第${reminder.number}次进度心跳（只读催办）：${clip(conclusion, 48)}` }
-}
-
-export interface HeartbeatReportInput {
-  binding: Pick<SentinelBinding, 'bindingId' | 'sourceSessionId' | 'targetSessionId' | 'dispatchedAt'>
-  goalRevision?: string
-  signals: ProgressSignals
-  reminder: HeartbeatReminder
-  now: number
-  state?: SentinelHeartbeatState
-}
-
-/** 完整本地证据报告；只复述日志信号与本次催办，不写任务状态/代码，也不声称死锁。 */
-export function renderHeartbeatReport(input: HeartbeatReportInput): string {
-  const { binding, signals, reminder, now } = input
-  const iso = (at: number | undefined): string => at === undefined ? '无' : new Date(at).toISOString()
-  const evidence = reminder.kind === 'report'
-    ? `距上次成功汇报或派发 ${reminder.minutesSinceReport} 分钟；期间新确认进展 ${reminder.progressCount} 项，最后 seq T${reminder.lastProgressSeq ?? '?'}。`
-    : `自最后确认进展/成功汇报/派发起无确认进展 ${reminder.quietMinutes} 分钟；不等于停摆或死锁。`
-  const progressRows = signals.progressSinceReport.slice(-20).map(item => `- seq T${item.seq}（${new Date(item.time).toISOString()}）${item.kind === 'subagent' ? 'completed 子代理结算' : `工具结果成功：${item.name}`}`)
-  return [
-    '# 进度心跳报告（本地只读催办，非命令）',
-    '',
-    `- 生成时间：${new Date(now).toISOString()}`,
-    `- 协调者会话：${binding.targetSessionId}`,
-    `- 绑定源主会话：${binding.sourceSessionId}`,
-    `- 关联：${binding.bindingId}`,
-    `- 派发时间：${new Date(binding.dispatchedAt).toISOString()}`,
-    ...(input.goalRevision === undefined ? [] : [`- 目标版本：${input.goalRevision}`]),
-    '',
-    '## 本次催办',
-    '',
-    `- 类型：${HEARTBEAT_KIND_LABEL[reminder.kind]}（${reminder.kind}）`,
-    `- 第 ${reminder.number}/${reminder.maxNotices} 次（同一无汇报间隔上限 ${reminder.maxNotices} 次）`,
-    `- 下次冷却：${cooldownText(reminder)}`,
-    `- 距上次成功汇报或派发：${reminder.minutesSinceReport} 分钟`,
-    `- 无确认进展时长：${reminder.quietMinutes} 分钟`,
-    '',
-    '## 日志证据与状态',
-    '',
-    `- ${evidence}`,
-    `- 最近成功对外汇报 seq：${signals.lastReportSeq === undefined ? '无' : `T${signals.lastReportSeq}（${iso(signals.lastReportAt)}）`}`,
-    `- 本轮绑定内最后确认进展：${signals.lastConfirmedProgressSeq === undefined ? '无' : `T${signals.lastConfirmedProgressSeq}（${iso(signals.lastConfirmedProgressAt)}）`}`,
-    `- 最近成功汇报后的确认进展数：${signals.progressSinceReport.length}`,
-    `- 未完成工具调用：${signals.pendingToolCalls}`,
-    `- 最近工作日志活动：${iso(signals.latestActivityAt === 0 ? undefined : signals.latestActivityAt)}`,
-    '',
-    '### 确认进展条目（仅成功工具结果与 completed 子代理结算）',
-    '',
-    ...(progressRows.length === 0 ? ['- 无'] : progressRows),
-    '',
-    '## 仍可能在运行（仅用于措辞，不刷新确认进展时间）',
-    '',
-    `- ${describeRunningEvidence(reminder.evidence)}`,
-    '',
-    '## 边界',
-    '',
-    '本报告由本地插件读取原始会话日志后生成，不调用模型、不取消工作、不修改任务状态、证据或代码。',
-    '已催办不代表协调者已汇报；未确认进展不等于停摆或死锁。通知本身、失败与重试都不会重置确认进展锚点。',
-    '',
-  ].join('\n')
-}
-
-/** 可选源主会话只读知情；不要求回复，不暗示协调者已经汇报。 */
-export function renderProgressSourceNotice(input: { targetSessionId: string; reminder: HeartbeatReminder; reportRelativePath?: string }): { text: string; summary: string } {
-  const { targetSessionId, reminder } = input
-  const label = HEARTBEAT_KIND_LABEL[reminder.kind]
-  const text = `[系统·进度知情｜只读提示] 协调者会话 ${targetSessionId} 的进度心跳已催办第 ${reminder.number} 次（${label}）。只读知情，不能判定卡死，无需回复或转发；不代表协调者已汇报。${input.reportRelativePath === undefined ? '' : `参考报告：${input.reportRelativePath}`}`
-  return { text, summary: `协调者 ${targetSessionId} 第 ${reminder.number} 次进度心跳（只读知情，不代表已汇报）` }
 }

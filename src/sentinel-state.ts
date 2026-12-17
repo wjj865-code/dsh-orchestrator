@@ -1,5 +1,5 @@
-// 哨兵私有状态：限频/去重/退避、原子落盘与不覆盖的提醒报告。
-// 全部落在 $DSH_HOME/state/orchestrator；对目标仓库只读 state.json 与写自己的 reports/sentinel-*.md。
+// 哨兵私有状态：限频/去重/退避与原子落盘。
+// 全部落在 $DSH_HOME/state/orchestrator；对目标仓库只读 state.json，不写目标文件。
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -20,18 +20,6 @@ const errorSummarySchema = z.object({
   message: z.string().max(400),
 })
 export type SentinelErrorSummary = z.infer<typeof errorSummarySchema>
-
-const outcomeSchema = z.object({
-  at: z.number().nonnegative(),
-  findings: z.number().int().nonnegative(),
-  delivered: z.object({
-    category: z.string(), severity: z.string(), confidence: z.number(),
-  }).optional(),
-  deferred: z.array(z.object({
-    category: z.string(), severity: z.string(), confidence: z.number(),
-  })).default([]),
-})
-export type SentinelAuditOutcome = z.infer<typeof outcomeSchema>
 
 const fingerprintSchema = z.object({ hash: z.string().min(1), at: z.number().nonnegative() })
 
@@ -60,7 +48,6 @@ const targetStateSchema = z.object({
   firstSeenAt: z.number().nonnegative(),
   lastSeenAt: z.number().nonnegative(),
   lastAuditAt: z.number().nonnegative().optional(),
-  lastAuditFinishedAt: z.number().nonnegative().optional(),
   lastAuditedProgressSeq: z.number().int().min(-1).optional(),
   lastProgressSeq: z.number().int().min(-1).optional(),
   lastProgressAt: z.number().nonnegative().optional(),
@@ -71,7 +58,6 @@ const targetStateSchema = z.object({
   lastNoticeAt: z.array(z.number().nonnegative()).default([]),
   categoryNotices: z.record(z.string(), z.number().nonnegative()).default({}),
   fingerprints: z.array(fingerprintSchema).default([]),
-  lastAuditOutcome: outcomeSchema.optional(),
   heartbeat: heartbeatStateSchema.optional(),
 })
 export type SentinelTargetState = z.infer<typeof targetStateSchema>
@@ -105,33 +91,4 @@ export function writeSentinelStore(path: string, store: SentinelStore): void {
     try { rmSync(temp, { force: true }) } catch { /* 临时文件清理失败不覆盖原错误 */ }
     throw error
   }
-}
-
-const compactUtc = (at: number): string => {
-  const iso = new Date(at).toISOString()
-  return iso.replace(/[-:]/g, '').replace('.', '')
-}
-
-const safeId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'sentinel'
-
-/**
- * 仅以独占创建写报告；重名时换随机后缀，绝不覆盖已有报告。返回相对目标根的路径。
- * prefix 默认 `sentinel` 保留原行为；进度心跳传 `heartbeat`。
- */
-export function writeSentinelReport(root: string, content: string, at: number, randomId: () => string = () => randomBytes(4).toString('hex'), prefix = 'sentinel'): { absolutePath: string; relativePath: string } {
-  const dir = join(root, '.dsh-orch', 'reports')
-  mkdirSync(dir, { recursive: true })
-  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'sentinel'
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const suffix = safeId(randomId()) + (attempt === 0 ? '' : `-${attempt}`)
-    const filename = `${safePrefix}-${compactUtc(at)}-${suffix}.md`
-    const absolutePath = join(dir, filename)
-    try {
-      writeFileSync(absolutePath, content, { encoding: 'utf8', flag: 'wx' })
-      return { absolutePath, relativePath: `.dsh-orch/reports/${filename}` }
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
-    }
-  }
-  throw new Error('哨兵报告文件名连续冲突，未覆盖已有报告')
 }
