@@ -99,7 +99,7 @@
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 
-七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（根继承的既有 `memory_*`/`plugin_manager` 见上），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/worker`（复用执行者同一官方配置，不新增写文件/Shell 能力），改动量与项目规范符合度审查项常驻 persona，需要简化/外科手术式改动的判据时按需引用 `karpathy-guidelines`，技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
+七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（根继承的既有 `memory_*`/`plugin_manager` 见上），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/worker`（复用执行者同一官方配置，不新增写文件/Shell 能力），改动量与项目规范符合度审查项既常驻 persona，也由运行时状态卡的本角色护栏输出稳定维度 `change-size` / `project-standards`（`src/prompt.ts` 的 ROLE_HINT，仅 verifier 携带），需要简化/外科手术式改动的判据时按需引用 `karpathy-guidelines`，技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
 
 ## 旧工具
 

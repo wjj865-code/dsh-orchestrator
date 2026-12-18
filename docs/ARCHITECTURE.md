@@ -180,7 +180,7 @@ dsh-orchestrator-bundle (cordis:group)
 - 工具可用≠有授权：越界改动会让调用失败，且不会回滚。
 ```
 
-不在编排中、或预设不是五个编排角色时返回空串。五个编排角色的卡片在开启时按 `src/communication.ts` 目录默认模板显示「当前回报模板：名称（有序字段）」（coordinator→交付汇报、explorer→探索回报、planner→计划摘要、executor→执行回报、verifier→验收回报）；四个受管角色的卡片另有「有效写域」与不回滚提示，与 `orch_mode status` 共用官方任务即时派生（仅本人 `in_progress` 任务的规范化相对前缀并集，否则只读）。ROLE_HINT 只保留安全护栏与流程例外：协调者的选 base/进入唯一 W/`start` 需 Team 可用且无遗留任务/写域只在官方任务上由 Lead 分配并 reassign/先看 list_agents/证据验收与〈进度心跳〉〈交付汇报〉可指定模板，executor 的继承 W/只改本人 in_progress 任务 write_scopes/完成或释放即时撤权/〈执行回报〉任务指定优先/用常规写文件工具写长报告，verifier 的源码/配置/状态只读、仅可用 orch_write_report 写 verifier-*.md 报告/最后写入后验证/〈验收回报〉VERDICT 与完整报告例外/沙箱复验建议。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 只留核心决策，另带常驻判级、闸门、worktree-first 与技能路由（何时用 `skill` 加载 `grill-me` / `orch-plan` / `orch-execute` / `orch-verify` / `orch-memory`）：官方技能目录只有名称与描述，正文不会被自动读取，路由句只负责提示主动加载，不复制流程。需求属于「先确认」时先加载 `grill-me`；`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
+不在编排中、或预设不是五个编排角色时返回空串。五个编排角色的卡片在开启时按 `src/communication.ts` 目录默认模板显示「当前回报模板：名称（有序字段）」（coordinator→交付汇报、explorer→探索回报、planner→计划摘要、executor→执行回报、verifier→验收回报）；四个受管角色的卡片另有「有效写域」与不回滚提示，与 `orch_mode status` 共用官方任务即时派生（仅本人 `in_progress` 任务的规范化相对前缀并集，否则只读）。ROLE_HINT 只保留安全护栏与流程例外：协调者的选 base/进入唯一 W/`start` 需 Team 可用且无遗留任务/写域只在官方任务上由 Lead 分配并 reassign/先看 list_agents/证据验收与〈进度心跳〉〈交付汇报〉可指定模板，executor 的继承 W/只改本人 in_progress 任务 write_scopes/完成或释放即时撤权/〈执行回报〉任务指定优先/用常规写文件工具写长报告，verifier 的源码/配置/状态只读、仅可用 orch_write_report 写 verifier-*.md 报告/复核必审维度 change-size（改动量评估：文件数、行数等体量与需求或缺陷复杂度是否相称，过大须重评是否过度实现）与 project-standards（项目规范符合度：对照目标项目实际适用规范，区分符合、偏离与未覆盖）/最后写入后验证/〈验收回报〉VERDICT 与完整报告例外/沙箱复验建议。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 只留核心决策，另带常驻判级、闸门、worktree-first 与技能路由（何时用 `skill` 加载 `grill-me` / `orch-plan` / `orch-execute` / `orch-verify` / `orch-memory`）：官方技能目录只有名称与描述，正文不会被自动读取，路由句只负责提示主动加载，不复制流程。需求属于「先确认」时先加载 `grill-me`；`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
 
 ## 官方面与预设
 
@@ -206,7 +206,7 @@ dsh-orchestrator-bundle (cordis:group)
 
 技能通过官方 `skill-filesystem` 的 `customSkillDirs` 指向包内目录，由 `tool-skill` 加载；插件不再自己解析 SKILL.md、不注册 `ctx.skills`。
 
-七预设的 persona 只保留影响核心决策的必要信息与安全不变量，细节下放：assistant 不随包专属技能（仅挂官方 `skill-filesystem`+`tool-skill` 读用户/项目技能正文，无 `tool-fs`/任意 `read`/写/Shell，不能打开 `resourceBase` 下附件），分级、工作区/base 选择、isolation 与续派/汇报细则在 `src/assistant.ts` 的工具 description 与 schema；coordinator 的流程在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 不挂技能，证据分级与只读自含 persona；verifier 的审查项在常驻 persona，需要简化与外科手术式改动的判据时按需用 `skill` 加载随包 `karpathy-guidelines`（通用写码准则，提供不了改动量阈值或项目规范清单，项目规范仍以目标项目实际规范为准）；sentinel 不挂技能，细则随运行时数据包下发，persona 只留角色、三把尺、证据引用与严格 JSON 纪律。
+七预设的 persona 只保留影响核心决策的必要信息与安全不变量，细节下放：assistant 不随包专属技能（仅挂官方 `skill-filesystem`+`tool-skill` 读用户/项目技能正文，无 `tool-fs`/任意 `read`/写/Shell，不能打开 `resourceBase` 下附件），分级、工作区/base 选择、isolation 与续派/汇报细则在 `src/assistant.ts` 的工具 description 与 schema；coordinator 的流程在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`；explorer 不挂技能，证据分级与只读自含 persona；verifier 的审查项同时由常驻 persona 与运行时状态卡护栏承载（`src/prompt.ts` 的 ROLE_HINT 输出稳定维度 `change-size` / `project-standards`，仅 verifier 携带并由 prompt 测试按渲染结果断言），需要简化与外科手术式改动的判据时按需用 `skill` 加载随包 `karpathy-guidelines`（通用写码准则，提供不了改动量阈值或项目规范清单，项目规范仍以目标项目实际规范为准）；sentinel 不挂技能，细则随运行时数据包下发，persona 只留角色、三把尺、证据引用与严格 JSON 纪律。
 
 ## 失败与降级
 
