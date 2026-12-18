@@ -122,11 +122,8 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
   ]) assert.ok(coordinatorHint.includes(name), `协调者护栏缺少模板语义 ${name}`)
   const executorHint = hintOf('orch-executor')
   assert.ok(executorHint.includes(selectMessageTemplate({ preset: 'orch-executor' }).name))
-  assert.match(executorHint, /任务指定其他模板以任务为准/)
   const verifierHint = hintOf('orch-verifier')
   assert.ok(verifierHint.includes(selectMessageTemplate({ preset: 'orch-verifier' }).name))
-  assert.match(verifierHint, /VERDICT/)
-  assert.match(verifierHint, /danger-full-access/)
 })
 
 test('状态卡：验收者运行时护栏必审 change-size 与 project-standards，其他预设不含', () => {

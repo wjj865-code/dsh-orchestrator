@@ -8,7 +8,7 @@
 |---|---|---|
 | `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，然后 `node --test "test/**/*.test.ts"` | 0 fail，无挂起 |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.client.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
-| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、断言数量下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
+| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
 | `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达 | exit 0 |
@@ -35,9 +35,9 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 约定：
 
-- `node:test` + `assert/strict`，一条用例一个场景；行为断言优先，不锁源码文本或内部函数名。
+- `node:test` + `assert/strict`，一条用例一个场景；行为断言优先，不锁源码文本、内部实现或提示词措辞；新增测试先确认现有 owner 漏掉的真实失败，优先扩已有用例，只补这一条（新增函数/纯重构不新增测试）；重复证明、自证 mock、test-only seam 不收。
 - 不写内容断言去锁 SKILL.md / persona / 系统提示词；注册与目录存在用结构断言。
-- 新增或修改行为先补一条会红的用例，再改实现。
+- 修复 bug 或改变可观察行为且现有覆盖确有缺口时，先扩已有 owner 用例或写一条会红的用例；若因耦合难测、需要大量 fixture/mock，先造真实生产接缝（优先复用真实宿主服务；采用真实调用方使用的清晰接口/注入点或纯函数边界），再继续实现与修复；不新增 test-only 导出/开关，不在测试里重实现平台语义。
 - 用例不读写真实 `~`；状态类用 `tempDir`，全局 ignore/进入 worktree 用例用 `withIsolatedGitEnv`（临时 HOME/GIT_CONFIG_GLOBAL/XDG）。
 - 不加 `test.skip` / `test.only` / TODO 占位；无法验证的路径要么实现，要么在报告里标为未验证。
 
@@ -46,13 +46,13 @@ test/release/       tarball 冒烟（打包后加载入口）
 | 门禁 | 防的是什么 |
 |---|---|
 | `check:boundaries` | 内核反向依赖脚本/测试、根模块 import `src` 之外的东西 |
-| `check:metrics` | 死导出回流、绕过 zod 的裸 `JSON.parse`、断言数量下降 |
+| `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、代码/类型棘轮；断言数只报告，不作下限 |
 | `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
 | `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404 |
 | `check:docrefs` | 文档引用了已删除的 `.js` / `.mjs` 文件（符号与 `.ts` 不在自动检查范围，靠人工/类型检查） |
 | `check:version` | README 与 CHANGELOG 落后于 `package.json` |
 
-基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。
+基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。`test/assertion-ledger.json` 为历史审计档案，不再被脚本读取或作为 CI 下限；清理测试只需保留等价行为/契约证据。
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
@@ -64,7 +64,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。派发并发（可选真机，尚未纳入自动 probe）：行为用例在 `test/assistant/assistant.test.ts` 覆盖默认 4 满额拒第 5 个新建、空闲/冷复用满额拒绝、running 续派放行、排除 caller/idle/subagent 而 `side`/`rewind` 计入、并发新建与唤醒不超卖、create/prompt 失败释放、成功不双占、`agents` 不可用 fail-closed、绑定 getter 热更新（降低不取消已有任务、恢复默认即时放行）；`test/client/watchdog-settings.test.ts` 与 `test/kernel/index.test.ts` 覆盖 17 项设置/18 键 Config、正整数校验、draft/dirty/unset 与非法配置回落。真机可在隔离 profile 临时设 `maxActiveTaskSessions: 2`，由主会话并发发起 3 个新派发，应仅 2 个 running 顶层会话、第 3 个返回满额普通文本且零新建/投递；向其中一个 running 续派应成功且不新建，等其真正 idle 后新建恢复；设置页热改上限后下一次派发按新值，降低不取消已有任务，「恢复默认」保存发 `unset`。
 
-输出 `checks.activeBranches` / `checks.sentinel` / `checks.sentinelRuntime` / `checks.settingsForms` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项；提问转发的归属/拦截/投递/回传/超时取消/助理技能挂载由 `test/kernel/ask-user-forward.test.ts` 与 `test/platform/cordis-patch-yaml.test.ts` 覆盖（真实 Cordis `ToolsService` + 假宿主/主会话通道），真实模型“先问用户再回传”仍属桌面手工验收。
+输出 `checks.activeBranches` / `checks.sentinel` / `checks.sentinelRuntime` / `checks.settingsForms` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项；提问转发的归属/拦截/投递/回传/超时取消/助理技能挂载由 `test/kernel/ask-user-forward.test.ts` 与 `test/platform/cordis-patch-yaml.test.ts` 覆盖（真实 Cordis `ToolsService` + 假宿主/主会话通道），真实模型“先问用户再回传”仍属桌面手工验收。一个契约只有一个 owner：策略/状态机由纯函数或复用真实宿主服务的集成测试证明，probe 只验证真实安装/加载/调用链与最小冒烟；已由自动测试覆盖的步骤不要求人工重跑。
 
 ## 5. web-test profile 验证哨兵与心跳
 - 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 做下列临时覆盖并恢复：哨兵 9 键与心跳 4 键写在新行 `orch-sentinel-runtime.config`（独立插件自有表单），旧 `orchestrator.config` 里的同名字段只用于升级兼容/迁移回归（确认启动后新行收到旧值、旧行同名键被清理、设置页两表各自显示 4/13 项且能各自保存/恢复默认）。

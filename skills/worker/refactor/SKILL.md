@@ -26,12 +26,12 @@ Use this skill when:
 1. **Behavior is preserved** - Refactoring doesn't change what the code does, only how.
 2. **Small steps** - Make tiny changes, test after each.
 3. **Version control is your friend** - Commit before and after each safe state.
-4. **Tests are essential** - Without tests, you're not refactoring, you're editing.
+4. **Existing owner tests are the safety net** - Reuse them; add tests only for a real uncovered failure, not for a pure refactor.
 5. **One thing at a time** - Don't mix refactoring with feature changes.
 
 ## Safe Refactoring Process
 
-1. **PREPARE**: Ensure tests exist and pass before editing.
+1. **PREPARE**: Confirm existing owner tests cover the behavior and pass before editing; add a regression only when a real gap is named.
 2. **IDENTIFY**: Name the concrete code smell (long function, duplication, deep nesting, dead code, weak types, inappropriate intimacy).
 3. **REFACTOR (small steps)**: Make one focused structural change at a time and re-run tests.
 4. **VERIFY**: Re-run full typecheck/test suite; confirm behavior is unchanged.

@@ -57,7 +57,7 @@ dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator
 
 - 严格模式 + `noUncheckedIndexedAccess`；`erasableSyntaxOnly` 与 `verbatimModuleSyntax` 开启，import 写 `.ts` 后缀。
 - 对外输入一律过 zod；不要用 `as` 把未知值硬转成内部类型。
-- 纯函数优先：判定、折叠、渲染与 IO 分开，测试直接断言纯函数。
+- 接缝先行：判定、折叠、渲染、消息组装与 IO 分开；需要大量 fixture/mock 才能测时，先设计真实调用方使用的接口、注入点或纯函数边界，再继续实现/修复；不新增 test-only 导出或开关；测试直接断言纯函数或复用真实宿主服务，不锁内部实现与提示词措辞。
 - 失败路径返回可读中文，不把底层堆栈或内部列名抛给用户。
 - 注释只解释「为什么」，不重复代码已表达的内容。
 

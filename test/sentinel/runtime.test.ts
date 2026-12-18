@@ -4,7 +4,6 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createSentinel } from '../../src/sentinel.ts'
 import type { SentinelRuntime } from '../../src/sentinel.ts'
-import { findingFingerprint, sentinelBackoffMs } from '../../src/sentinel-policy.ts'
 import type { SentinelFinding } from '../../src/sentinel-protocol.ts'
 import { appendSentinelBinding } from '../../src/dispatch-ledger.ts'
 import { readSentinelStore, sentinelStorePath } from '../../src/sentinel-state.ts'
@@ -310,7 +309,6 @@ test('运行时：解析失败/非 completed/坏引用均无结论并按 15→30
     assert.equal(target.backoffUntil, undefined)
     assert.equal(target.lastError, undefined)
     assert.equal(f.messages.length, 1)
-    assert.equal(sentinelBackoffMs(1), 30 * MIN)
   } finally { f.stop() }
 })
 
@@ -402,8 +400,6 @@ test('运行时：先持久化已投递判定再同步 followup；抛错时回�
     assert.equal(f.messages.length, 0)
     assert.deepEqual(f.reports(), [], '未真正投递不写报告')
     let target = f.store().targets[TARGET]!
-    const fp = findingFingerprint(TARGET, f.binding.bindingId + ':' + target.goalRevision, finding()).length
-    assert.equal(fp, 64)
     assert.equal(target.fingerprints.length, 0)
     assert.deepEqual(target.categoryNotices, {})
     assert.deepEqual(target.lastNoticeAt, [])

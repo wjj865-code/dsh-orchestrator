@@ -152,9 +152,9 @@ const toolCalls = (text: string, name: string): ToolCall[] => {
   })
 }
 
-const oneToolCall = (text: string, name: string): ToolCall => {
+const oneToolCall = (text: string, name: string, label = ''): ToolCall => {
   const calls = toolCalls(text, name)
-  assert.equal(calls.length, 1, `expected one ${name} call`)
+  assert.equal(calls.length, 1, `${label === '' ? '' : `${label}：`}expected one ${name} call`)
   const call = calls[0]
   assert.ok(call)
   return call
@@ -211,26 +211,68 @@ test('assistant_create_coordinator 按 workspace_id 新建协调者并动态追�
   assert.equal('worktree' in result, false)
 })
 
-test('新建协调者未传 isolation：先查分支，按占位模板进入并启动编排，再投递正文，最后向调用方汇报', async () => {
-  const { call, prompts } = setup()
-  const task = '修复构建失败'
-  await call('assistant_create_coordinator', { task, workspace_id: 'ws-orch' }, {
-    agent: { id: 'assistant-7' },
-    signal: new AbortController().signal,
-  })
-  const text = promptText(prompts)
-  const branchesAt = text.indexOf('workspace_active_branches')
-  const enter = oneToolCall(text, 'enter_worktree')
-  const start = oneToolCall(text, 'orch_mode')
-  const report = oneToolCall(text, 'session_send_message')
-  assert.ok(branchesAt >= 0)
-  assert.deepEqual(enter.args, { name: '<type>/<slug>', from: '<base>' })
-  assert.deepEqual(start.args, { action: 'start' })
-  assert.equal(report.args.session_id, 'assistant-7')
-  assert.ok(branchesAt < enter.index)
-  assert.ok(enter.index < start.index)
-  assert.ok(start.index < text.indexOf(task))
-  assert.ok(text.indexOf(task) < report.index)
+type IsolationRow = {
+  label: string
+  task: string
+  preset?: 'orch-coordinator' | 'orch-executor'
+  isolation?: { name: string; from?: string }
+  expectEnterArgs: Record<string, unknown>
+  expectStart?: boolean
+  taskFirst?: boolean
+  safetyRules?: boolean
+  assistantId?: string
+}
+
+const isolationMatrix: IsolationRow[] = [
+  { label: '协调者默认：先查分支占位进入，再启动编排、投递正文、向调用方汇报', task: '修复构建失败', assistantId: 'assistant-7', expectEnterArgs: { name: '<type>/<slug>', from: '<base>' }, expectStart: true },
+  { label: '协调者带 isolation.from：准确的 enter_worktree 先于 orch_mode start 与正文，最后汇报', task: '改一下', preset: 'orch-coordinator', isolation: { name: 'fix/login-retry', from: 'feat/base' }, expectEnterArgs: { name: 'fix/login-retry', from: 'feat/base' }, expectStart: true },
+  { label: '协调者 isolation 无 from：enter_worktree 只传 name，不带 from 字段', task: '继续改', preset: 'orch-coordinator', isolation: { name: 'fix/login-retry' }, expectEnterArgs: { name: 'fix/login-retry' } },
+  { label: '直派 executor 带 isolation.from：正文开头，随后隔离与安全规则，汇报最后', task: '改一下', preset: 'orch-executor', isolation: { name: 'fix/login-retry', from: 'feat/base' }, expectEnterArgs: { name: 'fix/login-retry', from: 'feat/base' }, taskFirst: true, safetyRules: true },
+  { label: '直派 executor isolation 无 from：正文开头，enter_worktree 只带 name', task: '继续改', preset: 'orch-executor', isolation: { name: 'fix/login-retry' }, expectEnterArgs: { name: 'fix/login-retry' }, taskFirst: true, safetyRules: true },
+  { label: '直派 executor 未传 isolation：正文开头，查分支占位进入，安全规则居中，汇报最后', task: '改一下', preset: 'orch-executor', expectEnterArgs: { name: '<type>/<slug>', from: '<base>' }, taskFirst: true, safetyRules: true },
+]
+
+test('新建协调者/直派 executor 的 isolation 进入方式、消息顺序与安全规则矩阵', async () => {
+  for (const row of isolationMatrix) {
+    const { call, created, prompts } = setup()
+    const args: Record<string, unknown> = { task: row.task, workspace_id: 'ws-orch' }
+    if (row.preset !== undefined) args.agent_preset = row.preset
+    if (row.isolation !== undefined) args.isolation = row.isolation
+    const assistantId = row.assistantId ?? 'assistant-1'
+    const raw = await call('assistant_create_coordinator', args, { agent: { id: assistantId }, signal: new AbortController().signal })
+    assert.equal('worktree' in (JSON.parse(raw) as Record<string, unknown>), false, row.label)
+    assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: row.preset ?? 'orch-coordinator' }], row.label)
+    const text = promptText(prompts)
+    const branchesAt = text.indexOf('workspace_active_branches')
+    const taskAt = text.indexOf(row.task)
+    assert.ok(taskAt >= 0, `${row.label}：消息缺少任务正文`)
+    const enter = oneToolCall(text, 'enter_worktree', row.label)
+    const report = oneToolCall(text, 'session_send_message', row.label)
+    assert.deepEqual(enter.args, row.expectEnterArgs, row.label)
+    if (row.isolation !== undefined && row.isolation.from === undefined) assert.equal('from' in enter.args, false, row.label)
+    assert.equal(report.args.session_id, assistantId, row.label)
+    if (row.isolation === undefined) {
+      assert.ok(branchesAt >= 0, `${row.label}：缺少 workspace_active_branches 指引`)
+      assert.ok(branchesAt < enter.index, `${row.label}：先查分支再进入`)
+      if (row.taskFirst) assert.ok(taskAt < branchesAt, `${row.label}：正文先于查分支`)
+    }
+    if (row.taskFirst) assert.ok(text.startsWith(row.task), `${row.label}：正文必须在最前`)
+    if (row.expectStart === true) {
+      const start = oneToolCall(text, 'orch_mode', row.label)
+      assert.deepEqual(start.args, { action: 'start' }, row.label)
+      assert.ok(enter.index < start.index, `${row.label}：先进入再启动编排`)
+      assert.ok(start.index < taskAt, `${row.label}：启动编排先于正文`)
+    }
+    if (row.taskFirst) assert.ok(taskAt < enter.index, `${row.label}：正文先于隔离块`)
+    else assert.ok(enter.index < taskAt, `${row.label}：隔离块先于正文`)
+    assert.ok(taskAt < report.index, `${row.label}：正文先于汇报`)
+    assert.ok(enter.index < report.index, `${row.label}：进入要求先于汇报`)
+    if (row.safetyRules === true) {
+      const beforeReport = text.slice(0, report.index)
+      assert.match(beforeReport, /name[^。\n]*唯一/, `${row.label}：缺少 worktree name 唯一规则`)
+      assert.match(beforeReport, /同一 worktree[^。\n]*(?:不得|不能|禁止)[^。\n]*并发/, `${row.label}：缺少同一 worktree 不得并发规则`)
+    }
+  }
 })
 
 test('权限切换失败时仍投递任务，并回报保持默认权限', async () => {
@@ -289,13 +331,15 @@ test('agent_preset 指定 explorer / executor 时按该 preset 创建会话并�
 })
 
 test('非法 agent_preset 在创建会话前报错并列出允许值', async () => {
-  const { call, created, prompts } = setup()
-  const message = await call('assistant_create_coordinator', { task: 'x', workspace_id: 'ws-orch', agent_preset: 'orch-assistant' })
-  assert.match(message, /参数非法/)
-  assert.match(message, /agent_preset/)
-  for (const allowed of ['orch-coordinator', 'orch-explorer', 'orch-executor']) assert.match(message, new RegExp(allowed))
-  assert.deepEqual(created, [])
-  assert.deepEqual(prompts, [])
+  for (const preset of ['orch-assistant', 'orch-sentinel']) {
+    const { call, created, prompts } = setup()
+    const message = await call('assistant_create_coordinator', { task: 'x', workspace_id: 'ws-orch', agent_preset: preset })
+    assert.match(message, /参数非法/, preset)
+    assert.match(message, /agent_preset/, preset)
+    for (const allowed of ['orch-coordinator', 'orch-explorer', 'orch-executor']) assert.match(message, new RegExp(allowed), preset)
+    assert.deepEqual(created, [], preset)
+    assert.deepEqual(prompts, [], preset)
+  }
 })
 
 test('isolation 仅用于新建 orch-coordinator / orch-executor：reuse 与 explorer 传 isolation 报参数错误且不建会话', async () => {
@@ -432,43 +476,6 @@ test('create 成功后投递失败返回 sessionId 与重试提示', async () =>
   assert.match(message, /inbox closed/)
 })
 
-test('新建协调者带 isolation.from：任务消息先给准确的 enter_worktree 调用并启动编排，再给正文，最后汇报', async () => {
-  const { call, prompts, created } = setup()
-  const task = '改一下'
-  const raw = await call('assistant_create_coordinator', {
-    task,
-    workspace_id: 'ws-orch',
-    isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  const result = JSON.parse(raw) as Record<string, unknown>
-  assert.equal('worktree' in result, false)
-  assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-coordinator' }])
-  const text = promptText(prompts)
-  const enter = oneToolCall(text, 'enter_worktree')
-  const start = oneToolCall(text, 'orch_mode')
-  const report = oneToolCall(text, 'session_send_message')
-  assert.deepEqual(enter.args, { name: 'fix/login-retry', from: 'feat/base' })
-  assert.deepEqual(start.args, { action: 'start' })
-  assert.equal(report.args.session_id, 'assistant-1')
-  assert.ok(enter.index < start.index)
-  assert.ok(start.index < text.indexOf(task))
-  assert.ok(text.indexOf(task) < report.index)
-})
-
-test('新建协调者 isolation 无 from：实际 enter_worktree 只传 name，不带 from 字段', async () => {
-  const { call, prompts } = setup()
-  await call('assistant_create_coordinator', {
-    task: '继续改',
-    workspace_id: 'ws-orch',
-    agent_preset: 'orch-coordinator',
-    isolation: { name: 'fix/login-retry' },
-  })
-  const text = promptText(prompts)
-  const enter = oneToolCall(text, 'enter_worktree')
-  assert.deepEqual(enter.args, { name: 'fix/login-retry' })
-  assert.equal('from' in enter.args, false)
-})
-
 test('任务正文按原样投递：多行、引号、反斜杠与缩进不被转义或改写', async () => {
   const { call, prompts } = setup()
   const task = '第一行：修复 "构建" 与 C:\\work\\a 路径\n第二行保留\n  第三行缩进'
@@ -506,107 +513,32 @@ test('isolation 入参 schema 仅声明字符串 name/from，name 必填、from 
   assert.equal(isolation.additionalProperties, false)
 })
 
-test('新建协调者带 isolation 投递失败：重试文案不承诺自动带隔离，指引把准确调用写进 task 正文最前', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch',
-    isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  assert.match(failed, /reuse 不能传 isolation/)
-  assert.match(failed, /不会自动追加隔离指令/)
-  assert.match(failed, /task 正文最前/)
-  assert.ok(failed.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
-})
+type RetryRow = {
+  label: string
+  preset?: 'orch-coordinator' | 'orch-executor'
+  isolation?: { name: string; from?: string }
+  expectedFragments: Array<string | RegExp>
+}
 
-test('新建协调者未传 isolation 投递失败：提示 reuse 不会追加隔离块，重试需在 task 正文最前写进入要求', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch',
-  })
-  assert.match(failed, /reuse 不会追加隔离块/)
-  assert.match(failed, /也不会自动带隔离/)
-  assert.match(failed, /task 正文最前/)
-  assert.match(failed, /workspace_active_branches/)
-  assert.match(failed, /enter_worktree\(\{ name, from \}\)/)
-})
+const retryMatrix: RetryRow[] = [
+  { label: '协调者带 isolation：不承诺自动带隔离，指引把准确调用写进 task 正文最前', isolation: { name: 'fix/login-retry', from: 'feat/base' }, expectedFragments: [/reuse 不能传 isolation/, /不会自动追加隔离指令/, /task 正文最前/, 'enter_worktree({ name: "fix/login-retry", from: "feat/base" })'] },
+  { label: '协调者未传 isolation：reuse 不会追加隔离块，重试需在 task 正文最前写进入要求', expectedFragments: [/reuse 不会追加隔离块/, /也不会自动带隔离/, /task 正文最前/, /workspace_active_branches/, /enter_worktree\(\{ name, from \}\)/] },
+  { label: '直派 executor 带 isolation：指引 reuse 时把准确隔离调用写进 task 正文', preset: 'orch-executor', isolation: { name: 'fix/login-retry', from: 'feat/base' }, expectedFragments: [/reuse 不能传 isolation/, /task 正文/, 'enter_worktree({ name: "fix/login-retry", from: "feat/base" })'] },
+  { label: '直派 executor 未传 isolation：提示 reuse 重试时把 worktree 隔离要求写进 task 正文', preset: 'orch-executor', expectedFragments: [/reuse 不会追加隔离块/, /task 正文写明 worktree 隔离要求/, /workspace_active_branches/, /enter_worktree\/create_worktree/] },
+]
 
-test('直派 executor 带 isolation.from：正文开头，随后准确的 enter_worktree 与写隔离安全规则，汇报最后', async () => {
-  const { call, prompts, created } = setup()
-  const task = '改一下'
-  await call('assistant_create_coordinator', {
-    task,
-    workspace_id: 'ws-orch',
-    agent_preset: 'orch-executor',
-    isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  assert.deepEqual(created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-executor' }])
-  const text = promptText(prompts)
-  const enter = oneToolCall(text, 'enter_worktree')
-  const report = oneToolCall(text, 'session_send_message')
-  assert.ok(text.startsWith(task))
-  assert.deepEqual(enter.args, { name: 'fix/login-retry', from: 'feat/base' })
-  assert.equal(report.args.session_id, 'assistant-1')
-  assert.ok(text.indexOf(task) < enter.index)
-  assert.ok(enter.index < report.index)
-  assert.match(text, /name[^。\n]*唯一/)
-  assert.match(text, /同一 worktree[^。\n]*(?:不得|不能|禁止)[^。\n]*并发/)
-})
-
-test('直派 executor isolation 无 from：实际 enter_worktree 只带 name，不带 from 字段', async () => {
-  const { call, prompts } = setup()
-  const task = '继续改'
-  await call('assistant_create_coordinator', {
-    task,
-    workspace_id: 'ws-orch',
-    agent_preset: 'orch-executor',
-    isolation: { name: 'fix/login-retry' },
-  })
-  const text = promptText(prompts)
-  assert.ok(text.startsWith(task))
-  const enter = oneToolCall(text, 'enter_worktree')
-  assert.deepEqual(enter.args, { name: 'fix/login-retry' })
-  assert.equal('from' in enter.args, false)
-})
-
-test('直派 executor 未传 isolation：正文开头，随后查分支并按占位模板进入，再给安全规则，汇报最后', async () => {
-  const { call, prompts } = setup()
-  const task = '改一下'
-  await call('assistant_create_coordinator', {
-    task, workspace_id: 'ws-orch', agent_preset: 'orch-executor',
-  })
-  const text = promptText(prompts)
-  const branchesAt = text.indexOf('workspace_active_branches')
-  const enter = oneToolCall(text, 'enter_worktree')
-  const report = oneToolCall(text, 'session_send_message')
-  assert.ok(text.startsWith(task))
-  assert.ok(branchesAt >= 0)
-  assert.deepEqual(enter.args, { name: '<type>/<slug>', from: '<base>' })
-  assert.equal(report.args.session_id, 'assistant-1')
-  assert.ok(text.indexOf(task) < branchesAt)
-  assert.ok(branchesAt < enter.index)
-  assert.ok(enter.index < report.index)
-})
-
-test('直派 executor 带 isolation 投递失败：指引 reuse 时把准确隔离调用写进 task 正文', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
-    isolation: { name: 'fix/login-retry', from: 'feat/base' },
-  })
-  assert.match(failed, /reuse 不能传 isolation/)
-  assert.match(failed, /task 正文/)
-  assert.ok(failed.includes('enter_worktree({ name: "fix/login-retry", from: "feat/base" })'))
-})
-
-test('直派 executor 未传 isolation 投递失败：提示 reuse 重试时把 worktree 隔离要求写进 task 正文', async () => {
-  const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
-  const failed = await call('assistant_create_coordinator', {
-    task: '改一下', workspace_id: 'ws-orch', agent_preset: 'orch-executor',
-  })
-  assert.match(failed, /reuse 不会追加隔离块/)
-  assert.match(failed, /task 正文写明 worktree 隔离要求/)
-  assert.match(failed, /workspace_active_branches/)
-  assert.match(failed, /enter_worktree\/create_worktree/)
+test('投递失败重试文案矩阵：协调者/执行者 × 有/无 isolation，承诺与精准指引不丢失', async () => {
+  for (const row of retryMatrix) {
+    const { call } = setup(workspaceRows, { promptError: new Error('inbox closed') })
+    const args: Record<string, unknown> = { task: '改一下', workspace_id: 'ws-orch' }
+    if (row.preset !== undefined) args.agent_preset = row.preset
+    if (row.isolation !== undefined) args.isolation = row.isolation
+    const failed = await call('assistant_create_coordinator', args)
+    for (const fragment of row.expectedFragments) {
+      if (typeof fragment === 'string') assert.ok(failed.includes(fragment), `${row.label}：缺少 ${fragment}`)
+      else assert.match(failed, fragment, row.label)
+    }
+  }
 })
 
 test('explorer 不追加任何隔离块', async () => {
