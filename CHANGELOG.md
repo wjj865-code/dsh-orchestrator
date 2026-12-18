@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.5.0（2026-12-18）—— 验收者复核新增改动量与项目规范必审维度（只读技能辅助）
+
+**一句话**：在 v2.4.0 基础上，为独立验收者 `orch-verifier` 增加通用的「改动量评估」与「项目规范符合度」必审维度：常驻 persona 与运行时状态卡的本角色护栏（稳定标识 `change-size` / `project-standards`）共同要求复核这两项，验收者可按需用只读 `skill` 工具加载随包真实技能 `karpathy-guidelines` 作简化与外科手术式改动的参考。新增能力仅限官方只读技能发现与加载，不增加写文件、Shell 或其它执行权限；审查仍是提示层软约束，不是运行时硬门禁。向后兼容的新功能，按 SemVer 从 2.4.0 升至 2.5.0。
+
+**改了什么**：
+
+- **改动量评估（`change-size`）**：常驻 persona 要求以实际 diff 涉及的文件、模块、行数与改动面为事实，对照原始需求或缺陷复杂度判断改动是否相称；有证据表明过度实现、夹带无关改动或本可合并减量时明确指出并说明依据，不把行数或文件数偏大本身当作失败，区分阻塞问题与改进建议。运行时状态卡护栏同步输出 `change-size`：以改动涉及的文件数、行数等体量对照需求或缺陷复杂度判断是否相称，过大时须重新评估是否过度实现。
+- **项目规范符合度（`project-standards`）**：常驻 persona 要求以目标项目实际适用的 `AGENTS.md`、开发标准、测试规则等为据提炼检查项，逐项给出符合、偏离或未覆盖并尽量附 `file:line`；规范冲突或不可读时如实列为未覆盖或阻塞，不凭个人偏好判失败。运行时状态卡护栏同步输出 `project-standards`：以目标项目实际适用的规范审查改动，区分符合、偏离与未覆盖；两项维度仅 verifier 携带。未编造改动量阈值或项目特定规范清单。
+- **只读技能引用**：验收者仅新增官方 `skill-filesystem`（`customSkillDirs` 追加随包 `skills/worker`，按官方默认同时合并宿主项目/用户技能根）与 `tool-skill`，工具面新增只读 `skill`；需要简化与外科手术式改动的判据时按需调用 `skill({name:'karpathy-guidelines'})`。随包真实技能 `karpathy-guidelines` 只提供通用写码准则（先想清楚、最小方案、外科手术式改动、可验证目标），不提供改动量阈值或项目规范清单；技能不可用时不假装已加载。未改现有技能正文、依赖、其它预设或写权限；`tool-fs` 对 verifier 仍只开 `read`，`skill` 走既有只读后检，原有只读边界、证据须在最后写入后新鲜、VERDICT 与完整报告例外保留。
+- **行为化测试与真机探针**：`test/platform/cordis-patch-yaml.test.ts` 按解析后的配置断言 verifier 的 `skill-filesystem`/`tool-skill` 各恰一条、`customSkillDirs` 求值指向包根 `skills/worker`、该目录提供 `name: karpathy-guidelines` 的真实技能且窄 deny 不遮挡 `skill`；`test/kernel/prompt.test.ts` 通过 `renderStatusCard` 对 verifier 实际渲染的「本角色护栏」断言 `change-size` 与 `project-standards` 两稳定维度及核心语义词、其他预设不含；`test/release/tarball-smoke.test.ts` 将 `skills/worker/karpathy-guidelines/SKILL.md` 列入必需打包清单；`scripts/probe-dsh-bundle.mjs` 在 native 根与 PTC overlay 两处 verifier 必需工具表加入 `skill`，核对 `verifier.skillNames` 并真调 `skill` 断言 `isError=false` 且正文非空。
+- **文档同步**：`docs/ARCHITECTURE.md`（verifier 挂载表、状态卡 ROLE_HINT 必审维度、persona/运行时护栏承载）、`docs/TOOLS.md`（`skill` 工具矩阵、技能表、三层承载说明）、`docs/LIMITATIONS.md`（软约束与官方插件缺失边界）、`docs/testing.md`（probe 真调与断言）与 `src/prompt.ts` 运行时护栏同步。
+
+**兼容影响**：向后兼容的新功能，无新增配置键、依赖、公开包导出或状态格式变化；verifier 工具表只多一个只读 `skill`，其余预设与权限契约不变。`karpathy-guidelines` 是通用写码准则，不替代目标项目规范；改动量与规范审查是 persona、运行时状态卡护栏与技能引用层的提示软约束，没有运行时解析器或硬门禁，模型仍可能漏审或只列观察不判 FAIL。`customSkillDirs` 为追加根，verifier 技能目录还合并宿主项目/用户技能，可能有上下文开销与同名覆盖。既有 `skill` 后检非沙箱的边界不变。
+
+**验证与来源**：功能经 PR #70（合并提交 `33696ae17c055b2545235bfc42e80337ac77c006`，含 `6793fbb` 与 `62a7e79`）合入，独立验收复验 VERDICT: PASS，PR #70 双平台 CI 通过。发布准备定稿树实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，398 pass / 0 fail / 0 skipped；含 metrics、boundaries、contracts、docs、docrefs 与 tarball 冒烟）、`pnpm run check:version`（2.5.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`，verifier 可加载 `karpathy-guidelines`）均退出码 0；metrics：src 28 文件 / 代码 4566 行、assert 2633/2624、文档 1241/1250 行。本条目仅准备版本与说明，未在本机创建 tag、执行 npm publish 或安装。
+
 ## 2.4.0（2026-12-18）—— 哨兵与进度心跳减重（删除附加输出，保留核心兜底）
 
 **一句话**：在 v2.3.1 基础上（保留其自动记忆入口上游客户端加载修复及 v2.3.0 全部功能），保留看门狗、进度心跳与独立哨兵的核心判定，只删附加输出与写-only 诊断：心跳只发四字段短提醒、哨兵把可行动建议放进 followup 短提醒，不再生成报告文件；移除源会话知情提示、运行迹象 hooks、2 秒在飞监视器与最近审视结果诊断字段。心跳仍默认开启（`progressHeartbeat=true`），哨兵仍默认关闭（`sentinel=false`）。含可编辑配置项减少的行为调整，按 SemVer 从 2.3.1 升至 2.4.0。
