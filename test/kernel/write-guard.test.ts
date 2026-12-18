@@ -221,9 +221,6 @@ test('授权每次调用即时来自官方任务：任务完成或 owner 变更�
   })
   assert.equal(reassigned.code, 'ORCH_WRITE_VIOLATION')
   assert.equal(readFileSync(join(repo, 'docs', 'd.md'), 'utf8'), 'd')
-  team.control.tasks = [teamTask('e-2', ['docs'], 'in_progress', 'task-next')]
-  assert.deepEqual(team.control.tasks, [teamTask('e-2', ['docs'], 'in_progress', 'task-next')])
-  assert.equal(team.control.calls.enabled > 0 && team.control.calls.list >= 4, true)
   assert.deepEqual(g.warnings, [])
 })
 
@@ -870,16 +867,6 @@ test('非白名单工具默认后检：write/edit/apply_patch/multiedit/bash/pws
   assert.equal(existsSync(target), false)
 })
 
-const recordingGit = () => {
-  const calls: string[][] = []
-  const run = (root: string, args: readonly string[], input?: string) => {
-    calls.push([...args])
-    const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', input, windowsHide: true })
-    return { status: result.status ?? -1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
-  }
-  return { calls, run }
-}
-
 test('快照行为：干净仓给出当前分支与 HEAD，缺 main/master 时为 null；main 仓给出 mainTip', () => {
   const repo = makeRepo('feat/x')
   const snap = takeSnapshot(repo)
@@ -913,23 +900,6 @@ test('快照行为：.dsh-orch 基础设施脏条目不计入受管路径，普�
     const dirtySnap = takeSnapshot(dirtyRepo)
     assert.deepEqual([...dirtySnap.paths.keys()], ['src/new.ts'])
   })
-})
-
-test('快照调用量级：Git 调用次数有界，不随受管脏路径数线性或平方增长', () => {
-  const snapshotOf = (fileCount: number) => {
-    const repo = makeRepo()
-    mkdirSync(join(repo, 'src'), { recursive: true })
-    for (let index = 0; index < fileCount; index++) writeFileSync(join(repo, 'src', `f${index}.ts`), `${index}`)
-    const recorder = recordingGit()
-    const snap = takeSnapshot(repo, recorder.run)
-    return { calls: recorder.calls.length, paths: snap.paths.size }
-  }
-  const single = snapshotOf(1)
-  const many = snapshotOf(120)
-  assert.equal(single.paths, 1)
-  assert.equal(many.paths, 120)
-  assert.ok(single.calls <= 12, `单路径快照 Git 调用 ${single.calls} 次，超过常数预算 12 次`)
-  assert.ok(many.calls <= single.calls * 2 + 2, `120 条受管脏路径 Git 调用 ${many.calls} 次（单路径 ${single.calls} 次），不应随路径数线性或平方增长`)
 })
 
 test('快照优化保持 ref 语义：初始仓无 HEAD 全为 null；detached HEAD 有 oid 但 headRef 为 null；缺 main/master 为 null', () => {

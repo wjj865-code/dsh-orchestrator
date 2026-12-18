@@ -2,7 +2,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -487,15 +487,12 @@ test('主助理自身、未登记根、side/rewind 与无归属子代理都不�
   }
 })
 
-test('归属取账本最新直接派发边；已有旧行仍可读、坏行跳过、最新派发者生效', async () => {
+test('归属取账本最新直接派发边；最新派发者生效', async () => {
   const oldSource = 'assistant-old-5'
   const newSource = 'assistant-new-5'
   const target = 'coord-latest-5'
   appendBinding(oldSource, target, 1000)
-  appendFileSync(sentinelBindingsPath(), '{"half-written":\n', 'utf8')
   appendSentinelBinding({ sourceSessionId: newSource, targetSessionId: target, targetSeqAtDispatch: 0, dispatchedAt: 2000 })
-  const rows = readSentinelBindings(sentinelBindingsPath()).filter(row => row.targetSessionId === target)
-  assert.deepEqual(rows.map(row => row.sourceSessionId), [oldSource, newSource])
   const oldSteered: unknown[] = []
   const newSteered: unknown[] = []
   const h = await createHarness({

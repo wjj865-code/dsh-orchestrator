@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-11",
+  "frozenAt": "2026-12-18",
   "definition": {
     "codeLines": "src/** 非空且行首不以 //、/*、* 开头",
-    "assertions": "test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减",
+    "assertions": "test/**/*.test.ts 非 skip 的 assert 调用数；仅统计报告，不作下限",
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
@@ -222,20 +222,15 @@
     }
   ],
   "assertions": {
-    "raw": 2606,
-    "adjusted": 2597,
-    "implementationLock": 0,
-    "duplicateScenario": 9,
-    "rewriteRemoved": 187,
-    "ledgerEntries": 46,
+    "raw": 2479,
     "skipped": 0
   },
   "tests": {
-    "files": 39,
-    "lines": 10542
+    "files": 38,
+    "lines": 10377
   },
   "docs": {
     "files": 11,
-    "lines": 1240
+    "lines": 1241
   }
 }

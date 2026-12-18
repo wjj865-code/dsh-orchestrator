@@ -287,6 +287,10 @@ test('saveOps（无重置意图）：每张表单只提交自己行内与快照�
     progressCooldownMinutes: '15.000',
   })), [])
   assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({ sentinelStallMinutes: '0' })), [])
+  const noResetSentinel = withSentinelDraft({ sentinel: true, progressStallMinutes: '25.5' })
+  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, noResetSentinel, []), SENTINEL_MODEL.saveOps(SENTINEL_BASE, noResetSentinel))
+  const noResetWatchdog = withWatchdogDraft({ idleWatchdog: false, idleWatchdogIntervalMinutes: '0.125' })
+  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, noResetWatchdog, []), WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, noResetWatchdog))
 })
 
 test('保存操作拒绝非法草稿，不产生任何 set/unset', () => {
@@ -345,20 +349,6 @@ test('saveOps：恢复默认后重新改过的键回普通脏键规则，其余�
   const watchdogOps = WATCHDOG_MODEL.saveOps(watchdogBase, withWatchdogDraft({ idleWatchdogMinutes: '12.5' }), watchdogReset)
   assert.deepEqual(watchdogOps.filter(op => op.op === 'unset').map(op => op.path[0]).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'maxActiveTaskSessions'])
   assert.deepEqual(watchdogOps.filter(op => op.op === 'set'), [{ op: 'set', path: ['idleWatchdogMinutes'], value: 12.5 }])
-})
-
-test('saveOps：无重置意图时等价于只提交脏键', () => {
-  const draft = withSentinelDraft({ sentinel: true, progressStallMinutes: '25.5' })
-  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft, []), SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft))
-  assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, draft), [
-    { op: 'set', path: ['sentinel'], value: true },
-    { op: 'set', path: ['progressStallMinutes'], value: 25.5 },
-  ])
-  const watchdogDraft = withWatchdogDraft({ idleWatchdog: false, idleWatchdogIntervalMinutes: '0.125' })
-  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft, []), WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, watchdogDraft))
-  assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ maxActiveTaskSessions: '8' })), [
-    { op: 'set', path: ['maxActiveTaskSessions'], value: 8 },
-  ])
 })
 
 test('isConflict：识别 SETTINGS_CONFLICT 与 Remote 改写的 settings/conflict', () => {

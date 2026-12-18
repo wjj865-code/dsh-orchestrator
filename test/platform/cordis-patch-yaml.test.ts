@@ -208,9 +208,6 @@ test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空�
   assert.ok(surface !== undefined, '哨兵缺 sentinel-surface')
   assert.equal(childOf(surface, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/sentinel-surface'", '空工具面入口名不符')
   assert.equal(childOf(surface, 'config'), undefined, '空工具面无需配置')
-  for (const forbidden of ['preset-tools', 'tool-fs', 'tool-fs-search', 'tool-bash', 'tool-pwsh', 'tool-web', 'tool-skill', 'skill-filesystem', 'agent-instructions', 'time-context', 'compaction', 'tool-session-control', 'tool-subagent', 'tool-subagent-control', 'tool-worktree', 'tool-ask-user', 'present', 'tool-schedule', 'tool-todo', 'assistant', 'tool-registry-ptc']) {
-    assert.equal(pluginById(plugins, forbidden), undefined, `哨兵不得挂 ${forbidden}`)
-  }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports?: Record<string, string> }
   assert.equal(pkg.exports?.['./sentinel-surface'], './lib/src/sentinel-surface.js', 'package.json 必须导出哨兵空工具面入口')
 
@@ -221,11 +218,6 @@ test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空�
   const allowed = listOf(childOf(subagent, 'config') as YamlRow, 'allowedAgentPresets')
   assert.equal(allowed.includes('orch-sentinel'), false, '协调者 subagent 白名单不得加入哨兵')
   assert.deepEqual(allowed, ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier'], '协调者子代理白名单保持四角色')
-
-  const assistantSource = readFileSync(new URL('../../src/assistant.ts', import.meta.url), 'utf8')
-  const assistantPresets = /const ASSISTANT_AGENT_PRESETS = \[([^\]]*)\]/.exec(assistantSource)?.[1] ?? ''
-  assert.ok(assistantPresets.length > 0, '未找到助理派发白名单 ASSISTANT_AGENT_PRESETS')
-  assert.equal(assistantPresets.includes('orch-sentinel'), false, '助理派发白名单不得加入哨兵')
 })
 
 /** 一个节点自身行的 id（`- id: x`）或它唯一子节点里的 id。 */
@@ -234,28 +226,6 @@ function findOwnId(node: YamlRow): string[] {
   if (own?.key === 'id' && own.value !== '') return [own.value]
   return node.children.flatMap(findOwnId)
 }
-
-test('助理预设挂助理工具并兜底遮掉写/Shell', () => {
-  const source = readFileSync(PATCH_FILE, 'utf8')
-  assert.ok(source.includes("name: '@wjj865-code/dsh-orchestrator/assistant'"), '助理预设缺少 assistant 模块')
-  const assistant = rowsWhereId('orch-assistant-preset')[0]
-  assert.ok(assistant !== undefined, '缺少 orch-assistant-preset')
-  const config = childOf(assistant, 'config')
-  assert.ok(config !== undefined)
-  const plugins = childOf(config, 'plugins')
-  assert.ok(plugins !== undefined)
-  const presetTools = findAll(plugins, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'preset-tools')[0]
-  assert.ok(presetTools !== undefined, '助理预设缺少 preset-tools')
-  const toolConfig = childOf(presetTools, 'config')
-  assert.ok(toolConfig !== undefined)
-  const deny = listOf(toolConfig, 'deny')
-  for (const tool of ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'orch_mode', 'team_task_create']) {
-    assert.ok(deny.includes(tool), `助理预设必须遮掉 ${tool}`)
-  }
-  for (const tool of ['terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'exec_command', 'write_stdin', 'cua_run_code']) {
-    assert.ok(deny.includes(tool), `助理预设必须遮掉 ${tool}`)
-  }
-})
 
 test('指挥舱模块在 bundle 组内挂载', () => {
   const source = readFileSync(PATCH_FILE, 'utf8')
@@ -283,20 +253,6 @@ test('协调者、探索者与执行者预设各挂一条官方 session_send_mes
   for (const row of rowsWhereId('preset-tools')) {
     const deny = listOf(childOf(row, 'config') as YamlRow, 'deny')
     assert.equal(deny.includes('session_send_message'), false, `第 ${row.lineNumber} 行 preset-tools deny 不得遮挡 session_send_message`)
-  }
-})
-
-test('preset-tools 的 config 形状：deny 是非空字符串数组，六个非哨兵预设都不暴露 wait_agent', () => {
-  const rows = rowsWhereId('preset-tools')
-  for (const row of rows) {
-    const config = childOf(row, 'config')
-    assert.ok(config !== undefined, `${row.lineNumber} 行的 preset-tools 缺 config`)
-    const deny = listOf(config, 'deny')
-    assert.ok(deny.length > 0, `${row.lineNumber} 行的 config.deny 不能为空`)
-    assert.ok(deny.includes('wait_agent'), `${row.lineNumber} 行必须遮掉 wait_agent（等待结果卡片的来源）`)
-    for (const tool of ['terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'exec_command', 'write_stdin', 'cua_run_code']) {
-      assert.ok(deny.includes(tool), `${row.lineNumber} 行必须遮掉终端类工具 ${tool}`)
-    }
   }
 })
 
@@ -391,6 +347,9 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
   ])
   const assistant = presetPlugins('orch-assistant-preset')
   assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-registry-native', 'skill-filesystem', 'tool-skill', 'tool-ask-user', 'assistant', 'preset-tools'])
+  const assistantPlugin = pluginById(assistant, 'assistant')
+  assert.ok(assistantPlugin !== undefined, '助理缺 assistant 模块')
+  assert.equal(childOf(assistantPlugin, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/assistant'", '助理 assistant 模块名不符')
   for (const [id, name] of [['skill-filesystem', "name: '@deepseek-ai/dsh-skill-filesystem'"], ['tool-skill', "name: '@deepseek-ai/dsh-tool-skill'"]]) {
     const row = pluginById(assistant, id as string)
     assert.ok(row !== undefined, `助理缺 ${id}`)

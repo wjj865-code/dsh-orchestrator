@@ -78,8 +78,8 @@ const git: SnapshotGit = (root, args, input) => {
   return { status: result.status ?? -1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
-const refsOf = (root: string, runGit: SnapshotGit): { headOid: string | null; mainTip: string | null; masterTip: string | null } => {
-  const result = runGit(root, ['show-ref', '--head', 'refs/heads/main', 'refs/heads/master']), refs = new Map<string, string>()
+const refsOf = (root: string): { headOid: string | null; mainTip: string | null; masterTip: string | null } => {
+  const result = git(root, ['show-ref', '--head', 'refs/heads/main', 'refs/heads/master']), refs = new Map<string, string>()
   if (result.status !== 0 && result.status !== 1) throw new Error(`git show-ref 失败：${result.stderr.trim()}`)
   for (const line of result.stdout.split(/\r?\n/)) {
     const space = line.indexOf(' ')
@@ -114,8 +114,8 @@ export interface RepoSnapshot {
 }
 
 /** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；ignore 命中与插件自身产物目录不计入受管改动。 */
-export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnapshot => {
-  const status = runGit(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all']), parsed: Array<{ path: string; header: string }> = []
+export const takeSnapshot = (root: string): RepoSnapshot => {
+  const status = git(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all']), parsed: Array<{ path: string; header: string }> = []
   if (status.status !== 0) throw new Error(`git status 失败：${status.stderr.trim()}`)
   for (const record of status.stdout.split('\0')) {
     if (record === '') continue
@@ -128,7 +128,7 @@ export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnaps
   }
   const candidates = parsed.filter(item => !item.path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
   if (candidates.length > 0) {
-    const checked = runGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(item => `${item.path}\0`).join(''))
+    const checked = git(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(item => `${item.path}\0`).join(''))
     if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
     for (const path of checked.stdout.split('\0')) ignored.add(path)
   }
@@ -137,11 +137,11 @@ export const takeSnapshot = (root: string, runGit: SnapshotGit = git): RepoSnaps
     if (ignored.has(item.path)) continue
     paths.set(item.path, `${item.header} ${fingerprintOf(resolve(root, item.path))}`)
   }
-  const head = runGit(root, ['symbolic-ref', '-q', 'HEAD'])
+  const head = git(root, ['symbolic-ref', '-q', 'HEAD'])
   if (head.status !== 0 && head.status !== 1) throw new Error(`git symbolic-ref 失败：${head.stderr.trim()}`)
-  const index = runGit(root, ['ls-files', '--stage', '-z'])
+  const index = git(root, ['ls-files', '--stage', '-z'])
   if (index.status !== 0) throw new Error(`git ls-files 失败：${index.stderr.trim()}`)
-  const refs = refsOf(root, runGit)
+  const refs = refsOf(root)
   return {
     paths,
     headRef: head.status === 0 && head.stdout.trim() !== '' ? head.stdout.trim() : null,
