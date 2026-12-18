@@ -11,12 +11,13 @@ const COORDINATOR = 'session-coord'
 const PLAIN = 'session-plain'
 
 interface ChildAgent {
-  session: { header: { agentPreset: string } }
+  session: { id: string; header: { agentPreset: string } }
 }
 
 interface FixtureOptions {
   withAgents?: boolean
   failFollowupOnce?: boolean
+  presets?: Map<string, unknown>
 }
 
 const textOf = (message: WatchdogMessage | undefined): string => String(message?.content[0]?.text)
@@ -31,7 +32,7 @@ const fixture = (options: FixtureOptions = {}) => {
   let failures = options.failFollowupOnce === true ? 1 : 0
 
   const coordinator: ChildAgent & { followup: (message: WatchdogMessage) => void } = {
-    session: { header: { agentPreset: 'orch-coordinator' } },
+    session: { id: COORDINATOR, header: { agentPreset: 'orch-coordinator' } },
     followup(message) {
       if (failures > 0) {
         failures -= 1
@@ -41,7 +42,7 @@ const fixture = (options: FixtureOptions = {}) => {
     },
   }
   const plain: ChildAgent & { followup: (message: WatchdogMessage) => void } = {
-    session: { header: { agentPreset: 'default' } },
+    session: { id: PLAIN, header: { agentPreset: 'default' } },
     followup(message) { messages.push(message) },
   }
   const known = new Map<string, unknown>([
@@ -53,7 +54,9 @@ const fixture = (options: FixtureOptions = {}) => {
   const agents = { get: (id: string) => known.get(id) }
   const ctx = {
     on(event: string, handler: (...args: unknown[]) => void) { handlers.set(event, handler); return () => {} },
-    get: (name: string) => options.withAgents === false ? undefined : name === 'agents' ? agents : undefined,
+    get: (name: string) => options.withAgents === false ? undefined
+      : name === 'agents' ? agents
+        : name === 'agentPresets' && options.presets !== undefined ? { presetForSession: (session: { id?: string } | undefined) => options.presets?.get(session?.id ?? '') } : undefined,
     effect(register: () => () => void) { cleanups.push(register()) },
     logger: { warn: (message: string) => { warnings.push(message) } },
   }
@@ -99,6 +102,26 @@ test('S1：子代理预设查不到时回退事件里的 provider', () => {
   f.scan()
   assert.equal(f.messages.length, 1)
   assert.match(textOf(f.messages[0]), /spawn/)
+  f.open()
+})
+
+test('看门狗按当前有效 preset：旧 default 头的父实际为协调者时超时提醒一次', () => {
+  const presets = new Map<string, unknown>([[PLAIN, 'orch-coordinator']])
+  const f = fixture({ presets })
+  f.start(PLAIN, 'c-1')
+  f.advance(20)
+  f.scan()
+  assert.equal(f.messages.length, 1)
+  f.open()
+})
+
+test('看门狗按当前有效 preset：旧协调者头的父切到 executor 后超时零消息', () => {
+  const presets = new Map<string, unknown>([[COORDINATOR, 'orch-executor']])
+  const f = fixture({ presets })
+  f.start(COORDINATOR, 'c-1')
+  f.advance(20)
+  f.scan()
+  assert.equal(f.messages.length, 0)
   f.open()
 })
 

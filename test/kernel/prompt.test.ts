@@ -221,3 +221,23 @@ test('registerPrompt：阶段按宿主 workingDirectory 投影读当前 worktree
   assert.equal(fallbackFields.get('阶段'), 'execute')
   assert.match(fallbackFields.get('有效写域') ?? '', /只读/)
 })
+
+test('registerPrompt：状态卡按当前有效 preset 选护栏，不随创建头', () => {
+  const repo = join(tempDir('orch-prompt-preset-'), 'repo')
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  writeStateAt(stateFileForRoot(repo), active())
+  const entries: Array<{ text: (ctx: { agent?: GuardAgent }) => string }> = []
+  const presets = new Map<string, unknown>()
+  registerPrompt(asContext({
+    get: (name: string) => name === 'agentPresets'
+      ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+      : undefined,
+    systemPrompt: { context: (entry: { text: (ctx: { agent?: GuardAgent }) => string }) => { entries.push(entry); return () => {} } },
+  }))
+  presets.set('card-1', 'orch-coordinator')
+  const coordinator = entries[0]!.text({ agent: { session: { id: 'card-1', header: { agentPreset: 'standard', cwd: repo } } } })
+  assert.match(coordinator, /禁止写文件\/Shell/)
+  assert.doesNotMatch(coordinator, /越界[^。\n]*不会回滚/)
+  presets.set('card-2', 'standard')
+  assert.equal(entries[0]!.text({ agent: { session: { id: 'card-2', header: { agentPreset: 'orch-coordinator', cwd: repo } } } }), '')
+})

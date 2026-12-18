@@ -107,7 +107,7 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       if (!parsed.success) {
         return `orch_mode 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
       }
-      const args: ToolArgs = parsed.data, preset = presetOf(exec?.agent)
+      const args: ToolArgs = parsed.data, preset = presetOf(ctx, exec?.agent)
       if (preset !== COORDINATOR_PRESET) {
         if (args.action === 'status' && isManagedPreset(preset)) {
           return managedStatusOf(ctx, readStateAt(target.path), preset, exec?.agent)

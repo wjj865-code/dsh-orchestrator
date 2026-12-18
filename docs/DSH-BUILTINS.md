@@ -47,7 +47,7 @@ sequenceDiagram
 
 - Loader 行 `id`（惯例 `preset-<id>`）用于 profile patch 覆盖，与 `config.id` 不是一回事；本仓库是 `orch-assistant-preset` / `orch-assistant` 这类成对命名。
 - preset 的 `plugins` 挂载成一个独立 scope：里面的 `tool-*` 注册只对该 preset 的 agent 可见，Hook 也只作用于它们；预设 revision 急切加载、被同 preset 的 agent 共享（`agent-preset-registry/src/mount.ts:204`）。preset 内某行挂载失败只会把该 preset 记入 roster 的 `broken` 诊断，不会让声明行整体失败。已运行的 agent 保持原 composition；无进行中 turn 且尚未以已记录的 preset 开跑（`agentPresetSelectable !== 'started'`）的会话可切换 preset 并写 `agent-preset/selected`（从未记录 preset 的会话跑过 turn 仍可补记；`agent-preset-registry/src/session.ts`）。
-- 坑：`session.header.agentPreset` 只是**创建时**的值；空白会话被复用并切换 preset 时写的是 `agent-preset/selected` 事件，header 不变。当前 preset 以 `agentPreset` 投影或 `ctx.agentPresets.presetForSession(session)` 为准；不要用 header 做角色判定（本插件 `src/guards.ts` 的 `presetOf` 与看门狗目前仍读 header，属已知偏差）。
+- 坑：`session.header.agentPreset` 只是**创建时**的值；空白会话被复用并切换 preset 时写的是 `agent-preset/selected` 事件，header 不变。当前 preset 以 `agentPreset` 投影或 `ctx.agentPresets.presetForSession(session)` 为准；不要用 header 做角色判定（本插件主插件的编排角色入口已优先读有效投影，仅在服务或读取不可用时回退创建头；哨兵仍用自身独立的严格投影门禁，残余边界见 LIMITATIONS）。
 - 会话/子代理怎样选中 preset：`sessionController.create({ agentPreset })`；`subagent({ agent_preset })` 或 tool-subagent 的 `config.agentPreset` 默认；未选且未配默认时子代理继承父 agent 当时的 preset。
 - **工具可见性三层**：
   1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell，挂 `tool-worktree`；executor 也挂 `tool-worktree` 且 `tool-fs` 全开；只读三角色 `tool-fs` 仅 `read: true`）。

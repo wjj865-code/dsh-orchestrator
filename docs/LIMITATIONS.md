@@ -23,7 +23,7 @@
 - `block` 会用 `ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE` 覆盖原工具错误的结构化 `info`（反馈正文仍保留原结果状态与输出）；依赖原错误码的分支拿不到原码。程序工具守卫不依赖宿主 `post-execute`，直接返回 `ORCH_PROGRAM_TOOL_DENIED`。
 - 有效写域只取官方 Team 任务板：仅 `state.active` 且服务可用时，取 `ownerId === 调用者 id && status === 'in_progress'` 的多个任务 `write_scopes` 并集；pending/completed/他人任务不授权，`[]` 只读。仅接受官方已规范化的相对 W 根前缀，畸形、绝对、盘符、`..`、空段、反斜杠或非字符串项不授权。授权按调用者 Session id，不按 preset 默认；同一调用者多个 in_progress 任务取并集。
 - **官方 advisory 告警的盲区**：`writeScopeWarnings` 只对 pending/in_progress 任务对照其他 `in_progress` 任务动态派生，不比较 pending-pending、completed，也不比较未来才会并行的声明；`scopesOverlap` 按字符串前缀/路径组件做 ASCII 字面比较，大小写不同、`a/../b` 类语义等价、符号链接/Windows 别名、未规范化历史数据等可能不告警。官方仅 advisory：不阻断保存/认领、不主动推送、不持久化 warning，插件不复制也不把 warning 当授权；重叠是否并行仍由 Lead/执行者按提示自行串行，真正越界由插件后检发现。`release`/`complete`/owner 变更后授权即时撤销；服务缺失、disabled、isEnabled/listTasks 抛错、未建板或无本人 in_progress 一律只读。重启需同时恢复官方 Lead 日志中的任务与插件 `state.active`，缺一只读；`start` 仅在本 Team 无遗留 in_progress 且 Team 可用时允许，避免旧任务写域复活。
-- 角色判定（`src/guards.ts` 的 `presetOf`、看门狗）读 `session.header.agentPreset` 这一创建时值；若空白会话被复用并切换了 preset（写 `agent-preset/selected` 事件），后检与看门狗可能仍按旧 preset 判定。当前助理新建会话后立即投递，不触发空白切换路径；改用 `agentPreset` 投影 / `presetForSession` 前需补行为测试。
+- 角色判定（`src/guards.ts` 的 `presetOf`，供 `orch_mode`、worktree 导航、程序工具/自授权/写域后检与证据资格、状态卡、报告通道、看门狗使用）优先读 `agentPresets.presetForSession(session)` 的有效投影；服务或方法缺失、返回 null/空/非字符串、读取抛错时回退 `session.header.agentPreset` 这一创建时值，这类降级场景仍可能按旧 preset 判定、不能反映之后切换。哨兵保留自身独立的严格投影门禁，取不到有效值即跳过或取消，不继承 header 回退；提问转发的主助理身份与来源标签仍读创建头（PR #63 原实现，未纳入本次修复）。
 
 ## 证据门禁
 
