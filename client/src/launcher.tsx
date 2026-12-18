@@ -1,95 +1,9 @@
-// 左栏「主会话」入口：打开已有助理会话；没有就在「指挥舱」工作区新建一个。
+// 左栏「主会话」入口的 React 外壳；恢复与创建逻辑在 launcher-model.ts。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ASSISTANT_AGENT_PRESET } from './coordinator-status/constants.ts'
-import type {
-  HostCtx, LauncherIconProps, LauncherPanelProps, OpenMainResult,
-  SessionsService, WorkspaceView, WorkspacesService,
-} from './types.ts'
+import type { LauncherIconProps, LauncherPanelProps } from './types.ts'
 
 export const MAIN_PANEL_ID = 'orch-assistant-main'
-// v2：丢弃指挥舱之前按 cwd 创建的旧会话 id，确保首次打开落在指挥舱。
-export const MAIN_SESSION_KEY = 'dsh-orch.main-session.v2'
-export const ASSISTANT_PRESET = ASSISTANT_AGENT_PRESET
-export const CABIN_TITLE = '指挥舱'
-
-const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
-
-const storage = (): Storage | undefined => {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
-
-const readMainSession = (): string | undefined => {
-  try {
-    const id = storage()?.getItem(MAIN_SESSION_KEY)?.trim()
-    return id === undefined || id === '' ? undefined : id
-  } catch {
-    return undefined
-  }
-}
-
-const rememberMainSession = (sessionId: unknown): void => {
-  if (typeof sessionId !== 'string' || sessionId === '') return
-  try {
-    storage()?.setItem(MAIN_SESSION_KEY, sessionId)
-  } catch {
-    // 隐私模式/配额不足时记不住，不影响本次打开。
-  }
-}
-
-const serviceOf = <T,>(ctx: HostCtx, name: string): T | undefined => {
-  try {
-    return ctx.get?.(name) as T | undefined
-  } catch {
-    return undefined
-  }
-}
-
-const cabinOf = (ctx: HostCtx): WorkspaceView | undefined => {
-  const workspaces = serviceOf<WorkspacesService>(ctx, 'workspaces')
-  try {
-    const items = workspaces?.list?.getSnapshot?.()?.items ?? []
-    return items.find(row => row.title === CABIN_TITLE)
-      ?? items.find(row => /[\\/]state[\\/]orchestrator[\\/]workspace[\\/]?$/.test(row.path ?? ''))
-  } catch {
-    return undefined
-  }
-}
-
-const openExisting = (ctx: HostCtx, sessionId: string): boolean => {
-  try {
-    ctx.uiWorkspace.openSession(sessionId)
-    return true
-  } catch {
-    return false
-  }
-}
-
-export const openMain = async (ctx: HostCtx): Promise<OpenMainResult> => {
-  const stored = readMainSession()
-  if (stored !== undefined && openExisting(ctx, stored)) return { ok: true }
-
-  const cabin = cabinOf(ctx)
-  const workspaceId = typeof cabin?.workspaceId === 'string' && cabin.workspaceId !== '' ? cabin.workspaceId : undefined
-  if (workspaceId === undefined) {
-    return { ok: false, reason: '指挥舱工作区尚未就绪，请稍后重试。' }
-  }
-  const sessions = serviceOf<SessionsService>(ctx, 'sessions')
-  if (sessions === undefined || typeof sessions.create !== 'function') {
-    return { ok: false, reason: '宿主 sessions.create 不可用，无法创建助理会话。' }
-  }
-  try {
-    const sessionId = await sessions.create({ workspaceId, agentPreset: ASSISTANT_PRESET })
-    rememberMainSession(sessionId)
-    ctx.uiWorkspace.openSession(sessionId)
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, reason: `创建助理会话失败：${errorText(error)}` }
-  }
-}
+export { ASSISTANT_PRESET, CABIN_TITLE, MAIN_SESSION_KEY, openMain } from './launcher-model.ts'
 
 export function LauncherPanel({ openMain: open, clearPanel }: LauncherPanelProps) {
   const [error, setError] = useState<string | null>(null)
