@@ -4,7 +4,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { workingDirectoryOf, type Context, type HostTool, type HostToolOutput } from './context.ts'
+import { workingDirectoryOf, workspaceDirectoryOf, type Context, type HostTool, type HostToolOutput, type HostWorkspace } from './context.ts'
 import { cwdOf } from './guards.ts'
 
 const DAY_MS = 86_400_000
@@ -34,9 +34,6 @@ const normalize = (path: string): string => {
   return ((process.platform === 'win32' || process.platform === 'darwin') ? unified.toLowerCase() : unified).replace(/[\\/]+$/, '')
 }
 
-const stringOf = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
-
 const fieldOf = (value: unknown, key: string): unknown =>
   typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
 
@@ -46,20 +43,19 @@ const registryOf = (ctx: Context): Context['workspaceRegistry'] | undefined => {
 
 const lookupWorkspace = (ctx: Context, workspaceId: string): Resolved => {
   const registry = registryOf(ctx)
-  const list = registry === undefined || registry === null ? undefined : Reflect.get(registry, 'list')
-  if (typeof list !== 'function') {
+  if (typeof registry?.list !== 'function') {
     return { kind: 'error', message: '宿主 workspaceRegistry 不可用，无法按 workspace_id 查找工作区；请改用 workspace_path 指定路径。' }
   }
-  let row: unknown
+  let row: HostWorkspace | undefined
   try {
-    row = list.call(registry).find((item: unknown) => fieldOf(item, 'id') === workspaceId)
+    row = registry.list().find(item => item?.id === workspaceId)
   } catch (error) {
     return { kind: 'error', message: `读取工作区列表失败：${error instanceof Error ? error.message : String(error)}` }
   }
-  if (row === undefined || row === null) {
+  if (row === undefined) {
     return { kind: 'error', message: `未知工作区 workspace_id "${workspaceId}"；请先用 assistant_list_workspaces 确认工作区 id，或改用 workspace_path。` }
   }
-  const path = stringOf(fieldOf(row, 'path'))
+  const path = workspaceDirectoryOf(registry, row)
   if (path === undefined) return { kind: 'error', message: `工作区 ${workspaceId} 缺少可用的路径。` }
   return { kind: 'ok', path }
 }

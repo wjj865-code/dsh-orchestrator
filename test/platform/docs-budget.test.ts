@@ -17,7 +17,7 @@ function budgetProblems(totalLines: number): string[] {
       '',
       '让多个 AI 分工写代码。',
       '',
-      '兼容基线 DSH 0.2.2-rc.5；安装 `@wjj865-code/dsh-orchestrator@2.0.0` 后三分钟跑通。',
+      '兼容基线 DSH 0.4.0-rc.1；安装 `@wjj865-code/dsh-orchestrator@3.0.0` 后三分钟跑通。',
     ]
     const filler = Array.from({ length: totalLines - preamble.length }, (_, index) => `正文 ${index + 1}`)
     writeFileSync(join(root, 'README.md'), `${[...preamble, ...filler].join('\n')}\n`)

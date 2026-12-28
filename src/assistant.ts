@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
-  brandId,
+  brandId, workspaceDirectoryOf,
   type Context, type HostToolOutput, type HostWorkspace, type SessionId, type SessionRequestId,
 } from './context.ts'
 import type { GuardExecution } from './guards.ts'
@@ -145,9 +145,9 @@ const answerParameters: Record<string, unknown> = {
 const stringOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 
-const workspaceOf = (row: HostWorkspace): AssistantWorkspace | undefined => {
+const workspaceOf = (registry: Context['workspaceRegistry'], row: HostWorkspace): AssistantWorkspace | undefined => {
   const id = stringOf(row.id)
-  const path = stringOf(row.path)
+  const path = workspaceDirectoryOf(registry, row)
   if (id === undefined || path === undefined) return undefined
   return { id: row.id, title: stringOf(row.title) ?? path, path }
 }
@@ -160,7 +160,7 @@ const listWorkspaces = (ctx: Context): AssistantWorkspace[] | string => {
   try {
     return registry.list()
       .flatMap(row => {
-        const workspace = workspaceOf(row)
+        const workspace = workspaceOf(registry, row)
         return workspace === undefined ? [] : [workspace]
       })
       .slice(0, MAX_WORKSPACES)

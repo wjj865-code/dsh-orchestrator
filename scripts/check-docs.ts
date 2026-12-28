@@ -148,7 +148,7 @@ export function collectProblems(root: string = ROOT): DocProblems {
     problems.push(`README 首屏（前 ${README_FIRST_SCREEN_LINES} 行）缺少开头简介：请在首个章节前简要说明插件能做什么。`)
   }
   const firstScreenChecks: Array<[string, RegExp]> = [
-    ['兼容基线（点名 rc.5）', /兼容基线[\s\S]{0,80}rc\.5/],
+    ['DSH 兼容基线版本', /兼容基线[^\r\n]{0,80}\bDSH\b[^\r\n]{0,16}\b\d+\.\d+\.\d+\b/],
     ['带版本号的安装命令', /@wjj865-code\/dsh-orchestrator@\d+\.\d+\.\d+/],
     ['demo 入口（三分钟看懂 / 跑通）', /三分钟(?:看懂|跑通)/],
   ]

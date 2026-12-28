@@ -4,7 +4,7 @@
   "package": {
     "name": "@wjj865-code/dsh-orchestrator",
     "main": "./lib/src/index.js",
-    "enginesDsh": ">=0.2.2-rc.2 <0.3.0",
+    "enginesDsh": ">=0.2.2-rc.2 <0.3.0 || 0.4.0-rc.1",
     "peerDependencies": {
       "react": "^18.3.1 || ^19.3.1",
       "react-dom": "^18.3.1 || ^19.3.1"
@@ -15,7 +15,6 @@
     "keys": [
       ".",
       "./assistant",
-      "./auto-memory",
       "./cabin",
       "./client",
       "./cordis.patch.yml",
@@ -140,7 +139,6 @@
       "dsh-orchestrator-bundle",
       "orch-assistant",
       "orch-assistant-preset",
-      "orch-auto-memory",
       "orch-cabin",
       "orch-coordinator",
       "orch-coordinator-preset",

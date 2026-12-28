@@ -4,7 +4,6 @@ import type { HostCtx, OpenMainResult, SessionsService } from './types.ts'
 
 export const MAIN_SESSION_KEY = 'dsh-orch.main-session.v2'
 export const ASSISTANT_PRESET = ASSISTANT_AGENT_PRESET
-export const CABIN_TITLE = '指挥舱'
 
 type StorageLike = { getItem(key: string): string | null; setItem(key: string, value: string): void }
 type Projection = { readonly state?: string; readonly values?: { readonly agentPreset?: unknown } }
@@ -24,7 +23,6 @@ type Sessions = {
 }
 type Workspaces = {
   readonly list?: { readonly getSnapshot?: () => {
-    readonly items?: readonly { readonly workspaceId?: string; readonly title?: string; readonly path?: string }[]
     readonly archivedSessionIds?: readonly string[]
   } | null | undefined }
 }
@@ -58,17 +56,20 @@ const saveIfAbsent = (sessionId: string): boolean => {
 const service = <T,>(ctx: HostCtx, name: string): T | undefined => {
   try { return ctx.get?.(name) as T | undefined } catch { return undefined }
 }
-const workspacesOf = (ctx: HostCtx): { cabin?: { workspaceId?: string }; archived?: readonly string[] } => {
+const archivedSessionsOf = (ctx: HostCtx): readonly string[] | undefined => {
   try {
-    const snapshot = service<Workspaces>(ctx, 'workspaces')?.list?.getSnapshot?.()
-    if (snapshot === null || typeof snapshot !== 'object' || !Array.isArray(snapshot.archivedSessionIds)) return {}
-    const items = snapshot?.items ?? []
-    return {
-      cabin: items.find(row => row.title === CABIN_TITLE)
-        ?? items.find(row => /[\\/]state[\\/]orchestrator[\\/]workspace[\\/]?$/.test(row.path ?? '')),
-      archived: snapshot.archivedSessionIds,
-    }
-  } catch { return {} }
+    const archived = service<Workspaces>(ctx, 'workspaces')?.list?.getSnapshot?.()?.archivedSessionIds
+    return Array.isArray(archived) ? archived : undefined
+  } catch { return undefined }
+}
+const readCabinId = async (): Promise<string | undefined> => {
+  try {
+    const response = await fetch('./api/dsh-orchestrator/cabin')
+    if (!response.ok) return undefined
+    const data: unknown = await response.json()
+    const id = data !== null && typeof data === 'object' && 'workspaceId' in data ? data.workspaceId : undefined
+    return typeof id === 'string' && id.trim() !== '' ? id : undefined
+  } catch { return undefined }
 }
 /** 只认显式拉取完成后的 ready 目录；ids 是 Host 成员资格权威，byId 可能含本地 subagent。 */
 const readySnapshot = (sessions: Sessions): Snapshot | undefined => {
@@ -94,7 +95,7 @@ const verify = async (ctx: HostCtx, sessions: Sessions, sessionId: string): Prom
     const row = snapshot.byId?.[sessionId]
     if (row === undefined || !snapshot.ids?.includes(sessionId)) return 'missing'
     if (!isMainRow(row)) return 'foreign'
-    const archived = workspacesOf(ctx).archived
+    const archived = archivedSessionsOf(ctx)
     if (archived === undefined) return 'unknown'
     if (archived.includes(sessionId)) return 'foreign'
     const preset = presetFrom(snapshot, sessionId)
@@ -107,7 +108,7 @@ const verify = async (ctx: HostCtx, sessions: Sessions, sessionId: string): Prom
 const findExisting = async (ctx: HostCtx, sessions: Sessions): Promise<Existing> => {
   const snapshot = readySnapshot(sessions)
   if (snapshot === undefined) return { kind: 'unknown' }
-  const archived = workspacesOf(ctx).archived
+  const archived = archivedSessionsOf(ctx)
   if (archived === undefined) return { kind: 'unknown' }
   const found: string[] = []
   for (const id of snapshot.ids ?? []) {
@@ -168,9 +169,17 @@ const openMainOnce = async (ctx: HostCtx): Promise<OpenMainResult> => {
     sessionId = existing.id
   } else {
     if (readSlot().kind !== 'absent') return { ok: false, reason: MESSAGES.save }
-    const workspaceId = workspacesOf(ctx).cabin?.workspaceId
-    if (typeof workspaceId !== 'string' || workspaceId === '') {
+    const beforeLookup = readySnapshot(sessions)
+    const beforeArchived = archivedSessionsOf(ctx)
+    if (beforeLookup === undefined || beforeArchived === undefined) return { ok: false, reason: MESSAGES.catalog }
+    const workspaceId = await readCabinId()
+    if (workspaceId === undefined) {
       return { ok: false, reason: '指挥舱工作区尚未就绪，请稍后重试。' }
+    }
+    if (readSlot().kind !== 'absent') return { ok: false, reason: MESSAGES.save }
+    // 宿主快照与归档列表变更时替换引用；等待期间有变化就退出，由用户重试。
+    if (readySnapshot(sessions) !== beforeLookup || archivedSessionsOf(ctx) !== beforeArchived) {
+      return { ok: false, reason: MESSAGES.unknown }
     }
     if (typeof sessions.create !== 'function') {
       return { ok: false, reason: '宿主 sessions.create 不可用，无法创建助理会话。' }

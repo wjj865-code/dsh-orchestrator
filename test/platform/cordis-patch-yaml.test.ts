@@ -409,7 +409,13 @@ test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader �
       assert.equal(plugins.filter(row => childOf(row, 'name')?.text === `name: '${NATIVE_NAME}'`).length, 1, `${preset} 必须恰挂一条 ${NATIVE_NAME}`)
       const row = nativeRows[0] as YamlRow
       assert.equal(childOf(row, 'name')?.text, `name: '${NATIVE_NAME}'`, `${preset} native 根 name 不符`)
-      assert.equal(childOf(row, 'config'), undefined, `${preset} native 根行无需配置`)
+      const config = childOf(row, 'config')
+      if (preset === 'orch-sentinel-preset') {
+        assert.ok(config, '哨兵 native 根须配置空名单')
+        assert.equal(childOf(config, 'allow')?.text, 'allow: []', '哨兵 native 根也拒绝 Agent 私有工具')
+      } else {
+        assert.equal(config, undefined, `${preset} native 根行无需配置`)
+      }
       const expr = jsScalarOf(row, 'disabled').__jsExpr
       const disabledWith = (scope: object): boolean => Boolean(evaluate(scope, expr))
       const hostLoader: { entries?: () => unknown[] } = {}
@@ -459,35 +465,11 @@ test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader �
   }
 })
 
-test('自动记忆补位行直接加载上游整包：自有行不误禁用，已有上游或旧包装行、模块不可解析时跳过（缺失不致命）', () => {
-  const rows = rowsWhereId('orch-auto-memory')
-  assert.equal(rows.length, 1, '必须且只有一行 orch-auto-memory')
-  const row = rows[0] as YamlRow
-  assert.equal(keyOf(row.text)?.value, 'orch-auto-memory')
-  const nameRow = childOf(row, 'name')
-  assert.ok(nameRow !== undefined, 'orch-auto-memory 缺少 name')
-  assert.equal(nameRow.text, 'name: dsh-auto-memory', '默认行必须由上游整包同时提供 server apply 与 web client')
-  const expr = jsScalarOf(row, 'disabled')
-  const baseUrl = new URL('../../package.json', import.meta.url).href
-  const disabledFor = (items: Array<{ id: string; name: string }>, resolutionBase: string): boolean =>
-    Boolean((interpolate({
-      ctx: { loader: { entries: () => items.map(options => ({ options })) } },
-      baseUrl: resolutionBase,
-      process,
-    }, { disabled: expr }) as { disabled: unknown }).disabled)
-  const self = { id: 'orch-auto-memory', name: 'dsh-auto-memory' }
-  assert.equal(disabledFor([], baseUrl), false, '模块可解析且无其他行时启用')
-  assert.equal(disabledFor([self], baseUrl), false, '只有本行自己时启用，id 排除不得把本行当成宿主行')
-  assert.equal(disabledFor([{ id: 'auto-memory', name: 'dsh-auto-memory' }], baseUrl), true, 'profile 已有上游 dsh-auto-memory 行时跳过本行')
-  assert.equal(disabledFor([{ id: 'other-wrapper', name: '@wjj865-code/dsh-orchestrator/auto-memory' }], baseUrl), true, '已有本包装另一行时跳过本行')
-  const unresolvableDir = tempDir('orch-auto-memory-resolve-')
-  try {
-    const unresolvableBase = pathToFileURL(join(unresolvableDir, 'cordis.patch.yml')).href
-    assert.equal(disabledFor([], unresolvableBase), true, '模块不可解析时禁用本行')
-    assert.equal(disabledFor([self], unresolvableBase), true, '仅自身行也不能绕过模块可解析检查')
-  } finally {
-    rmSync(unresolvableDir, { recursive: true, force: true })
-  }
+test('编排组合不声明独立记忆插件或旧包装入口（即使该行禁用）', () => {
+  const root = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
+  const memoryRows = findAll(root, node => keyOf(node.text)?.key === 'name'
+    && /^(?:dsh-auto-memory|@wjj865-code\/dsh-orchestrator\/auto-memory)$/.test(scalarOf(node).replace(/^['"]|['"]$/g, '')))
+  assert.deepEqual(memoryRows.map(row => row.text), [])
 })
 
 test('workspace_active_branches 不在任何 preset-tools deny 中；协调者与执行者各挂 tool-worktree 行、service 行保留，其余角色不挂', () => {

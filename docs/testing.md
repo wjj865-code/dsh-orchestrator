@@ -56,9 +56,11 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
-`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证：
+`scripts/probe-dsh-bundle.mjs` 打包当前工作树，在临时 `DSH_HOME` 安装并启动本机 Desktop 的 `dsh web`，隔离 HOME/GIT_CONFIG_GLOBAL/XDG，不改真实 profile。目标仓不预置 worktree 池或状态目录的 ignore 规则。检查项：
 
-- 七个静态预设加载：第七个 `orch-sentinel` 工具表为空且无 `run_code`、无自有工具、不在协调者/助理白名单；除哨兵外六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；助理原工具面新增 `assistant_answer_question` 与 `skill`（仍无任意文件 `read`/写或 Shell 工具），按完整允许清单断言实际工具面并如实记录既有根继承 `memory_*` 与探针根夹具 `plugin_manager`（非本次新增），四个受管角色各新增 `ask_user_question` 且仍无新增写/Shell，协调者与助理其余原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；verifier 另有只读 `skill`，probe 实调 `skill({name:'karpathy-guidelines'})` 断言返回非空正文并记入 `checks.verifier.karpathySkill`（native 根与 PTC overlay 两处必需工具表都含 `skill`）；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。`--ptc-root --skip-build` overlay 同样验证六受限预设（含零工具哨兵）无原生 `run_code`、executor 原生 `run_code` 读写绑定调用成功、内置 `ptc` 正控制可见；隔离 probe 中 executor 的 `cua_run_code` 正控制实际返回 `UNKNOWN_TOOL`（环境无桌面 CUA runtime，environmentBlocked），不能据此声称 overlay 验证了该工具的执行能力。程序工具守卫的行为证据在 `test/kernel/program-tool-guard.test.ts`（六个受限预设直接调用 `run_code` 或 `cua_run_code` 返回 `ORCH_PROGRAM_TOOL_DENIED`、不执行 `next()`、无副作用；executor 的 `run_code` 与 `cua_run_code` 不被拒绝仅由该单测证明；非编排预设放行），probe overlay 另验证六受限预设的拒绝路径，不证明 executor `cua_run_code` 可执行。注意 dsh-cua 私有的 `cua_run_code` 经 agent-own scope include 注册，模型仍可见其 schema（真实桌面 request/header 五受限预设均含），预设 deny/restrict 遮不住；不能用工具表探测缺席推定它不可见，执行边界由该执行层守卫保证。
+- **工作区**：宿主登记指挥舱与目标仓；助理工具列出两者的 ID 和目录，分别按 ID 向指挥舱派协调者、向目标仓直派探索者，核对新会话的工作区归属与有效 cwd。指挥舱的协调者再按目标 `workspace_id` 调用 `workspace_active_branches`，必须返回目标仓目录和 `main`，不能误用自身 cwd（`checks.assistant`、`checks.activeBranches`）。
+- **预设和工具**：七个预设加载，哨兵工具表空且不在派发白名单；其他六个能查活跃分支。根夹具工具对 `standard` 可见，窄 deny 对协调者与四个受管角色生效；助理按完整允许清单检查，隔离环境不加载自动记忆。协调者与执行者有 worktree 导航，三只读子角色无写文件工具但保留只读检索和 Shell，四受管角色均有 `ask_user_question`、无 `job_*`；验收者实调 `skill` 读取 `karpathy-guidelines`。
+- **原生 PTC 与 Desktop CUA**：`--ptc-root --skip-build` 核对受限预设无原生 `run_code`，执行者继承 PTC 根并实调读写绑定，内置 `ptc` 作正控制。`checks.cuaProbe` 单列 `cua_run_code` 的 agent-own 注册、可见性、拒绝码和副作用：五个受限预设仍能看到宿主注册的 schema，但调用应被守卫拒绝；哨兵空 native 根可先返回 `UNKNOWN_TOOL`。执行者在 overlay 的 CUA 正控制按实际 `ran`、`environmentBlocked` 和错误详情记录；环境阻塞不证明可执行。守卫本身的角色分支见 `test/kernel/program-tool-guard.test.ts`。
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
 - A/B 各自进入唯一 worktree 并 `orch_mode start`（不再有 scope；W 内无遗留 in_progress 才允许开启，主仓与无 Team 的路径 fail-closed）。用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：执行者作为自己 root 的 Team Lead 用真实官方 `team_task_create(write_scopes)`→`reassign` 给具名 `lead` 获得 in_progress 任务，验证本人写域并集、B 写/验只改 W B、A 写/验只改 W A、A 越界写 → `ORCH_WRITE_VIOLATION` 不回滚且证据 stale/complete 拒绝、B 状态逐字节不变；A 复验后由官方 `release`/再次 `reassign`/`complete` 驱动撤权与恢复并验证状态 `writablePaths`，最后 `orch_mode complete` 通过、保留违规历史、`exit_worktree` 退回主仓；B 仍保留自己的官方任务/证据/零违规，随后以新鲜证据 `complete` 通过；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree`（含 `directExecutorWorktree` 报告项）。
 
@@ -75,9 +77,9 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 `pnpm pack` 后用 `test/release/tarball-smoke.test.ts` 的同一口径检查：
 
-- `files` 含 `lib/`、`skills/`、`cordis.patch.yml`、locale、icon、README、CHANGELOG 与 `docs/` 下的随包文档（清单见 `package.json.files`，含开发标准与 DSH 内置机制）；
+- `files` 含服务端 `lib/`、客户端 `dist/client.js`、`skills/`、`cordis.patch.yml`、locale、icon、README、CHANGELOG 与 `docs/` 下的随包文档（清单见 `package.json.files`）；
 - `main` 指向 `lib/src/index.js`，全部 `exports` 目标都存在；
-- 包内没有 `packages/`、`client/`、`dist/`、`packs/`；
+- 包内没有旧 `packages/`、`packs/` 目录；
 - 技能按 `group/skill` 出现在包内。
 
 `prepublishOnly` 全绿后再打 tag。

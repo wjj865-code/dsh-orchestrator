@@ -1,25 +1,25 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-18",
+  "frozenAt": "2026-12-28",
   "definition": {
     "codeLines": "src/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用数；仅统计报告，不作下限",
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 28,
-    "totalLines": 5225,
-    "codeLines": 4577,
-    "commentLines": 182,
-    "blankLines": 466,
-    "astStatements": 4005
+    "files": 26,
+    "totalLines": 5174,
+    "codeLines": 4537,
+    "commentLines": 180,
+    "blankLines": 457,
+    "astStatements": 3957
   },
   "type": {
-    "asExpressions": 51,
+    "asExpressions": 52,
     "asConst": 11,
     "questionTokens": 319,
-    "conditionalExpressions": 215,
-    "catchClauses": 101,
+    "conditionalExpressions": 214,
+    "catchClauses": 100,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 2,
@@ -122,6 +122,12 @@
       "file": "src/assistant.ts",
       "name": "name",
       "line": 15,
+      "kind": "value"
+    },
+    {
+      "file": "src/assistant.ts",
+      "name": "inject",
+      "line": 16,
       "kind": "value"
     },
     {
@@ -228,15 +234,15 @@
     }
   ],
   "assertions": {
-    "raw": 2585,
+    "raw": 2540,
     "skipped": 0
   },
   "tests": {
-    "files": 39,
-    "lines": 10946
+    "files": 37,
+    "lines": 10705
   },
   "docs": {
     "files": 11,
-    "lines": 1241
+    "lines": 1234
   }
 }
