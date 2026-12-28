@@ -14,10 +14,13 @@ interface H {
   readonly writes: string[]; readonly opened: string[]; readonly created: Created[]; readonly projectionReads: string[]
   readonly setRows: (rows: readonly RowSpec[]) => void; readonly getRows: () => readonly RowSpec[]
   readonly setPhase: (phase: 'pending' | 'ready') => void
+  readonly setArchived: (ids: readonly string[]) => void
 }
 interface Opts {
   readonly stored?: string; readonly rows?: readonly RowSpec[]; readonly pending?: boolean
   readonly archived?: readonly string[]; readonly failSet?: boolean
+  readonly workspaceItems?: readonly { workspaceId: string; title: string; path: string }[]
+  readonly lookupCabin?: () => Response | Promise<Response>
   readonly archiveMode?: 'missing' | 'throw' | 'null' | 'empty' | 'non-array'
   readonly refresh?: (host: H) => Promise<void>; readonly projection?: (id: string, host: H) => Promise<void>
   readonly create?: (request: Created) => Promise<string>; readonly open?: (id: string, host: H) => unknown
@@ -26,6 +29,7 @@ interface Opts {
 function harness(options: Opts = {}): H {
   let rows = options.rows ?? []
   let phase: 'pending' | 'ready' = options.pending ? 'pending' : 'ready'
+  let archived = options.archived ?? []
   let raw = options.stored
   const writes: string[] = []; const opened: string[] = []; const created: Created[] = []; const projectionReads: string[] = []
   const storage: Storage = {
@@ -38,6 +42,7 @@ function harness(options: Opts = {}): H {
     get value() { return raw },
   }
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: storage } })
+  globalThis.fetch = async () => options.lookupCabin?.() ?? Response.json({ workspaceId: CABIN })
   const createdIds = new Set<string>()
   let api!: H
   const snapshot = () => {
@@ -57,9 +62,10 @@ function harness(options: Opts = {}): H {
       }])),
     }
   }
+  let catalog = snapshot()
   const sessions = {
-    list: { getSnapshot: snapshot },
-    refresh: async () => { if (options.refresh !== undefined) await options.refresh(api); else phase = 'ready' },
+    list: { getSnapshot: () => catalog },
+    refresh: async () => { if (options.refresh !== undefined) await options.refresh(api); else api.setPhase('ready') },
     refreshProjections: async (id: string) => { projectionReads.push(id); await options.projection?.(id, api) },
     create: async (request: Created = {}) => {
       created.push(request)
@@ -73,8 +79,8 @@ function harness(options: Opts = {}): H {
     if (options.archiveMode === 'null') return null
     if (options.archiveMode === 'empty') return {}
     return {
-      items: [{ workspaceId: CABIN, title: '指挥舱', path: 'C:\\state\\orchestrator\\workspace' }],
-      archivedSessionIds: options.archiveMode === 'non-array' ? null : [...(options.archived ?? [])],
+      items: options.workspaceItems ?? [{ workspaceId: CABIN, title: '指挥舱', path: 'C:\\state\\orchestrator\\workspace' }],
+      archivedSessionIds: options.archiveMode === 'non-array' ? null : archived,
     }
   } } }
   api = {
@@ -95,9 +101,10 @@ function harness(options: Opts = {}): H {
       get: (name: string): unknown => name === 'sessions' ? sessions : name === 'workspaces' ? workspaces : undefined,
     },
     storage, writes, opened, created, projectionReads,
-    setRows: next => { rows = next },
+    setRows: next => { rows = next; catalog = snapshot() },
     getRows: () => rows,
-    setPhase: next => { phase = next },
+    setPhase: next => { phase = next; catalog = snapshot() },
+    setArchived: next => { archived = next },
   }
   return api
 }
@@ -119,7 +126,11 @@ const assertRetry = async (h: H, pattern = /重试/): Promise<void> => {
   assert.equal(result.ok, false)
   assert.match(result.reason ?? '', pattern)
 }
-afterEach(() => { Reflect.deleteProperty(globalThis, 'window') })
+const originalFetch = globalThis.fetch
+afterEach(() => {
+  Reflect.deleteProperty(globalThis, 'window')
+  globalThis.fetch = originalFetch
+})
 
 test('pending 目录不判旧 id 失效：等 refresh 就绪后沿用，期间不创建不覆盖', async () => {
   const gate = deferred<void>()
@@ -257,6 +268,47 @@ test('仅 absent+ready 且确认零候选才新建：打开成功并回读保存
   assert.deepEqual(h.projectionReads, ['cold-default'])
   assert.equal(h.storage.value, 'new-main')
   assert.deepEqual(h.writes, ['new-main'])
+})
+
+test('同名同目录后缀的工作区不能抢占指挥舱：新建使用宿主确认的 ID', async () => {
+  const h = harness({ workspaceItems: [
+    { workspaceId: 'other-project', title: '指挥舱', path: '/projects/other/state/orchestrator/workspace' },
+    { workspaceId: CABIN, title: '指挥舱', path: '/dsh-home/state/orchestrator/workspace' },
+  ] })
+  assert.deepEqual(await openMain(h.ctx), { ok: true })
+  assert.deepEqual(h.created, [{ workspaceId: CABIN, agentPreset: PRESET }])
+})
+
+test('宿主不能确认指挥舱时不新建、不写入入口', async () => {
+  const h = harness({ lookupCabin: () => new Response(null, { status: 409 }) })
+  await assertRetry(h)
+  assertPreserved(h, undefined)
+})
+
+test('查询指挥舱期间目录更新则退出，不重复新建；重试可以恢复已有会话', async () => {
+  const response = deferred<Response>()
+  const h = harness({ lookupCabin: () => response.promise })
+  const opening = openMain(h.ctx)
+  await flush()
+  h.setRows([assistant('just-created')])
+  response.resolve(Response.json({ workspaceId: CABIN }))
+  const conflict = await opening
+  assert.equal(conflict.ok, false)
+  assertPreserved(h, undefined)
+  assert.deepEqual(await openMain(h.ctx), { ok: true })
+  assert.deepEqual(h.created, [])
+  assert.deepEqual(h.opened, ['just-created'])
+})
+
+test('查询指挥舱期间已有主会话被解除归档时退出，不重复新建', async () => {
+  const response = deferred<Response>()
+  const h = harness({ rows: [assistant('main')], archived: ['main'], lookupCabin: () => response.promise })
+  const opening = openMain(h.ctx)
+  await flush()
+  h.setArchived([])
+  response.resolve(Response.json({ workspaceId: CABIN }))
+  assert.equal((await opening).ok, false)
+  assertPreserved(h, undefined)
 })
 
 test('新建后打开失败或尚未完成不写入口；打开成功后才持久化', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "@wjj865-code/dsh-orchestrator",
-  "version": "2.5.2",
+  "version": "3.0.0",
   "description": "给 DeepSeek Harness 加一套轻量编排：官方 subagent/team/worktree + 一层 Hook 内核（写域护栏、主分支保护、证据门禁、状态卡）。",
   "type": "module",
   "license": "MIT",
@@ -8,7 +8,6 @@
   "exports": {
     ".": "./lib/src/index.js",
     "./assistant": "./lib/src/assistant.js",
-    "./auto-memory": "./lib/src/auto-memory-plugin.js",
     "./cabin": "./lib/src/cabin.js",
     "./client": "./dist/client.js",
     "./preset-tools": "./lib/preset-tools.js",
@@ -43,7 +42,7 @@
   ],
   "engines": {
     "node": ">=22.18",
-    "dsh": ">=0.2.2-rc.2 <0.3.0"
+    "dsh": ">=0.2.2-rc.2 <0.3.0 || 0.4.0-rc.1"
   },
   "packageManager": "pnpm@11.22.0",
   "publishConfig": {
@@ -110,18 +109,19 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/cordis-plugin-loader": "~1.2.0",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-experimental-worktree": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-permission-presets": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-subagent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-working-directory": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-workspace": "0.3.0-rc.1",
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/cordis-plugin-loader": "~1.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-connection": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-experimental-worktree": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-permission-presets": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subagent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-working-directory": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1",
     "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -131,8 +131,7 @@
     "vite": "^7.3.8"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.20.0",
-    "dsh-auto-memory": "^1.13.0",
+    "@deepseek-ai/schemastery": "~3.21.0",
     "zod": "^4.6.7"
   }
 }

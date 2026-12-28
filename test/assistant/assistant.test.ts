@@ -52,6 +52,8 @@ interface SetupOptions {
 
 function setup(rows = workspaceRows, options: SetupOptions = {}) {
   const tools = new Map<string, AssistantTool>()
+  const workspacePaths = new Map(rows.map(row => [`env-${row.id}`, row.path]))
+  const registryRows = rows.map(({ id, title }) => ({ id, title, defaultEnvironmentId: `env-${id}` }))
   const created: Array<{ workspaceId?: string; cwd?: string; agentPreset?: string }> = []
   const renamed: Array<{ sessionId: string; title: string }> = []
   const prompts: PromptCall[] = []
@@ -111,7 +113,10 @@ function setup(rows = workspaceRows, options: SetupOptions = {}) {
         await options.onPrompt?.(request.sessionId)
       },
     },
-    workspaceRegistry: { list: () => rows },
+    workspaceRegistry: {
+      list: () => registryRows,
+      environments: { mainDirectory: (id: string) => workspacePaths.get(id) },
+    },
     effect: (register: () => () => void) => register(),
     get: (name: string) => {
       serviceReads.push(name)

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LauncherIconProps, LauncherPanelProps } from './types.ts'
 
 export const MAIN_PANEL_ID = 'orch-assistant-main'
-export { ASSISTANT_PRESET, CABIN_TITLE, MAIN_SESSION_KEY, openMain } from './launcher-model.ts'
+export { ASSISTANT_PRESET, MAIN_SESSION_KEY, openMain } from './launcher-model.ts'
 
 export function LauncherPanel({ openMain: open, clearPanel }: LauncherPanelProps) {
   const [error, setError] = useState<string | null>(null)

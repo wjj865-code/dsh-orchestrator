@@ -2,7 +2,6 @@
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
 import { bindDispatchLimit, DEFAULT_MAX_ACTIVE_TASK_SESSIONS } from './dispatch-limit.ts'
@@ -176,11 +175,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
     installQuestionForward(ctx)
     createWriteGuard(ctx, { protectDefaultBranch: () => getConfig().protectDefaultBranch })
   }
-  const memoryMissing = !autoMemoryLoaded(ctx)
-  if (memoryMissing) {
-    warn('orchestrator: dsh-auto-memory 未加载，记忆能力未启用；安装：dsh plugin --profile <profile> add dsh-auto-memory')
-  }
-  registerPrompt(ctx, memoryMissing)
+  registerPrompt(ctx)
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
   } else {

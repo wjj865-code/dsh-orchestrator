@@ -67,3 +67,32 @@ test('apply 失败只告警，不抛出', async () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('指挥舱查询只返回固定目录的唯一登记 ID；多工作区共用该目录时拒绝', async t => {
+  const root = tempRoot()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const previous = process.env.DSH_HOME
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  })
+  process.env.DSH_HOME = root
+  const path = cabinPath()
+  const registry = {
+    async resolveByPath() { return { id: 'ws-cabin' } },
+    findByMainDirectory: async (directory: string) => directory === path ? [{ id: 'ws-cabin' }] : [],
+  }
+  let getCabin: (() => Promise<Response>) | undefined
+  const connection = { fetch: { register: (route: { fetch: () => Promise<Response> }) => { getCabin = route.fetch } } }
+  await apply(asContext({
+    workspaceRegistry: registry,
+    inject: (_services: string[], register: (scope: object) => void) => register({ connection, workspaceRegistry: registry }),
+  }))
+  assert.ok(getCabin, '缺少指挥舱查询')
+  const response = await getCabin()
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { workspaceId: 'ws-cabin' })
+
+  registry.findByMainDirectory = async () => [{ id: 'ws-cabin' }, { id: 'other-workspace' }]
+  assert.equal((await getCabin()).status, 409)
+})

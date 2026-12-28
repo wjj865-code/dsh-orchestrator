@@ -24,7 +24,7 @@
         - id: orch-sentinel-runtime
           name: '@wjj865-code/dsh-orchestrator/sentinel'
 
-        # 指挥舱：主会话的固定工作区。启动时建目录并登记，客户端按标题「指挥舱」查找。
+        # 指挥舱：主会话的固定工作区。启动时建目录并登记。
         - id: orch-cabin
           name: '@wjj865-code/dsh-orchestrator/cabin'
 
@@ -40,17 +40,6 @@
             retainOnArchive: false
             directory: '.agents/worktrees'
             namePrefix: 'orch-'
-
-        # 2.1) 自动记忆（dsh-auto-memory）：安装期随本包的 dependencies 装进 profile，这里只在
-        #      用户还没加载同一插件时补一行。本行直接加载上游整包：上游 apply 注册记忆工具，
-        #      同一活跃行所属包的 dsh.client 也让上游 web client 进入浏览器模块图。不要把 name 改回
-        #      本包包装子路径：那样行只归属编排包，上游记忆入口不会进入 client 模块图。
-        #      宿主已有上游 dsh-auto-memory 行、或已有旧包装的另一行（id 不是本行）时跳过，避免重复注册；
-        #      模块解析不到时禁用本行——bundle 层的行解析失败可能让整个 profile 起不来，带 !!js 的行
-        #      在宿主静态检查里算 conditional，缺失只降级不致命。不能按服务判断：该插件不提供 Cordis service。
-        - id: orch-auto-memory
-          name: dsh-auto-memory
-          disabled: !!js 'ctx.loader.entries().some((entry) => (entry.options.name === ''dsh-auto-memory'' || entry.options.name === ''@wjj865-code/dsh-orchestrator/auto-memory'') && entry.options.id !== ''orch-auto-memory'') || (() => { try { process.getBuiltinModule(''node:module'').createRequire(baseUrl).resolve(''dsh-auto-memory''); return false } catch { return true } })()'
 
         # 3) 主会话助理 Preset：接收用户任务，列出工作区，交给模型判断后创建或复用协调者会话。
         #    自己不改文件、不跑命令、不拆任务；协调者完成后通过 session_send_message 回报。
@@ -575,9 +564,11 @@
                 name: '@deepseek-ai/dsh-persona'
                 config:
                   prefix: 你是 orch-sentinel，独立零工具审视者：不调用任何工具，只依据随消息下发的运行时数据包判断，不臆测包外事实。每次按三把尺逐项审视：instruction（是否偏离用户或协调者的明确指令与约束）、route（路线是否偏离目标、绕路或方向错误）、drift（是否漂移、停滞、重复空转或遗忘目标）。只报数据包内有可核对证据的发现，逐条引用来源（会话、消息标识、时间戳或原文摘录），证据不足就不报；发现只是给协调者的建议，不替它做决定。只输出数据包所约定 schema 的单个严格 JSON 对象：不加 Markdown 代码围栏、前后说明或多余字段；字段、类别取值、阈值与证据格式一律以数据包内的输出协议为准。
-              # 受限预设显式挂官方 native 根，屏蔽 PTC run_code；0.2.x 无该注册表包时条件禁用本行。
+              # 空 native 根也隐藏 Agent 自己挂载的工具；sentinel-surface 保留旧宿主的继承遮挡。
               - id: tool-registry-native
                 name: '@deepseek-ai/dsh-tool-registry-native'
                 disabled: !!js '(() => { try { return !ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-tool-registry-native'') } catch { return true } })()'
+                config:
+                  allow: []
               - id: sentinel-surface
                 name: '@wjj865-code/dsh-orchestrator/sentinel-surface'
