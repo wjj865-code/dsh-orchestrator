@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { PostToolDecision, ToolDispatchExecution, ToolErrorInfo, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { effectivePresetOf } from './agents.ts'
 import type { Context } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
 import { ensureGlobalIgnore } from './gitignore.ts'
@@ -54,17 +55,6 @@ export interface GuardExecution {
 }
 
 const nonEmpty = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined
-/** 严格读取宿主当前会话的 preset 投影：任何缺失、畸形、空值或异常都返回 undefined，绝不回退 header。 */
-export const effectivePresetOf = (ctx: Context, agent: unknown): string | undefined => {
-  if (agent === null || typeof agent !== 'object') return undefined
-  try {
-    const registry: unknown = (ctx as unknown as { get?: (name: string) => unknown }).get?.('agentPresets')
-    if (registry === null || typeof registry !== 'object') return undefined
-    const read: unknown = Reflect.get(registry, 'presetForSession')
-    if (typeof read !== 'function') return undefined
-    return nonEmpty(read.call(registry, Reflect.get(agent, 'session')))
-  } catch { return undefined }
-}
 /** 主门禁兼容读取：有效投影优先于创建头；仅投影不可用时回退旧 header。 */
 export const presetOf = (ctx: Context, agent: GuardAgent | undefined): string | undefined =>
   effectivePresetOf(ctx, agent) ?? nonEmpty(agent?.session?.header?.agentPreset)

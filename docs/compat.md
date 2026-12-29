@@ -50,7 +50,7 @@ pnpm run probe       # 真机 E2E：工具面/导航/主仓拒绝 → 临时全�
 | `on`（事件）＋`tools/execute`、`tools/post-execute`、`subagent/start`、`subagent/end` | 执行后写域后检与证据/违规提交、协调者 worktree 导航守卫与任意角色 enter/create 前全局 ignore ensure、汇报超时看门狗 | `on` 不可用 warn，后检/导航守卫/ensure 流水线/看门狗不注册，越界不拦截，`complete` 因无证据拒绝 |
 | `sessionController`、`workspaceRegistry` | 助理建会话/投递、指挥舱 | 对应模块 `inject` 硬依赖，不激活 |
 | `permissionPresets`、`agents`、`workingDirectory`、`workspaceRegistry` | 完整权限、父会话反查、目录投影、按 id 查询活跃分支 | 运行时 `ctx.get` 可选，缺失按模块 warn/降级；`agents` 是 `assistant_create_coordinator` 验证派发并发的硬前提，无法读取时拒绝新建与唤醒空闲/冷复用，不取消已有任务 |
-| `agentPresets.presetForSession`、`subagents.startActivation`、`sessionQuery.readSession`、`configEditor` | 有效角色判定、哨兵与心跳、旧哨兵配置迁移 | 主插件读取有效角色失败时回退创建头 `session.header.agentPreset`；哨兵、心跳缺各自所需能力时只告警并跳过；`configEditor` 缺失或写入失败时旧配置仍兼容读取、不强制迁移，详见 [LIMITATIONS](LIMITATIONS.md) |
+| `agentPresets.presetForSession`、`subagents.startActivation`、`sessionQuery.readSession`、`configEditor` | 有效角色判定、哨兵与心跳、旧哨兵配置迁移 | 主插件读取有效角色失败时回退创建头 `session.header.agentPreset`；助理普通复用只读 live 目标的有效预设，缺失或异常回退通用回报而不读创建头（无法通过 `agents` 并发准入时仍不投递）；哨兵、心跳缺各自所需能力时只告警并跳过；`configEditor` 缺失或写入失败时旧配置仍兼容读取、不强制迁移，详见 [LIMITATIONS](LIMITATIONS.md) |
 | 官方插件（subagent、agent-team、worktree、skill、fs、shell、web、compaction） | 工具与能力 | 由 `cordis.patch.yml` 随包声明或条件补位（`agent-team` 仅按 id 覆盖宿主行 config）；宿主版本不符时按各自规则禁用，本插件没有第二套实现 |
 
 完整机制、降级路径与事件契约见 [DSH-BUILTINS](DSH-BUILTINS.md)。升级 DSH 后先跑 `pnpm run probe`，失败优先怀疑平台契约漂移。

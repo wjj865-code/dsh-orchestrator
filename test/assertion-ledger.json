@@ -299,7 +299,7 @@
         "kind": "rewrite-removed"
       },
       "replacements": [],
-      "reason": "带 isolation 的投递失败用例：删除四条通用失败前缀断言（sessionId、原错误、reuse_session_id、创建一次已由通用“create 成功后投递失败”用例证明）；删除随后手工构造 reuse task 的完整重试模拟及其八条断言（普通复用透传 task 与汇报由既有复用用例证明，不是另一条生产分支）。保留 isolation 分支专属错误指引：reuse 不能传 isolation、写入 task 正文、给出准确 enter_worktree 调用。"
+      "reason": "带 isolation 的投递失败用例：删除四条通用失败前缀断言（sessionId、原错误、reuse_session_id、创建一次已由通用“create 成功后投递失败”用例证明）；删除随后手工构造 reuse task 的完整重试模拟及其八条断言（普通复用透传 task 与汇报由既有复用用例证明，不是另一条生产分支）。保留 isolation 分支专属错误指引：reuse 不能传 isolation、写入 task 正文、给出准确 enter_worktree 调用。（后续「复用与补投消息」落地后，剩余保留的旧指引断言也全部删除，由确定性信封矩阵、同源逐字比较与参数边界用例取代；本条目历史删除计数不变。）"
     },
     {
       "removed": {
@@ -309,7 +309,7 @@
         "kind": "rewrite-removed"
       },
       "replacements": [],
-      "reason": "未传 isolation 的 executor 投递失败用例：删除四条通用失败前缀断言（同上由通用失败用例证明）；删除手工 reuse 重试模拟的九条断言（普通复用投递行为由既有复用用例证明）。保留未传 isolation 专属失败指引的四条断言：reuse 不追加隔离块、须在 task 写明 worktree 要求、workspace_active_branches、enter_worktree/create_worktree。"
+      "reason": "未传 isolation 的 executor 投递失败用例：删除四条通用失败前缀断言（同上由通用失败用例证明）；删除手工 reuse 重试模拟的九条断言（普通复用投递行为由既有复用用例证明）。保留未传 isolation 专属失败指引的四条断言：reuse 不追加隔离块、须在 task 写明 worktree 要求、workspace_active_branches、enter_worktree/create_worktree。（后续「复用与补投消息」落地后，剩余四条旧指引断言也全部删除，由确定性信封矩阵与 executor 兜底同源逐字比较取代；本条目历史删除计数不变。）"
     },
     {
       "removed": {

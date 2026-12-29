@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-28",
+  "frozenAt": "2026-12-29",
   "definition": {
     "codeLines": "src/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用数；仅统计报告，不作下限",
@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 26,
-    "totalLines": 5174,
-    "codeLines": 4537,
-    "commentLines": 180,
-    "blankLines": 457,
-    "astStatements": 3957
+    "totalLines": 5221,
+    "codeLines": 4576,
+    "commentLines": 182,
+    "blankLines": 463,
+    "astStatements": 3987
   },
   "type": {
-    "asExpressions": 52,
+    "asExpressions": 49,
     "asConst": 11,
-    "questionTokens": 319,
-    "conditionalExpressions": 214,
-    "catchClauses": 100,
+    "questionTokens": 324,
+    "conditionalExpressions": 220,
+    "catchClauses": 101,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 2,
@@ -27,19 +27,25 @@
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 172,
+        "line": 162,
         "lines": 547
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 396,
+        "line": 386,
         "lines": 275
       }
     ]
   },
   "jsonParse": {
     "sites": [
+      {
+        "file": "src/assistant.ts",
+        "line": 274,
+        "classification": "validated",
+        "reason": "补投信封 JSON.parse 后紧跟 zod strict safeParse；解析失败按参数非法拒绝"
+      },
       {
         "file": "src/dispatch-ledger.ts",
         "line": 35,
@@ -121,19 +127,13 @@
     {
       "file": "src/assistant.ts",
       "name": "name",
-      "line": 15,
+      "line": 17,
       "kind": "value"
     },
     {
       "file": "src/assistant.ts",
       "name": "inject",
-      "line": 16,
-      "kind": "value"
-    },
-    {
-      "file": "src/guards.ts",
-      "name": "effectivePresetOf",
-      "line": 58,
+      "line": 18,
       "kind": "value"
     },
     {
@@ -234,15 +234,15 @@
     }
   ],
   "assertions": {
-    "raw": 2540,
+    "raw": 2639,
     "skipped": 0
   },
   "tests": {
     "files": 37,
-    "lines": 10705
+    "lines": 11045
   },
   "docs": {
     "files": 11,
-    "lines": 1234
+    "lines": 1237
   }
 }
