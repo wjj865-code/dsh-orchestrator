@@ -55,12 +55,13 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 - **base 由用户选择**：唯一活跃候选可采用；多个候选或不确定先问用户，用户指定优先；官方 `from` 接受任意本地 commit/branch/tag，不把 7 日窗口当硬限制。
 - **通用只读工具（M1.1）**：根作用域 `workspace_active_branches`（`src/worktree.ts` 的 `createActiveBranchesTool`）：`workspace_id?` / `workspace_path?` / `days?`（1–365 默认 7）；`workspace_path` 绝对或相对当前会话有效 cwd（都不传用有效 cwd），id+path 同时传按规范化绝对路径严格相等；`workspaceRegistry` 经 `ctx.get` 可选。只列近窗口本地 `refs/heads`（含边界），按最后提交降序并列按名称升序；第一块主检出分支不带 `worktreePath`，linked worktree 分支带路径且不排除；最多 50 条带 `truncated`；错误返回可读中文文本；不写状态，六个预设可见且不在任何 deny 名单。
 - **执行后写域后检与兼容（D1②/D3 + worktree-first）**：状态按当前检出根隔离；`orch_mode` 写动作 start/phase/complete（`scope` 已删除）只能在 linked worktree 根执行，`start` 还要求官方 Agent Teams 可用且本 Team 无遗留 in_progress 任务；主仓/普通目录拒绝且不写状态，`status` 任意目录只读，`cancel` 任意目录清理旧状态；写动作前与任何角色 enter/create 前幂等 ensure 全局 git ignore（只追加、保留原格式、不改 git 配置键、失败拒绝；相对 core.excludesfile 按目标检出根解析），`status`/`cancel`/只读工具不 ensure。主分支保护始终生效（只看 `protectDefaultBranch`，默认 true，显式 false 才放行，不要求编排开启）；越界/只读/主分支/后检不可用判失败（`ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE`）但不回滚，违规入 `state.violations` 与 `violations.jsonl`；`.dsh-orch` 与 ignore 命中豁免。`read`/`glob`/`grep` 只读白名单直接透传不取快照/锁；其余工具默认后检。只读三角色（explorer/planner/verifier）静态挂载层关闭 `write`/`edit`/`apply_patch`，保留 `read`+`glob`/`grep`+Shell；Shell/未知/`run_code` 继续后检；executor 保留全套写文件工具（动态授权靠 `state.active` + 官方 Team 任务板 `ownerId===调用者 && status==='in_progress'` 的规范化相对 `write_scopes` 并集，不落第二份状态）。`write_scopes` 是唯一写域源且仅 advisory；官方 overlap warning 只动态提示、不阻断/不授权/不推送/不持久化，pending-pending 与大小写等盲区不保证告警；插件不复制 warning，只以后检与授权来源薄层强制（受管 non-Lead 的 claim/携带 write_scopes 的 edit 在 `next()` 前 `ORCH_TEAM_WRITE_SCOPE_DENIED`；官方工具/schema 不改；complete/release 即时撤权；Team 不可用/异常/未 active/重启缺一只读）。快照优化：先剔除 `.dsh-orch` 候选，空候选跳过 `check-ignore`；HEAD/main/master 合并为一次 `show-ref --head`；`ls-files --stage` 始终保留；不改 async、不做 after 缓存。`state.writeScopes` 已删除，旧 state 残留读取忽略；`state.requireWorktreeOnParallel` 是废弃持久化兼容位（schema 保留读旧 state，但 `start`/`cancel` 不更新、`orch_mode status` 不返回、不驱动保护）。`worktree_branch` / `base_branch` 入参与返回的 `worktree` 字段已移除，strict schema 拒绝旧字段。
+- **提问转发与助理只读技能**：仅主会话助理派发链上的会话提问被转发回源助理；归属只读派发账本/进程内待确认边 + 宿主 `parentSession`（仅 `origin:'subagent'`），不凭 preset 猜测；拦截装在 `tools/execute` 最外层且先于写域守卫，直接短路不取根锁，保持 `guards.ts` 单一职责；投递失败/超时/取消只返回“未回答”安全失败，不得伪造 `selected:[]` 或跳过；回传必须由源助理经 `assistant_answer_question` 整批结算，并逐题按 pending 原题 `options`/`multiSelect` 与宿主 Web/custom 语义校验（标签归属、去重、无 `options` 禁非空 `selected`、单选 ≤1、单选 `custom` 与 `selected` 互斥、多选允许补充、`custom` 去空白后非空；接受推荐后缀被原生剥离的值），任一题无效整批拒绝并保留 pending。助理权限面只增官方 `skill-filesystem`+`tool-skill` 与回传工具，不挂 `tool-fs`、不开放任意文件 `read`/写/Shell 工具（根继承的额外工具取决于宿主组合，文档应标注来源而不是称“零写工具”；要扩权须用户明确批准）。
 - **验收**：`pnpm run typecheck`、`pnpm test`（含 pretest 全部静态门禁与全量 `node:test`）、`pnpm run probe`、`pnpm run check:version` 以最后一次改动后的输出为准；契约/度量基线按实际变化更新（只改 `tool-fs` 布尔不改变契约键；`toolMentions` 仍含两代导航名）。
 ### 2.4 插件依赖与加载
 
 - 依赖官方插件时优先复用宿主共享服务，在根作用域补一行，不加 `isolate`；共享服务（`tools` / `agents` / `subagents` / `systemPrompt` / `worktrees` / `agentTeams`）重复注册同名 service 会让整行激活失败。细节见 [DSH-BUILTINS 的依赖与加载](DSH-BUILTINS.md#依赖与加载)。
-- 用户已装同名官方插件时跳过本插件的补位行，未装时由本插件补齐：有 service 的（`dsh-experimental-worktree`）用 `ctx.loader.entries()` 在组合阶段判断已有行；无 service 的（`dsh-auto-memory`）用「已有行跳过 + `createRequire(baseUrl).resolve(...)` 可解析」的 `disabled` 条件。不要在其它行激活时用 `ctx.get(...)` 判断同级行。
-- 硬依赖（缺了插件无法成立）写进 `inject`；可选增强/跨版本能力走 `ctx.get(...)`，缺失或失败只 `warn` 降级（`permissionPresets`、`worktrees`、`agents`、`workingDirectory` 按这个口径）；`auto-memory` 没有 service，靠 loader 条目/模块解析探测（`src/auto-memory.ts`），结果只影响状态卡提示与补位行是否启用。
+- 补 `dsh-experimental-worktree` 时用 `ctx.loader.entries()` 在组合阶段判断已有行，避免重复挂载；不要用 `ctx.get(...)` 判断并发激活的同级行。
+- 硬依赖写进 `inject`；可选增强和跨版本能力经 `ctx.get(...)` 读取，缺失时按各调用方契约降级。编排不替用户探测或加载独立记忆插件。
 - 新增依赖行必须说明：必需还是可选、谁提供、用户已装时如何避免重复、未装/版本不符时如何降级、由哪条测试或探针验证。
 
 ## 3. Stop Ladder：反臃肿与反造屎守则
@@ -73,7 +74,7 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 4. **Would omission fail the current acceptance?** 删掉它当前验收不会失败，就默认不做，记为后续建议而不是偷偷加入实现。
 5. **What changes the next action?** 只有新证据改变需求、失败判据或风险边界，才允许扩大下一步范围。
 
-守则：先做能通过当前验收的最小改动；不预先实现未请求的扩展点、配置项、Hook、适配器、缓存、重试、遥远兼容版本或“未来可能需要”的限制；每新增公开 API、配置键、状态、事件、抽象层或校验规则，都写出需求来源、失败证据、使用方和删除成本；仅在授权内删除死代码与只增加概念负担的包装；不把拦截覆盖率、提示词规则或静态扫描误称安全边界；不为想象中的极端情况牺牲主路径；范围膨胀时暂停并报告新增项、需求证据、遗漏时的失败、实际使用方与维护成本。未被当前验收、用户场景或公开契约消费的产出，应删除、降级为文档建议或放入未来任务。
+守则：先做能通过当前验收的最小改动；不预先实现未请求的扩展点、配置项、Hook、适配器、缓存、重试、遥远兼容版本或“未来可能需要”的限制；每新增公开 API、配置键、状态、事件、抽象层或校验规则，都写出需求来源、失败证据、使用方和删除成本；仅在授权内删除死代码与只增加概念负担的包装；不把拦截覆盖率、提示词规则或静态扫描误称安全边界；不为想象中的极端情况牺牲主路径；范围膨胀时暂停并报告新增项、需求证据、遗漏时的失败、实际使用方与维护成本。未被当前验收、用户场景或公开契约消费的产出，应删除、降级为文档建议或放入未来任务。新增测试、fixture、行为表或注入点同样要说明需求来源、遗漏时哪条真实失败、现有 owner 为何不足；优先扩已有用例，新增函数或纯重构不自动配新测试。
 
 ## 4. 变更与交接
 
@@ -83,11 +84,11 @@ v1.8.1 把「同工作区写冲突隔离」做成助理服务端逻辑，是反�
 
 | 改动类型 | 最低验证 |
 | --- | --- |
-| 测试或服务端行为 | 先补会失败的行为用例，再运行相关测试与全量 `pnpm test` |
+| 测试或服务端行为 | 修复 bug 或改变可观察行为且现有覆盖确有缺口时，先扩已有 owner 用例或补一条失败回归，再跑相关测试与全量 `pnpm test`；纯重构不新增测试 |
 | `client/src/**` | 相关行为测试、`pnpm test`、`pnpm run check:client` |
 | 技能/提示词 | 注册结构、派发行为与回归场景；不新增脆弱的逐字正文断言 |
-| 工具 / Hook / 依赖行 / 预设 | 行为测试覆盖正常/拒绝/降级路径、契约与挂载结构；`pnpm test`、`pnpm run probe`（真机） |
+| 工具 / Hook / 依赖行 / 预设 | 行为按风险选代表路径（正常/拒绝/降级各至少一个，由风险决定，不求笛卡尔积），覆盖接口契约与挂载结构；优先复用真实宿主服务，`pnpm test`、`pnpm run probe`（真机） |
 | 文档 | `pnpm run check:docs`、`pnpm run check:docrefs`，并检查相对链接与锚点 |
-| 发布相关 | `pnpm run prepublishOnly`，另加独立验收报告 |
+| 发布相关 | `pnpm run prepublishOnly`，另加独立验收报告；难测先造接缝：需大量 fixture/mock 时，先找真实调用方需要的接口、注入点或纯函数边界，让实现与测试都变轻，再继续实现/修复；不新增 test-only 导出、开关或反向依赖；优先复用真实宿主服务 |
 
 具体测试入口以 [docs/testing.md](testing.md) 为准；本标准不复制测试命令细节。

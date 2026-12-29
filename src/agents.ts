@@ -10,16 +10,15 @@ export const agentById = (service: unknown, id: string): unknown => {
   return get.call(service, id)
 }
 
-/** 宿主 `agentPresets` 投影出的当前有效 preset；服务缺失、方法异常或返回值不是非空字符串一律 undefined。 */
+/** 严格读取宿主当前会话的 preset 投影：任何缺失、畸形、空值或异常都返回 undefined，绝不回退 header。 */
 export const effectivePresetOf = (ctx: Context, agent: unknown): string | undefined => {
   if (agent === null || typeof agent !== 'object') return undefined
-  let registry: unknown
-  try { registry = ctx.get?.('agentPresets') } catch { return undefined }
-  if (registry === null || typeof registry !== 'object') return undefined
-  const presetForSession = Reflect.get(registry, 'presetForSession')
-  if (typeof presetForSession !== 'function') return undefined
   try {
-    const value: unknown = presetForSession.call(registry, Reflect.get(agent, 'session'))
+    const registry: unknown = ctx.get?.('agentPresets')
+    if (registry === null || typeof registry !== 'object') return undefined
+    const read: unknown = Reflect.get(registry, 'presetForSession')
+    if (typeof read !== 'function') return undefined
+    const value: unknown = read.call(registry, Reflect.get(agent, 'session'))
     return typeof value === 'string' && value !== '' ? value : undefined
   } catch { return undefined }
 }

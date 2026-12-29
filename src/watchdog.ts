@@ -111,7 +111,7 @@ export function createWatchdog(ctx: Context, {
   const children = new Map<string, TrackedChild>()
   const warn = (message: string): void => { try { ctx.logger?.warn?.(message) } catch { /* 忽略 */ } }
   const presetOfChild = (service: Context['agents'] | undefined, id: string, info: unknown): string => {
-    const preset = presetOf(service === undefined ? undefined : asAgent(agentById(service, id)))
+    const preset = presetOf(ctx, service === undefined ? undefined : asAgent(agentById(service, id)))
     const provider = fieldOf(info, 'provider')
     return preset ?? (typeof provider === 'string' ? provider : 'subagent')
   }
@@ -132,7 +132,7 @@ export function createWatchdog(ctx: Context, {
     }
     const parent = asAgent(agentById(service, parentSessionId))
     const target = parentOf(parent)
-    if (target === undefined || presetOf(parent) !== COORDINATOR_PRESET) return
+    if (target === undefined || presetOf(ctx, parent) !== COORDINATOR_PRESET) return
     const preset = presetOfChild(service, id, info)
     if (preset === SENTINEL_PRESET) return
     children.set(id, { id, preset, activatedAt: now(), alerted: false, parent: target })

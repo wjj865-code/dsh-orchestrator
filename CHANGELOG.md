@@ -1,5 +1,90 @@
 # Changelog
 
+## 3.0.0 —— 适配 DSH 0.4.0-rc.1，自动记忆独立安装
+
+- **宿主兼容**：保留 `>=0.2.2-rc.2 <0.3.0`，精确增加 `0.4.0-rc.1`。助理列出工作区、派发与活跃分支查询改从宿主工作区的默认环境取主目录，旧宿主仍读 `path`；工具参数和返回字段不变。新建主会话时使用宿主确认的指挥舱工作区 ID，不按标题或目录后缀猜测；已有会话恢复行为不变。
+- **哨兵工具面**：在 DSH `0.4.0-rc.1` 使用官方 native 根的 `allow: []` 隐藏全部工具，包括宿主在 Agent 自身注册的 CUA；旧宿主仍保留继承工具过滤。其他受限预设可见宿主提供的 CUA 工具时，执行守卫仍拒绝调用。
+- **破坏性变更**：不再随包安装、挂载或加载 `dsh-auto-memory`，移除 `./auto-memory` 导出、`orch-auto-memory` 补位行和状态卡启用提示，因此升为 3.0.0；已发布的 2.5.2 不变。模型只有在可见 `memory_*` 工具时才使用记忆。旧记忆配置和数据不做自动迁移或清理；需要记忆可等[上游 #37](https://github.com/AskTheWay/dsh-auto-memory/issues/37) 后独立安装适配宿主的版本。
+- **升级与回退**：手写挂载旧导出的用户需核对配置；DSH 宿主的工作区与定时任务存储有独立的回退限制。详见[旧配置与宿主回退](docs/compat.md#旧配置与宿主回退)。
+
+## 2.5.2（2026-12-18）—— 修复手动切换会话预设后角色仍按创建时值判定
+
+**一句话**：在 v2.5.1 基础上，修复手动新建空白会话后、在首轮前切换到 `orch-coordinator`，`orch_mode` 的 `status`/`start` 仍被按创建时的 `standard` 拒绝的问题；反向切换时，旧角色身份也不再继续放行其他角色门禁。纯缺陷修复，无新增配置键、依赖、公开导出或状态格式变化，按 SemVer 从 2.5.1 升至 2.5.2。
+
+**改了什么**：运行时角色判定改为优先采用当前会话实际生效的预设（含首轮前切换后的选择），仅当该信息不可用、为空或读取异常时才兼容回退创建时记录。修复覆盖 `orch_mode`、工具执行期的角色与权限检查（含程序工具、工作树导航、写域与证据门禁）、只读报告的 `orch_write_report` 角色授权、状态卡角色护栏以及看门狗父角色筛选与子标签。原角色集合、错误码与文案、worktree/Team/写域/证据约束均未放宽。当前预设信息异常时仍会回退创建时记录，这类降级场景无法保证反映切换后的角色；独立哨兵沿用自身严格判定，提问转发的来源身份仍按创建时记录，均不在本次修复范围。新增/调整 8 组行为测试，覆盖创建身份与实际生效角色不一致时的正反向切换及回退边界。
+
+**验证与来源**：来源为 PR #73（合并提交 `11b8eac44f1873da268f39e74a1a1fabf9c0d6ca`；`Fixes #60`）。本发布准备定稿树实测 `pnpm install --frozen-lockfile`、`pnpm run prepublishOnly`（含 pretest 全链与 `pnpm test`，390 pass / 0 fail / 0 skipped；`check:version` 2.5.2 三处一致；`check:docs` 总行数 1241 / 预算 1250）、`pnpm run check:version`、`pnpm run probe`（隔离真实桌面 PASS，`errors: []`）与 `git diff --check` 均退出码 0；metrics：src 28 文件 / 代码 4577 行、as 51、?: 319、catch 101、≥120 行函数 2、死导出 18、assert 2585（仅报告）、测试 10946 行、文档 1241 行。本条目仅准备版本与说明，未在本机创建 tag、执行 npm publish 或安装。
+
+## 2.5.1（2026-12-18）—— 测试套件治理与 launcher 主会话恢复
+
+**一句话**：在 v2.5.0 基础上，纳入 #71 测试套件合理化（测试治理，生产行为不变）与 #74 launcher 主会话恢复修复（重启恢复时保留已有主会话入口与记录，避免误建空白会话覆盖）；无新增配置键、依赖、公开导出或状态格式变化，纯内部测试治理与缺陷修复，按 SemVer 从 2.5.0 升至 2.5.1。
+
+**改了什么**：#71 取消断言总数硬下限，断言的 raw 数仅作报告，保留其余代码、类型、长函数、死导出等度量棘轮；清理重复证明、实现锁与措辞锁，工具面测试改用真实 `ToolsService`，并移除 `takeSnapshot`/`refsOf` 的 test-only Git 注入，生产行为不变。#74 将 launcher 入口恢复逻辑独立建模：有入口记录时，记录不可读、目标未就绪/缺失/已归档、预设不符或打开失败都保留原记录并提示重试或重选，不自动新建覆盖；仅在确认无候选后才创建，多候选不猜测，同上下文并发共用单飞 Promise，新增 14 个行为回归用例。
+
+**验证与来源**：来源为 PR #71（合并提交 `01a15501fa374d8903e3e818e38deccc46b71008`）与 PR #74（合并提交 `377fd20dbcae5b4249cf6bb7c9b043bf3590fac7`）。本发布准备定稿树实测 `pnpm install --frozen-lockfile`、`pnpm run prepublishOnly`（含 pretest 全链与 `pnpm test`，376 pass / 0 fail / 0 skipped；`check:version` 2.5.1 三处一致；`check:docs` 总行数 1241 / 预算 1250）、`pnpm run check:version`、`pnpm run probe`（隔离真实桌面 PASS，`errors: []`）与 `git diff --check` 均退出码 0；metrics：src 28 文件 / 代码 4566 行、assert 2543（仅报告）、死导出 17、≥120 行函数 2、测试 10716 行、文档 1241 行。本条目仅准备版本与说明，未在本机创建 tag、执行 npm publish 或安装 desktop。
+
+## 2.5.0（2026-12-18）—— 验收者复核新增改动量与项目规范必审维度（只读技能辅助）
+
+**一句话**：在 v2.4.0 基础上，为独立验收者 `orch-verifier` 增加通用的「改动量评估」与「项目规范符合度」必审维度：常驻 persona 与运行时状态卡的本角色护栏（稳定标识 `change-size` / `project-standards`）共同要求复核这两项，验收者可按需用只读 `skill` 工具加载随包真实技能 `karpathy-guidelines` 作简化与外科手术式改动的参考。新增能力仅限官方只读技能发现与加载，不增加写文件、Shell 或其它执行权限；审查仍是提示层软约束，不是运行时硬门禁。向后兼容的新功能，按 SemVer 从 2.4.0 升至 2.5.0。
+
+**改了什么**：
+
+- **改动量评估（`change-size`）**：常驻 persona 要求以实际 diff 涉及的文件、模块、行数与改动面为事实，对照原始需求或缺陷复杂度判断改动是否相称；有证据表明过度实现、夹带无关改动或本可合并减量时明确指出并说明依据，不把行数或文件数偏大本身当作失败，区分阻塞问题与改进建议。运行时状态卡护栏同步输出 `change-size`：以改动涉及的文件数、行数等体量对照需求或缺陷复杂度判断是否相称，过大时须重新评估是否过度实现。
+- **项目规范符合度（`project-standards`）**：常驻 persona 要求以目标项目实际适用的 `AGENTS.md`、开发标准、测试规则等为据提炼检查项，逐项给出符合、偏离或未覆盖并尽量附 `file:line`；规范冲突或不可读时如实列为未覆盖或阻塞，不凭个人偏好判失败。运行时状态卡护栏同步输出 `project-standards`：以目标项目实际适用的规范审查改动，区分符合、偏离与未覆盖；两项维度仅 verifier 携带。未编造改动量阈值或项目特定规范清单。
+- **只读技能引用**：验收者仅新增官方 `skill-filesystem`（`customSkillDirs` 追加随包 `skills/worker`，按官方默认同时合并宿主项目/用户技能根）与 `tool-skill`，工具面新增只读 `skill`；需要简化与外科手术式改动的判据时按需调用 `skill({name:'karpathy-guidelines'})`。随包真实技能 `karpathy-guidelines` 只提供通用写码准则（先想清楚、最小方案、外科手术式改动、可验证目标），不提供改动量阈值或项目规范清单；技能不可用时不假装已加载。未改现有技能正文、依赖、其它预设或写权限；`tool-fs` 对 verifier 仍只开 `read`，`skill` 走既有只读后检，原有只读边界、证据须在最后写入后新鲜、VERDICT 与完整报告例外保留。
+- **行为化测试与真机探针**：`test/platform/cordis-patch-yaml.test.ts` 按解析后的配置断言 verifier 的 `skill-filesystem`/`tool-skill` 各恰一条、`customSkillDirs` 求值指向包根 `skills/worker`、该目录提供 `name: karpathy-guidelines` 的真实技能且窄 deny 不遮挡 `skill`；`test/kernel/prompt.test.ts` 通过 `renderStatusCard` 对 verifier 实际渲染的「本角色护栏」断言 `change-size` 与 `project-standards` 两稳定维度及核心语义词、其他预设不含；`test/release/tarball-smoke.test.ts` 将 `skills/worker/karpathy-guidelines/SKILL.md` 列入必需打包清单；`scripts/probe-dsh-bundle.mjs` 在 native 根与 PTC overlay 两处 verifier 必需工具表加入 `skill`，核对 `verifier.skillNames` 并真调 `skill` 断言 `isError=false` 且正文非空。
+- **文档同步**：`docs/ARCHITECTURE.md`（verifier 挂载表、状态卡 ROLE_HINT 必审维度、persona/运行时护栏承载）、`docs/TOOLS.md`（`skill` 工具矩阵、技能表、三层承载说明）、`docs/LIMITATIONS.md`（软约束与官方插件缺失边界）、`docs/testing.md`（probe 真调与断言）与 `src/prompt.ts` 运行时护栏同步。
+
+**兼容影响**：向后兼容的新功能，无新增配置键、依赖、公开包导出或状态格式变化；verifier 工具表只多一个只读 `skill`，其余预设与权限契约不变。`karpathy-guidelines` 是通用写码准则，不替代目标项目规范；改动量与规范审查是 persona、运行时状态卡护栏与技能引用层的提示软约束，没有运行时解析器或硬门禁，模型仍可能漏审或只列观察不判 FAIL。`customSkillDirs` 为追加根，verifier 技能目录还合并宿主项目/用户技能，可能有上下文开销与同名覆盖。既有 `skill` 后检非沙箱的边界不变。
+
+**验证与来源**：功能经 PR #70（合并提交 `33696ae17c055b2545235bfc42e80337ac77c006`，含 `6793fbb` 与 `62a7e79`）合入，独立验收复验 VERDICT: PASS，PR #70 双平台 CI 通过。发布准备定稿树实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，398 pass / 0 fail / 0 skipped；含 metrics、boundaries、contracts、docs、docrefs 与 tarball 冒烟）、`pnpm run check:version`（2.5.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`，verifier 可加载 `karpathy-guidelines`）均退出码 0；metrics：src 28 文件 / 代码 4566 行、assert 2633/2624、文档 1241/1250 行。本条目仅准备版本与说明，未在本机创建 tag、执行 npm publish 或安装。
+
+## 2.4.0（2026-12-18）—— 哨兵与进度心跳减重（删除附加输出，保留核心兜底）
+
+**一句话**：在 v2.3.1 基础上（保留其自动记忆入口上游客户端加载修复及 v2.3.0 全部功能），保留看门狗、进度心跳与独立哨兵的核心判定，只删附加输出与写-only 诊断：心跳只发四字段短提醒、哨兵把可行动建议放进 followup 短提醒，不再生成报告文件；移除源会话知情提示、运行迹象 hooks、2 秒在飞监视器与最近审视结果诊断字段。心跳仍默认开启（`progressHeartbeat=true`），哨兵仍默认关闭（`sentinel=false`）。含可编辑配置项减少的行为调整，按 SemVer 从 2.3.1 升至 2.4.0。
+
+**改了什么**：
+
+- **配置与设置页（18→17 可编辑，哨兵行 14→13）**：删除可选源知情开关 `progressSourceNotice`，哨兵行保留哨兵 9 键 + 心跳 4 键（共 13 键），根行 4 键不变，设置页两张表单共 17 项；`sentinelConfigSchema` 与插件 `Config` 同步为 13 键。心跳只提醒协调者，不再向源主会话另发只读知情提示。
+- **心跳只发短提醒**：删除心跳完整 Markdown 报告生成、写盘与失败告警/清理路径；提醒保持四字段、只读催办与 ≤200 字符硬上限，去掉“详情”路径。提醒时机、次数、冷却、去重锚点、收件人与只读边界不变，不再生成 `.dsh-orch/reports/heartbeat-*.md`。
+- **哨兵建议进入提醒**：删除哨兵完整报告、报告写盘/清理与共用报告写盘器；达标 finding 仍只经一次 `orchestrator-sentinel` followup 给协调者，正文保留结论、证据编号、置信度、风险与只读声明，新增 `建议：<suggestion>`，删除“详情”路径。不再生成 `.dsh-orch/reports/sentinel-*.md`，报告目录不可写也不再阻断提醒；状态提交失败与 followup 失败仍回滚，不留下已投递指纹/窗口。`src/report-write.ts` 的 `orch_write_report` 是独立的只读子代理报告通道，不受影响。
+- **看门狗、心跳核心与独立审视保留**：看门狗子代理超时提醒、心跳确认进展/成功汇报/锚点/冷却/回滚、哨兵账本/原始日志数据包/严格校验/零工具、置信度与限频/退避/单飞/超时中止/结果后重验、旧 `orchestrator.config` 兼容回落与自动迁移均保留；心跳读源日志仍用于 `goalRevision` 目标版本判定。心跳提醒不再含“运行中/子代理活跃/工具未完成/近期活动”等运行迹象措辞，判定与次数不变；哨兵/心跳不再订阅 `agent/status`、`subagent/start|end` 来维护内存运行迹象。
+- **2 秒在飞监视器删除**：目标失效后不再在 2 秒内提前取消，调用可能持续到返回或 5 分钟超时；返回结果仍经目标/preset/最新绑定/版本/active 重验后丢弃并回滚，超时、关闭与卸载仍会中止；若等到超时则按现状记一次退避。不保证失效目标立即停止消耗模型调用。
+- **最近结果诊断字段删除**：私有状态不再写入 `lastAuditOutcome` 与 `lastAuditFinishedAt`，保留限频、退避、指纹、`lastError`、心跳锚点等；状态仍为 `version:1`，旧文件含被删键时读取忽略、下次写入自然丢弃，不新增迁移。旧 v1 文件与旧报告文件均原样保留，不回收或删除。
+- **文档同步**：CONFIG、ARCHITECTURE、LIMITATIONS、DSH-BUILTINS、testing 与 README 中相关口径同步到减重后行为与键数，并保留 v2.3.1 的自动记忆补位行直接加载上游整包、默认路径与显式备用薄包装的边界；历史 CHANGELOG 条目（含已发布的 2.3.1）不改。
+
+**兼容影响**：可编辑字段少 1 项、哨兵行配置少 1 键；旧 YAML 残留的 `progressSourceNotice` 成为未知键被忽略，不告警、不自动删除；若其旧值 `true`，升级后该源知情提示静默失效（不再发送）。不再新增完整心跳/哨兵报告文件，旧报告链接对新提醒不再适用；已存在的报告文件仍可打开。不改变公开包导出、工具名与入参、事件来源 kind、根配置、状态文件路径/版本与旧配置迁移语义。
+
+**验证**：定稿树（合并 origin/main `87c410d`，含已发布 v2.3.1 `a4fabae` 与 v2.3.0 `682f779`、`cbe7bb9` 后重算度量基线）实测 `pnpm run typecheck`、`pnpm test`（含 pretest 全链，396 pass / 0 fail / 0 skipped）、`pnpm run check:version`（2.4.0 三处一致）、`pnpm run probe`（真实桌面 PASS，含上游自动记忆 UI client 模块图与侧栏入口检查，`errors: []`）均退出码 0；`pnpm run check:metrics` 通过（assert 2606/2597、死导出 17、≥120 行函数 2、测试 10542 行、文档 1240 行，断言账本与基线一致）。2.4.0 的版本号、安装命令与发布说明已在本条目就位，实际发布未在本轮执行。
+
+## 2.3.1（2026-12-18）—— 修复自动记忆入口客户端加载
+
+**一句话**：在 v2.3.0 基础上，把默认补位行的包身份归还上游 `dsh-auto-memory`，让上游记忆 server `apply` 与上游 web client 同源进入加载图；纯 bugfix，按 SemVer 从 2.3.0 升至 2.3.1。
+
+**根因与改法**：`orch-auto-memory` 原先以本包包装子路径 `@wjj865-code/dsh-orchestrator/auto-memory` 为 `name`，记忆工具虽由上游注册，但 DSH 按活跃 Loader 行所属 npm 包收拢 `dsh.client`，这条行只让编排包自己的客户端入图，上游 `dsh-auto-memory` 的 web client 从未进入浏览器模块图，默认安装下侧栏记忆入口不显示。现将该行 `name` 改为上游整包 `dsh-auto-memory`，使上游 server `apply` 与上游 web client 由同一活跃行提供；`id: orch-auto-memory` 与 `disabled` 语义保留：自有行不误禁用，已有其它上游行或旧包装入口行时让位以免重复注册，模块不可解析时禁用降级。
+
+**兼容影响**：默认路径不再经过 #36 的薄包装，记忆工具同名冲突按上游原生行为处理，不再保证整插件回滚/跳过；`src/auto-memory-plugin.ts`、`./auto-memory` 导出与原有隔离测试保留为显式备用，只有显式引用该导出的消费者仍获得回滚。无新增配置键、依赖或宿主改动。
+
+**回归与文档**：`test/platform/cordis-patch-yaml.test.ts` 用 loader 真实 `interpolate` 求值默认行身份、让位与降级分支；`scripts/probe-dsh-bundle.mjs` 在隔离真实 `dsh web` 中断言加载行、真实 `ctx.clientModules.graph()`、初始 application batch、上游 `lib/client.js` bundle 的实际服务与模块/侧栏记忆入口注册。同步契约基线、README 安装版本、ARCHITECTURE、DSH-BUILTINS、compat、CONTRIBUTING、TOOLS 与薄包装注释。
+
+**验证**：本工作树 `pnpm run prepublishOnly`、`pnpm run probe`、`pnpm run check:version`（2.3.1）均 exit 0；`pnpm test` 含 pretest 全门禁，400 pass / 0 fail；最终由 `release.yml` 发布并核对 registry 与 GitHub Release。
+
+## 2.3.0（2026-12-18）—— 主会话提问转发与助理只读技能
+
+**一句话**：在 v2.2.1 基础上，为主会话助理派发链（协调者及探索者/计划者/执行者/验收者等后代）的 `ask_user_question` 增加最外层拦截、投递到源助理并经 `assistant_answer_question` 回传真实回答，同时给主助理预设开放官方只读技能正文加载；向后兼容的新功能，按 SemVer 从 2.2.1 升至 2.3.0。
+
+**改了什么**：
+
+- **提问转发与回答回流（新增 `src/question-forward.ts`，不加入 package exports）**：`src/index.ts` 先于写域守卫安装最外层 `tools/execute`，仅对归属主会话助理派发链的 `ask_user_question` 短路（不调用 `next()`、不进入宿主本地提问/`DELEGATED_CALLER`、不取受管根锁）；归属优先读进程内待确认边、再读派发账本最新直接边，仅 `origin:'subagent'` 时沿宿主 `parentSession` 逐层上溯（live `agents.get` 或 `sessionQuery.readSession`），`side`/`rewind`/手工根/无账本/坏账本/主助理自身原样走宿主原生路径。通知含标题/正文/全部选项及说明/多选/来源 preset 与会话 id/`question_id`，标注不是用户指令、回答或授权。
+- **投递与回传校验**：投递优先 live `agent.steer`（保留 `orchestrator-question-forward` 自定义 source）→ `sessionController.resolveAgent` 冷恢复后 `steer` → 仅 resolve 不可用/报错才退回 `controller.prompt(mode:'steer')`；`assistant_answer_question({question_id, answers})` 仅源助理可整批结算，逐题按 pending 原题 `options`/`multiSelect` 与宿主 Web 提交语义校验（标签归属并接受推荐后缀被原生剥离的值、去重、无 `options` 禁非空 `selected`、单选 ≤1、单选 `custom` 与 `selected` 互斥、多选 `custom` 可补充、`custom` 去空白后非空），任一无效整批拒绝并保留 pending；`selected:[]` 无 `custom` 表示跳过，插件不伪造答案。超时默认 30 分钟，投递失败/`AbortSignal`/主会话销毁/插件卸载均清 pending 并返回 `isError` 的未回答安全失败。
+- **预设与权限面**：`orch-assistant` 增官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录只读正文；不挂 `tool-fs`、无任意文件读/写/Shell 工具）；`orch-explorer`/`orch-planner`/`orch-executor`/`orch-verifier` 各补挂一条官方 `tool-ask-user`（用户手工根也可原生提问）；既有 deny 锚点不变。如实记录助理根作用域继承的既有 `memory_*`（含写/删）与探针根夹具 `plugin_manager` 非本次新增，文档与 probe 改为完整允许清单口径。
+- **账本/清理**：`assistant_create_coordinator` 在 prompt 前登记进程内待确认边（失败回滚到先前边、成功保留），成功后才追加既有账本，不改水位算法；移除无消费者的 `targetPreset`，`dispatch-ledger.ts` 保持原格式。超时/取消中止投递信号；宿主 `controller.prompt` 跨过入口检查后的迟到入箱残余已在 LIMITATIONS 说明。
+- **测试/文档/探针**：新增 `test/kernel/ask-user-forward.test.ts`（23 个行为用例，真实 Cordis `ToolsService` + 真实内核/助理入口），更新 cordis 结构、metrics 基线与真机 probe（助理完整允许清单、四受管角色新增 `ask_user_question`）；README、ARCHITECTURE、TOOLS、DSH-BUILTINS、testing、DEVELOPMENT-STANDARDS、LIMITATIONS 同步。
+
+**兼容影响**：向后兼容的新功能；账本旧行继续可读、水位语义不变。四个受管角色与用户手工开的这些根会话现在也可见原生 `ask_user_question`；只有主会话助理派发链被转发，其余沿用宿主原生或 `DELEGATED_CALLER`。助理仍不能读写项目文件或跑 Shell；`memory_*`/`plugin_manager` 为既有根继承能力。待答只在进程内存、不跨重启，不兼容 timed 模式。无新增配置键、依赖或宿主改动。
+
+**验证**：本地 `pnpm run typecheck`、`pnpm test`（400 pass / 0 fail，含 pretest 全链）、`pnpm run check:version`（2.3.0 三处一致）、`pnpm run probe`（真实桌面 PASS，`errors: []`）均实际通过；发布经 `release.yml` 的 `npm publish --provenance` 与 GitHub Release 双资产核验。
+
 ## 2.2.1（2026-12-17）—— 路线图新增工程目录结构 M4 条目
 
 **一句话**：在已发布 v2.2.0（哨兵/心跳拆为独立轻量插件与旧配置兼容迁移）基础上，仅更新路线图文档：新增独立里程碑 M4「按领域整理工程目录结构」的排期与验收标准；纯文档补丁，不涉及源码、运行时行为、配置、依赖或构建产物，按 SemVer 顺延 patch 2.2.0→2.2.1。

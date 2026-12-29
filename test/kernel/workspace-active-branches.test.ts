@@ -121,7 +121,12 @@ test('工具声明：workspace_active_branches 根工具，入参 strict，days 
 test('空仓库与窗口内 0 匹配都返回 branches: []；单分支返回名字与 UTC ISO，省略 truncated 与 worktreePath', async t => {
   const empty = tempDir(t)
   initRepo(empty)
-  const { call: emptyCall } = makeTool({ registry: { list: () => [{ id: 'ws-empty', title: 'empty', path: empty }] } })
+  const { call: emptyCall } = makeTool({
+    registry: {
+      list: () => [{ id: 'ws-empty', title: 'empty', defaultEnvironmentId: 'env-empty' }],
+      environments: { mainDirectory: (id: string) => id === 'env-empty' ? empty : undefined },
+    },
+  })
   assert.deepEqual(parseOutput(await emptyCall({ workspace_id: 'ws-empty' })), { workspace: normalized(empty), branches: [] })
 
   const repo = tempDir(t)
@@ -236,15 +241,22 @@ test('workspace_path：绝对路径、相对会话有效 cwd（workingDirectory 
   assert.equal(defaultEffectiveCwd.workspace, expectedWorkspace)
 })
 
-test('workspace_id：经 registry.list 查询；未知 id、registry 缺失或 ctx.get 缺失都返回可读错误，路径调用不受影响', async t => {
+test('workspace_id：经 registry.list 与默认环境主目录查询；未知 id、registry 缺失或 ctx.get 缺失都返回可读错误，路径调用不受影响', async t => {
   const repo = tempDir(t)
   initRepo(repo)
   commit(repo, 'main-work', NOW - 30 * 60_000)
-  const registry = { list: () => [{ id: 'ws-one', title: 'one', path: repo }] }
+  const registry = {
+    list: () => [{ id: 'ws-one', title: 'one', defaultEnvironmentId: 'env-one' }],
+    environments: { mainDirectory: (id: string) => id === 'env-one' ? repo : undefined },
+  }
   const { call } = makeTool({ registry })
   const byId = parseOutput(await call({ workspace_id: 'ws-one' }))
   assert.equal(byId.workspace, normalized(repo))
   assert.deepEqual(byId.branches.map(branch => branch.name), ['main'])
+
+  const legacy = makeTool({ registry: { list: () => [{ id: 'ws-legacy', title: 'legacy', path: repo }] } })
+  const legacyById = parseOutput(await legacy.call({ workspace_id: 'ws-legacy' }))
+  assert.equal(legacyById.workspace, normalized(repo))
 
   const unknown = await call({ workspace_id: 'ws-missing' })
   assert.match(unknown, /未知工作区/)
@@ -272,7 +284,10 @@ test('workspace_id 与 workspace_path 同时传：规范化绝对路径一致才
   initRepo(repo)
   commit(repo, 'main-work', NOW - 30 * 60_000)
   const other = tempDir(t)
-  const registry = { list: () => [{ id: 'ws-one', title: 'one', path: repo }] }
+  const registry = {
+    list: () => [{ id: 'ws-one', title: 'one', defaultEnvironmentId: 'env-one' }],
+    environments: { mainDirectory: (id: string) => id === 'env-one' ? repo : undefined },
+  }
   const { call } = makeTool({ registry, agentCwd: parent })
 
   const consistent = parseOutput(await call({ workspace_id: 'ws-one', workspace_path: repo }))

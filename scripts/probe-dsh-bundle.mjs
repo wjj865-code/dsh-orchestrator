@@ -1,22 +1,23 @@
 #!/usr/bin/env node
-// 真机集成回归探针（DSH 0.3.0-rc.1 / 0.2.x）：
+// 真机集成回归探针（DSH Desktop）：
 //   1. npm pack 当前工作树成 tarball（验证真实安装闭包，非 link:）
 //   2. 在隔离的 DSH_HOME（位于用户目录下挂临时根，避开 os.tmpdir() 默认可写白名单）下执行：
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：7 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier / orch-sentinel）全部就绪
-//      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 14 键
-//      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell、无任务板/orch_mode
+//      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 13 键（减重后：哨兵 9 + 心跳 4）
+//      - orch-assistant 工具面完整允许清单：assistant_list_workspaces / assistant_create_coordinator / assistant_answer_question / skill / ask_user_question + 根继承 workspace_active_branches 和探针根夹具 plugin_manager；仍无 write/edit/apply_patch/bash/pwsh/read/glob/grep/终端/任务板/orch_mode/wait_agent
+//      - 宿主私有 cua_run_code 可见性单列；受限角色的实际调用被编排守卫拒绝且未启动程序，哨兵直接工具表必须为空
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
 //        解析出的新会话工具表仍直接包含它，并由该 explorer 实际调用它向 assistant 会话回传成功
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor；verifier 同样发现随包 worker 技能并实际调用 skill 加载 karpathy-guidelines
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
-//      - 根工具 workspace_active_branches：除零工具哨兵外的六个预设工具表都包含（根作用域、不在 preset-tools deny）；协调者真机调用（workspace_path=targetRepo, days 7）返回可解析 JSON，branches 含 main，workspace 匹配目标仓库
-//      - 自动记忆：loader 里只有 orch-auto-memory 一行（name 为本包包装入口 @wjj865-code/dsh-orchestrator/auto-memory）；协调者具备 memory_search/read/write/list/delete/prune
-//      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell；只读三角色挂载层不含 write/edit/apply_patch，
-//        executor 保留全套写文件工具；不挂 tool-jobs、无后台/promote；
+//      - 宿主登记指挥舱与目标工作区，助理实际列举并按 ID 派发；根工具 workspace_active_branches 仍对非哨兵六个预设可见，协调者按目标 workspace_id 查询得到目标仓库的 main 分支
+//      - 隔离安装的 loader 不含 auto-memory 行
+//      - 四个受管子代理（explorer/planner/executor/verifier）都保留 read + glob/grep + 平台 Shell + ask_user_question；只读三角色挂载层不含 write/edit/apply_patch，
+//        executor 保留全套写文件工具；verifier 额外有只读 skill 工具；不挂 tool-jobs、无后台/promote；
 //        根作用域夹具工具（plugin_manager / terminal_send）对 standard 预设可见，对四个受管角色与协调者不可见（窄 deny 生效）
 //      - orch-coordinator 与 orch-executor 都挂官方 worktree 导航工具（其余受管角色与助理不挂）；直派 executor 可实际 enter/exit；planner 能加载 skills/planner，executor 能加载 skills/worker
 //      - 主仓里协调者 orch_mode start 被拒、status 只读可读，且不产生 .dsh-orch/state.json 或全局 ignore 副作用；受管子角色调 orch_mode 写动作被拒
@@ -258,7 +259,11 @@ export function apply(ctx) {
         rootRows: allLoaderEntries.filter(entry => entry.parent?.ctx?.fiber?.entry === undefined).map(loaderEntrySnapshot),
         registryEntries: allLoaderEntries.filter(entry => String(entry.options?.name ?? '').includes('tool-registry') || String(entry.options?.id ?? '').includes('tool-registry')).map(loaderEntrySnapshot),
       }
-      // 独立哨兵运行时：新行由 Loader 激活，设置面按插件归属拆成根 4 键（含只读 YAML 的 protectDefaultBranch）与新行 14 键。
+      const autoMemoryRows = allLoaderEntries.filter(({ options }) => options?.id === 'orch-auto-memory'
+        || ['dsh-auto-memory', '@wjj865-code/dsh-orchestrator/auto-memory'].includes(options?.name))
+      report.checks.autoMemoryRows = autoMemoryRows.map(loaderEntrySnapshot)
+      if (autoMemoryRows.length > 0) report.errors.push('unexpected auto-memory loader row in isolated profile: ' + JSON.stringify(report.checks.autoMemoryRows))
+      // 独立哨兵运行时：新行由 Loader 激活，设置面按插件归属拆成根 5 键（含只读 YAML 的 protectDefaultBranch）与新行 13 键。
       const sentinelRuntimeRows = allLoaderEntries.filter(entry => entry.options?.name === '@wjj865-code/dsh-orchestrator/sentinel').map(loaderEntrySnapshot)
       const sentinelRuntime = sentinelRuntimeRows.length === 1 ? sentinelRuntimeRows[0] : null
       report.checks.sentinelRuntime = { rows: sentinelRuntimeRows }
@@ -277,7 +282,7 @@ export function apply(ctx) {
           report.checks.settingsForms = { root: rootFields, sentinel: sentinelFields }
           const expectedRoot = ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch']
           if (JSON.stringify(rootFields) !== JSON.stringify(expectedRoot)) report.errors.push('orchestrator settings form fields mismatch: ' + JSON.stringify(rootFields))
-          if (sentinelFields.length !== 14 || !sentinelFields.includes('sentinel') || !sentinelFields.includes('sentinelIntervalMinutes') || !sentinelFields.includes('progressHeartbeat') || !sentinelFields.includes('progressSourceNotice')) report.errors.push('sentinel settings form fields mismatch: ' + JSON.stringify(sentinelFields))
+          if (sentinelFields.length !== 13 || !sentinelFields.includes('sentinel') || !sentinelFields.includes('sentinelIntervalMinutes') || !sentinelFields.includes('progressHeartbeat') || sentinelFields.includes('progressSourceNotice')) report.errors.push('sentinel settings form fields mismatch: ' + JSON.stringify(sentinelFields))
           if (sentinelFields.some(field => field.startsWith('idleWatchdog'))) report.errors.push('sentinel settings form leaked watchdog fields: ' + JSON.stringify(sentinelFields))
         } catch (err) {
           report.errors.push('settings describe failed: ' + String(err?.message ?? err).slice(0, 500))
@@ -307,18 +312,40 @@ export function apply(ctx) {
       const FILE_TOOLS = ['read', 'write', 'edit', 'apply_patch']
       const JOB_TOOLS = ['job_output', 'job_list', 'job_kill']
       const shellName = process.platform === 'win32' ? 'pwsh' : 'bash'
-      const leakedRootTools = toolNames => EXTERNAL_ROOT_TOOLS.filter(name => toolNames.includes(name))
+      const CUA_TOOL = 'cua_run_code'
+      const hasCuaProvider = ctx.get('cuaPrograms') !== undefined
+      const hasRootCua = ctx.tools.getRegistration?.(CUA_TOOL) !== undefined
+      const hasAgentCua = ({ agent }) => hasCuaProvider && !hasRootCua && ctx.tools.getRegistration?.(CUA_TOOL, agent) !== undefined
+      // 私有 CUA 是 dsh-cua 在 agent 自有 scope 的 include，不是预设继承的根工具。
+      const unexpectedRootTool = (name, inspected) => name !== CUA_TOOL || !hasAgentCua(inspected)
+      const leakedRootTools = inspected => EXTERNAL_ROOT_TOOLS.filter(name => inspected.toolNames.includes(name) && unexpectedRootTool(name, inspected))
+      // plugin_manager 是探针根夹具，不是助理新增工具。
+      const ASSISTANT_ALLOWED_TOOLS = [
+        'ask_user_question', 'assistant_answer_question', 'assistant_create_coordinator', 'assistant_list_workspaces',
+        'plugin_manager', 'skill', 'workspace_active_branches',
+      ]
+      const targetWorkspace = await ctx.workspaceRegistry.create(targetRepo, '指挥舱')
+      const expectedCabinPath = ${JSON.stringify(join(dshHome, 'state', 'orchestrator', 'workspace'))}
       const cabin = await (async () => {
         for (let i = 0; i < 50; i += 1) {
-          const found = (ctx.workspaceRegistry.list() || []).find(workspace => workspace.title === '指挥舱')
-          if (found !== undefined) return found
+          if (existsSync(expectedCabinPath)) {
+            const found = await ctx.workspaceRegistry.resolveByPath(expectedCabinPath)
+            if (found !== undefined) return found
+          }
           await new Promise(resolve => setTimeout(resolve, 100))
         }
         return undefined
       })()
-      report.checks.cabin = { found: cabin !== undefined, path: cabin && cabin.path, exists: cabin !== undefined && existsSync(cabin.path) }
-      if (cabin === undefined) report.errors.push('missing cabin workspace')
-      else if (!existsSync(cabin.path)) report.errors.push('cabin workspace path missing: ' + cabin.path)
+      const cabinPath = existsSync(expectedCabinPath) ? realpathSync(expectedCabinPath) : undefined
+      const connection = ctx.get('connection')
+      const cabinResponse = await connection.createSharedFetchHandler('/api').fetch(
+        new Request('http://probe.invalid/api/dsh-orchestrator/cabin'), connection.browserPeer,
+      )
+      const cabinId = cabinResponse.ok ? (await cabinResponse.json()).workspaceId : undefined
+      report.checks.cabin = { registeredId: cabin?.id, path: cabinPath, returnedId: cabinId, httpStatus: cabinResponse.status, sameTitleWorkspaceId: targetWorkspace.id }
+      if (cabin === undefined || cabinPath === undefined || cabin.id === targetWorkspace.id || cabinId !== cabin.id) {
+        report.errors.push('missing cabin registered at ' + expectedCabinPath)
+      }
 
       const inspectPreset = async (presetId, cwd = targetRepo) => {
         step('inspectPreset: ' + presetId)
@@ -352,13 +379,13 @@ export function apply(ctx) {
         return { sessionId, agent, liveAgent, toolList, toolNames, subagentTool, skillNames, teamEnabled }
       }
 
-      // 不传 toolSet：只放行无条件注册的工具（write 与 worktree 工具都是预设立即注册的）。
+      // 不传模型步快照，按实际会话作用域解析工具。
       const execOne = async (agent, name, callId, args) => {
         const ac = new AbortController()
         const batch = await ctx.tools.execute({
           agent,
           signal: ac.signal,
-          calls: [{ type: 'tool_call', id: callId, name, arguments: args }],
+          calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
         })
         return batch.results[0]?.result
       }
@@ -377,6 +404,36 @@ export function apply(ctx) {
         return bits.join('\\n')
       }
       const isViolation = r => r?.isError === true && codeOf(r) === 'ORCH_WRITE_VIOLATION'
+      const ptcReplDirs = () => readdirSync(targetRepo).filter(name => name.startsWith('.ptc-repl-')).sort()
+      const probeCuaDenials = async (inspectedByPreset) => {
+        const before = ptcReplDirs()
+        const marker = 'restricted-cua-run-code-executed'
+        const results = {}
+        if (hasRootCua) report.errors.push('unexpected unscoped cua_run_code registration')
+        for (const [presetId, inspected] of Object.entries(inspectedByPreset)) {
+          const visible = inspected.toolNames.includes(CUA_TOOL)
+          const agentOwn = hasAgentCua(inspected)
+          const sentinel = presetId === 'orch-sentinel'
+          if (!sentinel && (hasCuaProvider || visible) && (!visible || !agentOwn)) {
+            report.errors.push(presetId + ' expected direct CUA from the host agent scope only')
+          }
+          // 0.4 的空原生根可在守卫之前拒绝仍注册为私有绑定的哨兵 CUA；其余受限角色必须实际走守卫。
+          const expected = sentinel && !visible && agentOwn ? 'UNKNOWN_TOOL' : 'ORCH_PROGRAM_TOOL_DENIED'
+          const result = await execOne(inspected.agent, CUA_TOOL, 'probe-restricted-' + presetId + '-cua-run-code', {
+            code: 'inspect("' + marker + '")',
+            description: '验证受限角色不能执行 CUA 程序',
+          })
+          const text = JSON.stringify(result ?? null)
+          const code = codeOf(result)
+          const rejected = result?.isError === true && code === expected && !text.includes(marker)
+          results[presetId] = { visible, agentOwn, rejected, code: code ?? null, text: text.slice(0, 500) }
+          if (!rejected) report.errors.push(presetId + ' direct CUA call expected ' + expected + ': ' + text.slice(0, 1000))
+        }
+        const after = ptcReplDirs()
+        const noSideEffects = JSON.stringify(before) === JSON.stringify(after)
+        if (!noSideEffects) report.errors.push('denied CUA calls left .ptc-repl-* side effects: ' + JSON.stringify({ before, after }))
+        return { hasCuaProvider, hasRootCua, results, before, after, noSideEffects }
+      }
 
       if (PTC_ROOT_MODE) {
         // 可选轻量 PTC overlay：外层 unscoped native 已关、unscoped PTC 已开（见外层 --patch）。
@@ -388,11 +445,11 @@ export function apply(ctx) {
         const executorOverlay = await inspectPreset('orch-executor')
         const ptcControlOverlay = await inspectPreset('ptc')
         const requiredByRestricted = {
-          'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator'],
+          'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill'],
           'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
-          'orch-explorer': ['read', 'glob', 'grep', shellName, 'session_send_message', 'orch_write_report'],
-          'orch-planner': ['read', 'glob', 'grep', shellName, 'orch_write_report'],
-          'orch-verifier': ['read', 'glob', 'grep', shellName, 'orch_write_report'],
+          'orch-explorer': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report'],
+          'orch-planner': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report'],
+          'orch-verifier': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report', 'skill'],
           'orch-sentinel': [],
         }
         const restrictedSummary = {}
@@ -417,7 +474,7 @@ export function apply(ctx) {
         if (executorOverlay.toolNames.includes('orch_write_report') || ptcControlOverlay.toolNames.includes('orch_write_report')) report.errors.push('ptc overlay orch_write_report leaked to executor or built-in ptc preset')
         const blockedMarker = 'restricted-run-code-executed'
         const blockedProgram = 'inspect("' + blockedMarker + '")'
-        const ptcReplBeforeNegative = readdirSync(targetRepo).filter(name => name.startsWith('.ptc-repl-'))
+        const ptcReplBeforeNegative = ptcReplDirs()
         const restrictedNegative = {}
         for (const presetId of restrictedIds) {
           const inspected = restrictedInspected[presetId]
@@ -444,36 +501,9 @@ export function apply(ctx) {
           }
           if (!rejected) report.errors.push('ptc overlay restricted preset direct run_code was not denied by program-tool guard ' + presetId + ': ' + negativeText.slice(0, 1000) + (thrown === undefined ? '' : ' thrown=' + thrown))
         }
-        const cuaMarker = 'restricted-cua-run-code-executed'
-        const cuaNegative = {}
-        for (const presetId of restrictedIds) {
-          const inspected = restrictedInspected[presetId]
-          let result
-          let thrown
-          try {
-            result = await execOne(inspected.agent, 'cua_run_code', 'probe-restricted-' + presetId + '-cua-run-code', {
-              code: 'inspect("' + cuaMarker + '")',
-              description: '受限预设直接调用 cua_run_code 必须被拒绝',
-            })
-          } catch (err) {
-            thrown = String(err?.stack ?? err).slice(0, 500)
-          }
-          const resultText = JSON.stringify(result ?? null)
-          const rejected = thrown === undefined && result?.isError === true
-            && result?.error?.info?.code === 'ORCH_PROGRAM_TOOL_DENIED'
-            && !resultText.includes(cuaMarker)
-          cuaNegative[presetId] = {
-            rejected,
-            isError: result?.isError ?? null,
-            code: result?.error?.info?.code ?? null,
-            thrown,
-            text: resultText.slice(0, 500),
-          }
-          if (!rejected) report.errors.push('ptc overlay restricted preset direct cua_run_code was not denied by program-tool guard ' + presetId + ': ' + resultText.slice(0, 1000) + (thrown === undefined ? '' : ' thrown=' + thrown))
-        }
-        const ptcReplAfterNegative = readdirSync(targetRepo).filter(name => name.startsWith('.ptc-repl-'))
-        const negativeSideEffectsAbsent = ptcReplAfterNegative.length === ptcReplBeforeNegative.length
-          && ptcReplAfterNegative.every(name => ptcReplBeforeNegative.includes(name))
+        const cuaNegative = await probeCuaDenials(restrictedInspected)
+        const ptcReplAfterNegative = ptcReplDirs()
+        const negativeSideEffectsAbsent = JSON.stringify(ptcReplBeforeNegative) === JSON.stringify(ptcReplAfterNegative)
         if (!negativeSideEffectsAbsent) report.errors.push('ptc overlay denied program calls left .ptc-repl-* side effects: ' + JSON.stringify({ before: ptcReplBeforeNegative, after: ptcReplAfterNegative }))
         let cuaExecutor
         let cuaExecutorThrown
@@ -491,7 +521,7 @@ export function apply(ctx) {
         const cuaExecutorEnvironmentBlocked = cuaExecutorThrown !== undefined
           || (cuaExecutor?.isError === true && /unknown|not found|not registered|not available|不存在|未注册|未找到/i.test(cuaExecutorText))
         report.checks.cuaProbe = {
-          restrictedNegative: cuaNegative,
+          ...cuaNegative,
           deniedSideEffectsAbsent: negativeSideEffectsAbsent,
           executor: {
             ran: cuaExecutorRan,
@@ -541,22 +571,12 @@ export function apply(ctx) {
         .every(t => coord.toolNames.includes(t))
       const hasWaitAgent = coord.toolNames.includes('wait_agent')
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
-      const coordLeakedRootTools = leakedRootTools(coord.toolNames)
+      const coordLeakedRootTools = leakedRootTools(coord)
       const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
-      const MEMORY_TOOLS = ['memory_search', 'memory_read', 'memory_write', 'memory_list', 'memory_delete', 'memory_prune']
-      const missingMemoryTools = MEMORY_TOOLS.filter(name => !coord.toolNames.includes(name))
       const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
       const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
       const coordHasEnterWorktree = coordWorktreeTools.includes('enter_worktree') || coordWorktreeTools.includes('create_worktree')
-      const autoMemoryEntries = (() => {
-        try {
-          const entries = Array.from(ctx.loader.entries())
-          return entries.filter(entry => entry?.options?.name === '@wjj865-code/dsh-orchestrator/auto-memory').map(entry => entry.options?.id ?? '(no id)')
-        } catch (err) {
-          return 'error: ' + (err?.message ?? String(err))
-        }
-      })()
       report.checks.coordinator = {
         liveAgent: coord.liveAgent,
         hasWriteOrShell: coordHasWriteOrShell,
@@ -569,8 +589,6 @@ export function apply(ctx) {
         leakedRootTools: coordLeakedRootTools,
         skillNames: coord.skillNames,
         missingCoordSkills,
-        memoryTools: MEMORY_TOOLS.filter(name => coord.toolNames.includes(name)),
-        missingMemoryTools,
         worktreeTools: coordWorktreeTools,
         toolCount: coord.toolNames.length,
         toolNames: coord.toolNames,
@@ -595,53 +613,70 @@ export function apply(ctx) {
       if (missingCoordSkills.length > 0) {
         report.errors.push('missing coordinator skills: ' + missingCoordSkills.join(', '))
       }
-      report.checks.memory = { autoMemoryEntries, memoryTools: report.checks.coordinator.memoryTools }
-      if (!Array.isArray(autoMemoryEntries)) {
-        report.errors.push('cannot inspect loader entries for auto-memory wrapper: ' + autoMemoryEntries)
-      } else if (autoMemoryEntries.length !== 1) {
-        report.errors.push('expected exactly one auto-memory wrapper loader entry, got ' + JSON.stringify(autoMemoryEntries))
-      } else if (autoMemoryEntries[0] !== 'orch-auto-memory') {
-        report.errors.push('auto-memory wrapper should come from orch-auto-memory, got ' + JSON.stringify(autoMemoryEntries))
-      }
-      if (missingMemoryTools.length > 0) {
-        report.errors.push('coordinator missing memory tools: ' + missingMemoryTools.join(', '))
-      }
       if (!coordHasEnterWorktree) {
         report.errors.push('coordinator missing worktree navigation tool (enter_worktree / create_worktree)')
       }
 
-      // B2. 校验 orch-assistant（助理只建会话，不写不跑命令；工具面与 deny 保持原样）
+      // B2. 校验 orch-assistant 的完整工具允许清单。
       const assistant = await inspectPreset('orch-assistant')
       const assistantHasWriteOrShell = assistant.toolNames.some(n =>
-        ['write', 'edit', 'apply_patch', 'bash', 'pwsh'].includes(n)
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'read', 'glob', 'grep'].includes(n)
       )
       const assistantHasTaskTools = assistant.toolNames.some(n =>
         n === 'orch_mode' || n.startsWith('team_task_')
       )
-      const assistantTerminalTools = assistant.toolNames.filter(name => TERMINAL_TOOLS.includes(name))
-      const hasAssistantTools = ['assistant_list_workspaces', 'assistant_create_coordinator']
+      const assistantTerminalTools = assistant.toolNames.filter(name => TERMINAL_TOOLS.includes(name) && unexpectedRootTool(name, assistant))
+      const hasAssistantTools = ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill']
         .every(t => assistant.toolNames.includes(t))
+      const missingAssistantAllowed = ASSISTANT_ALLOWED_TOOLS.filter(name => !assistant.toolNames.includes(name))
+      const unexpectedAssistantTools = assistant.toolNames.filter(name => !ASSISTANT_ALLOWED_TOOLS.includes(name) && unexpectedRootTool(name, assistant))
       report.checks.assistant = {
         liveAgent: assistant.liveAgent,
         hasAssistantTools,
         hasWriteOrShell: assistantHasWriteOrShell,
         hasTaskTools: assistantHasTaskTools,
         terminalTools: assistantTerminalTools,
+        allowedTools: ASSISTANT_ALLOWED_TOOLS,
+        missingAllowedTools: missingAssistantAllowed,
+        unexpectedTools: unexpectedAssistantTools,
+        inheritedRootTools: assistant.toolNames.filter(name => name === 'plugin_manager'),
         toolNames: assistant.toolNames,
       }
       if (!hasAssistantTools) {
         report.errors.push('assistant tools missing: ' + JSON.stringify(assistant.toolNames))
       }
-      if (assistantHasWriteOrShell) report.errors.push('assistant exposes write/shell tools')
+      if (assistantHasWriteOrShell) report.errors.push('assistant exposes write/shell/arbitrary-read tools: ' + JSON.stringify(assistant.toolNames))
       if (assistantHasTaskTools) report.errors.push('assistant exposes task-board/orch_mode tools')
+      if (missingAssistantAllowed.length > 0) {
+        report.errors.push('assistant missing allowed tools: ' + missingAssistantAllowed.join(', ') + ' actual=' + JSON.stringify(assistant.toolNames))
+      }
+      if (unexpectedAssistantTools.length > 0) {
+        report.errors.push('assistant exposes tools outside complete allowlist: ' + unexpectedAssistantTools.join(', '))
+      }
       if (assistantTerminalTools.length > 0) {
         report.errors.push('assistant exposes terminal tools: ' + assistantTerminalTools.join(', '))
       }
-      if (cabin !== undefined) {
+      const targetPath = realpathSync(targetRepo)
+      const workspaceListRes = await execOne(assistant.agent, 'assistant_list_workspaces', 'probe-assistant-list-workspaces', {})
+      let listedWorkspaces
+      try { listedWorkspaces = JSON.parse(workspaceListRes?.value ?? '') } catch { /* reported below */ }
+      const listed = workspace => Array.isArray(listedWorkspaces) ? listedWorkspaces.find(row => row?.id === workspace.id) : undefined
+      const listedCabin = cabin === undefined ? undefined : listed(cabin)
+      const listedTarget = listed(targetWorkspace)
+      report.checks.assistant.workspaces = { cabin: listedCabin ?? null, target: listedTarget ?? null }
+      if (workspaceListRes?.isError !== false || listedCabin?.title !== '指挥舱' || listedCabin.path !== cabinPath
+        || listedTarget?.title !== '指挥舱' || listedTarget.path !== targetPath) {
+        report.errors.push('assistant workspace list did not return registered cabin and target paths: ' + JSON.stringify(workspaceListRes))
+      }
+      const dispatchedTo = (session, workspace, path) => session !== undefined
+        && ctx.workspaceRegistry.resolveBySession(session.id)?.id === workspace.id
+        && ctx.workingDirectory.get(session) === path
+      let cabinCoordinator
+      if (listedCabin && listedTarget) {
         step('B3: assistant creates a coordinator in the cabin')
         const createRes = await execOne(assistant.agent, 'assistant_create_coordinator', 'probe-assistant-create', {
           task: 'probe: 仅确认任务已投递，不要改任何文件。',
-          workspace_id: cabin.id,
+          workspace_id: listedCabin.id,
           title: 'probe-assistant',
         })
         const createText = JSON.stringify(createRes)
@@ -657,10 +692,14 @@ export function apply(ctx) {
         const sandboxPolicy = ctx.get('sandboxPolicy')
         if (createdId !== undefined && permissionPresets && typeof permissionPresets.current === 'function') {
           const found = await ctx.sessionController.resolveAgent(createdId)
-          const session = (found?.agent ?? found)?.session
+          const agent = found?.agent ?? found
+          const session = agent?.session
           const current = session ? permissionPresets.current(session) : undefined
           const sandbox = session && sandboxPolicy ? sandboxPolicy.overrideOf(session) : undefined
           report.checks.assistant.coordinatorPermission = { current, sandbox }
+          report.checks.assistant.coordinatorInCabin = dispatchedTo(session, cabin, cabinPath)
+          if (report.checks.assistant.coordinatorInCabin) cabinCoordinator = agent
+          else report.errors.push('assistant-dispatched coordinator is not in the cabin workspace')
           if (current !== 'danger-full-access') report.errors.push('coordinator permission preset is ' + current + ', expected danger-full-access')
           if (sandbox !== 'danger-full-access') report.errors.push('coordinator sandbox override is ' + sandbox + ', expected danger-full-access')
         } else {
@@ -668,17 +707,9 @@ export function apply(ctx) {
         }
 
         step('B4: assistant directly dispatches an explorer; inspect the created session tool surface')
-        let directExplorerWorkspaceId = cabin.id
-        try {
-          const targetWorkspace = await ctx.workspaceRegistry.create(targetRepo, 'probe-target')
-          directExplorerWorkspaceId = targetWorkspace.id
-          report.checks.assistant.directExplorerWorkspace = { id: targetWorkspace.id, path: targetWorkspace.path }
-        } catch (err) {
-          report.errors.push('cannot register probe target workspace for direct explorer dispatch: ' + String(err?.stack ?? err))
-        }
         const directExplorerRes = await execOne(assistant.agent, 'assistant_create_coordinator', 'probe-assistant-create-explorer', {
           task: 'probe: 仅确认任务已投递，不要改任何文件。',
-          workspace_id: directExplorerWorkspaceId,
+          workspace_id: listedTarget.id,
           title: 'probe-assistant-explorer',
           agent_preset: 'orch-explorer',
         })
@@ -704,9 +735,11 @@ export function apply(ctx) {
           }
         }
         const directExplorerHasSend = directExplorerTools.includes('session_send_message')
+        const directExplorerInTarget = dispatchedTo(directExplorerAgent?.session, targetWorkspace, targetPath)
         report.checks.assistant.directExplorer = {
           isError: directExplorerRes?.isError ?? null,
           sessionId: directExplorerId ?? null,
+          inTargetWorkspace: directExplorerInTarget,
           toolNames: directExplorerTools,
           hasSessionSendMessage: directExplorerHasSend,
           text: directExplorerText.slice(0, 600),
@@ -714,6 +747,7 @@ export function apply(ctx) {
         if (directExplorerRes?.isError !== false || directExplorerId === undefined) {
           report.errors.push('assistant direct explorer dispatch failed: ' + directExplorerText)
         }
+        if (!directExplorerInTarget) report.errors.push('assistant-dispatched explorer is not in the target workspace')
         if (!directExplorerHasSend) {
           report.errors.push('assistant-dispatched explorer tool surface missing session_send_message: ' + JSON.stringify(directExplorerTools))
         }
@@ -756,15 +790,17 @@ export function apply(ctx) {
         const surface = {
           hasRead: inspected.toolNames.includes('read'),
           hasGlobGrep: ['glob', 'grep'].every(name => inspected.toolNames.includes(name)),
+          hasAskUser: inspected.toolNames.includes('ask_user_question'),
           writeFileTools: WRITE_FILE_TOOLS.filter(name => inspected.toolNames.includes(name)),
           hasShell: inspected.toolNames.includes(shellName),
-          leakedRootTools: leakedRootTools(inspected.toolNames),
+          leakedRootTools: leakedRootTools(inspected),
           jobTools: JOB_TOOLS.filter(name => inspected.toolNames.includes(name)),
           worktreeTools: WORKTREE_TOOLS.filter(name => inspected.toolNames.includes(name)),
         }
         report.checks[role] = { ...report.checks[role], toolNames: inspected.toolNames, surface }
         if (!surface.hasRead) report.errors.push(role + ' missing read tool')
         if (!surface.hasGlobGrep) report.errors.push(role + ' missing glob/grep read-only search tools')
+        if (!surface.hasAskUser) report.errors.push(role + ' missing ask_user_question tool')
         if (role === 'executor') {
           const missingWriteTools = WRITE_FILE_TOOLS.filter(name => !surface.writeFileTools.includes(name))
           if (missingWriteTools.length > 0) report.errors.push('executor missing write file tools: ' + missingWriteTools.join(', '))
@@ -793,6 +829,19 @@ export function apply(ctx) {
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
+      const missingVerifierSkills = ['karpathy-guidelines'].filter(s => !verifier.skillNames.includes(s))
+      report.checks.verifier.missingSkills = missingVerifierSkills
+      if (missingVerifierSkills.length > 0) report.errors.push('missing verifier skills: ' + missingVerifierSkills.join(', '))
+      const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-karpathy-guidelines', { name: 'karpathy-guidelines' })
+      const verifierSkillText = outputOf(verifierSkillResult)
+      const verifierSkillOk = verifierSkillResult?.isError === false && verifierSkillText.trim().length > 0
+      report.checks.verifier.karpathySkill = {
+        ok: verifierSkillOk,
+        isError: verifierSkillResult?.isError ?? null,
+        chars: verifierSkillText.length,
+        preview: verifierSkillText.slice(0, 120),
+      }
+      if (!verifierSkillOk) report.errors.push('verifier could not load karpathy-guidelines via skill tool: ' + JSON.stringify(verifierSkillResult ?? null).slice(0, 1000))
       // 第七预设 orch-sentinel：独立零工具审视者，工具表必须为空（无任何工具、无 run_code），且不进协调者/助理白名单。
       const sentinel = await inspectPreset('orch-sentinel')
       const sentinelTools = sentinel.toolNames
@@ -816,11 +865,11 @@ export function apply(ctx) {
       // PTC 边界（默认 native 宿主）：六受限预设显式挂 native 根后直接面无 run_code，其余五个原有工具面不丢；
       // executor 默认 native 不要求出现 run_code；内置 ptc 预设的 run_code 作为观察器正控制，排除负断言空命题。
       const PTC_RESTRICTED = [
-        ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator']],
+        ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill']],
         ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
-        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'session_send_message', 'orch_write_report']],
-        ['planner', planner, ['read', 'glob', 'grep', shellName, 'orch_write_report']],
-        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'orch_write_report']],
+        ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report']],
+        ['planner', planner, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report']],
+        ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report', 'skill']],
         ['sentinel', sentinel, []],
       ]
       const ptcRestricted = {}
@@ -831,6 +880,7 @@ export function apply(ctx) {
         if (hasRunCode) report.errors.push(role + ' exposes PTC run_code on native root: ' + JSON.stringify(inspected.toolNames))
         if (missingOriginal.length > 0) report.errors.push(role + ' lost original tools on native root: ' + missingOriginal.join(', '))
       }
+      report.checks.cuaProbe = await probeCuaDenials(Object.fromEntries(PTC_RESTRICTED.map(([role, inspected]) => ['orch-' + role, inspected])))
       const ptcControl = await inspectPreset('ptc')
       const ptcControlHasRunCode = ptcControl.toolNames.includes('run_code')
       report.checks.ptc = {
@@ -902,12 +952,13 @@ export function apply(ctx) {
       for (const [role, visible] of Object.entries(rootToolVisible)) {
         if (!visible) report.errors.push('workspace_active_branches missing on ' + role)
       }
-      step('E2: coordinator calls workspace_active_branches')
-      const branchesRes = await execOne(coord.agent, ROOT_BRANCH_TOOL, 'probe-workspace-active-branches', {
-        workspace_path: targetRepo,
+      // 从指挥舱查目标仓库，避免工具误回退当前目录时仍通过。
+      step('E2: cabin coordinator calls workspace_active_branches by registered workspace_id')
+      const branchesRes = cabinCoordinator === undefined ? undefined : await execOne(cabinCoordinator, ROOT_BRANCH_TOOL, 'probe-workspace-active-branches', {
+        workspace_id: targetWorkspace.id,
         days: 7,
       })
-      const branchesText = JSON.stringify(branchesRes)
+      const branchesText = JSON.stringify(branchesRes ?? null)
       let branchesParsed
       let branchesParseOk = false
       try {
@@ -922,6 +973,7 @@ export function apply(ctx) {
         && branchesParsed.workspace.toLowerCase() === normalizedTarget
       report.checks.activeBranches = {
         visible: rootToolVisible,
+        workspaceId: targetWorkspace.id,
         isError: branchesRes?.isError,
         parseOk: branchesParseOk,
         workspace: branchesParsed?.workspace,
@@ -1415,7 +1467,8 @@ export function apply(ctx) {
   const ptcRootOverlay = PTC_ROOT
     ? '- id: tool-registry-native\n  disabled: true\n- id: tool-registry-ptc\n  disabled: false\n'
     : ''
-  writeFileSync(probePatchPath, `- insert:\n    - id: dsh-bundle-probe-runner\n      name: ${JSON.stringify(pathToFileURL(probeJsPath).href)}\n${ptcRootOverlay}`, 'utf8')
+  const workspaceOverlay = `- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(join(runtimeHome, 'Documents'))}\n`
+  writeFileSync(probePatchPath, `- insert:\n    - id: dsh-bundle-probe-runner\n      name: ${JSON.stringify(pathToFileURL(probeJsPath).href)}\n${workspaceOverlay}${ptcRootOverlay}`, 'utf8')
 
   log(PTC_ROOT
     ? '[probe-dsh-bundle] 3/5 启动真实 dsh web（PTC overlay：unscoped native disabled / unscoped PTC enabled）运行轻量断言...'
@@ -1493,7 +1546,7 @@ export function apply(ctx) {
   if (!PTC_ROOT) {
     const runtimeIgnoreText = existsSync(runtimeIgnoreFile) ? readFileSync(runtimeIgnoreFile, 'utf8') : ''
     assert(runtimeIgnoreText.includes('.agents/') && runtimeIgnoreText.includes('.dsh-orch/'), `临时全局 ignore 未写入预期规则：${runtimeIgnoreFile}`)
-    console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、workspace_active_branches、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
+    console.log('[probe-dsh-bundle] PASS: 单次装卸、无自动记忆挂载、cordis:group、7 个 Preset（含零工具哨兵）、agent-team、customSkillDirs、助理按工作区 ID 派发与分支查询、只读角色静态工具面、PTC 边界与正控制、协调者先行 worktree/全局 ignore、两协调者状态隔离与后检全部真机通过。')
   } else {
     console.log('[probe-dsh-bundle] PASS (ptc-root overlay): 单次装卸、六受限预设（含零工具哨兵）靠本地 native 根屏蔽 PTC run_code 且保留预期工具面、executor 继承 unscoped PTC 的 run_code 并实际调用只读/写绑定、内置 ptc 正控制全部真机通过。')
   }

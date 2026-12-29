@@ -6,6 +6,8 @@ whenToUse: 协调者任务开始前需要补查项目或用户记忆，或任务
 
 # orch-memory：先查证再记忆，验收后做整理
 
+记忆是可选能力：仅在当前会话提供相应 `memory_*` 工具时执行下列步骤；否则直接继续任务，不搜替代工具，也不要求安装插件。
+
 ## 任务开始前
 
 - 相关记忆索引会自动注入；任务开始前再用 `memory_search` 按目标补查当前项目与用户记忆。用户点名其他仓库用 `scope: cross_project` 只读借鉴，同仓 worktree 用 `scope: worktree`；需要正文用 `memory_read`。

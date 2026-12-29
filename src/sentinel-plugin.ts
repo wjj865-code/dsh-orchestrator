@@ -77,7 +77,6 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
         progressHeartbeatMs: () => config.progressHeartbeatMinutes * 60_000,
         progressStallMs: () => config.progressStallMinutes * 60_000,
         progressCooldownMs: () => config.progressCooldownMinutes * 60_000,
-        progressSourceNotice: () => config.progressSourceNotice,
       })
     } catch (error) {
       warn(`sentinel: 哨兵运行时初始化失败，已降级关闭：${error instanceof Error ? error.message : String(error)}`)

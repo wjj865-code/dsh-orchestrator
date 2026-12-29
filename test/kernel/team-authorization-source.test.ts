@@ -78,6 +78,25 @@ test('受管非 Lead 的 edit 只要携带 write_scopes（含 []）即拒绝且�
   assert.equal(plainEdit.result.isError, false)
 })
 
+test('自授权拦截按当前有效 preset：受管非 Lead 的 edit 携带 write_scopes 被拒且不读写任务板', async () => {
+  for (const [header, effective] of [['standard', 'orch-executor'], ['orch-coordinator', 'orch-explorer']] as const) {
+    const team = fakeTeam()
+    const id = `child-${header}-${effective}`
+    const presets = new Map<string, unknown>([[id, effective]])
+    const get = (name: string) => name === 'agentPresets'
+      ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+      : team.services.get(name)
+    const caller = callerOf(id, header)
+    team.setRoot(caller, { id: 'lead' })
+    const run = hookOf(get)
+    const r = await run(dispatchOf('team_task_update', { task_id: 'task-1', expected_revision: 1, action: 'edit', subject: 'keep', write_scopes: ['src'] }, caller))
+    const label = `${header}→${effective}`
+    assert.equal(r.executed, false, label)
+    assert.equal(r.code, DENIED, label)
+    assert.equal(team.control.calls.list + team.control.calls.enabled, 0, '拒绝不读写任务板')
+  }
+})
+
 test('薄层不误伤：list/get/create 与无 write_scopes 的 complete/release/reopen/delete/set_dependencies 放行', async () => {
   const team = fakeTeam()
   const caller = callerOf('child-e', 'orch-executor')

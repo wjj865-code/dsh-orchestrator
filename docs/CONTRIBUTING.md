@@ -5,15 +5,15 @@
 ## 环境
 
 - Node `>= 22.18`（原生 type stripping 直接跑 `.ts`），pnpm 版本由 `packageManager` 固定。
-- 运行时依赖：`zod`（输入校验）、`@deepseek-ai/schemastery`（宿主设置页 Config）、`dsh-auto-memory`（跨会话记忆，随包安装、可选降级）；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
-- 类型检查用官方 `@deepseek-ai/dsh-*` 插件包的类型声明（devDependencies，钉 `0.3.0-rc.1`）；源码只 `import type`，构建产物不含这些包。
+- 运行时依赖：`zod`（输入校验）、`@deepseek-ai/schemastery`（宿主设置页 Config）；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
+- 类型检查用官方 `@deepseek-ai/dsh-*` 插件包的类型声明（devDependencies，钉 `0.4.0-rc.1`）；源码只 `import type`，构建产物不含这些包。
 - 全部 TypeScript 使用 LF；`lib/` 与 `dist/` 是构建产物，`lib/` 不入库，`dist/client.js` 随包发布。
 
 ## 仓库结构
 
 ```text
 src/index.ts      插件入口：配置、执行后写域后检接线、状态卡、orch_mode、workspace_active_branches、看门狗
-src/context.ts    宿主 ctx 类型面：官方包声明合并 + 0.2.x 兼容补丁
+src/context.ts    宿主 ctx 类型面与新旧宿主工作区目录读取
 src/state.ts      状态 schema 与原子读写
 src/guards.ts     执行后写域后检：快照、导航守卫/ensure、只读白名单、写域/主分支/只读判定、证据与违规提交
 src/gitignore.ts  全局 git ignore 幂等 ensure（内部 helper，无公开包导出）
@@ -22,7 +22,6 @@ src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
 src/worktree.ts   根作用域只读工具 workspace_active_branches：近 N 日本地分支发现与 linked worktree 标记
 src/watchdog.ts   汇报超时提醒（subagent/start|end + 定时巡检）
 src/agents.ts     宿主 agents 服务与 subagent 载荷的反查
-src/auto-memory.ts / src/auto-memory-plugin.ts  记忆加载探测与薄包装入口（同名工具冲突时整插件跳过）
 src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
@@ -57,7 +56,7 @@ dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator
 
 - 严格模式 + `noUncheckedIndexedAccess`；`erasableSyntaxOnly` 与 `verbatimModuleSyntax` 开启，import 写 `.ts` 后缀。
 - 对外输入一律过 zod；不要用 `as` 把未知值硬转成内部类型。
-- 纯函数优先：判定、折叠、渲染与 IO 分开，测试直接断言纯函数。
+- 接缝先行：判定、折叠、渲染、消息组装与 IO 分开；需要大量 fixture/mock 才能测时，先设计真实调用方使用的接口、注入点或纯函数边界，再继续实现/修复；不新增 test-only 导出或开关；测试直接断言纯函数或复用真实宿主服务，不锁内部实现与提示词措辞。
 - 失败路径返回可读中文，不把底层堆栈或内部列名抛给用户。
 - 注释只解释「为什么」，不重复代码已表达的内容。
 

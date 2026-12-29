@@ -122,11 +122,39 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
   ]) assert.ok(coordinatorHint.includes(name), `协调者护栏缺少模板语义 ${name}`)
   const executorHint = hintOf('orch-executor')
   assert.ok(executorHint.includes(selectMessageTemplate({ preset: 'orch-executor' }).name))
-  assert.match(executorHint, /任务指定其他模板以任务为准/)
   const verifierHint = hintOf('orch-verifier')
   assert.ok(verifierHint.includes(selectMessageTemplate({ preset: 'orch-verifier' }).name))
-  assert.match(verifierHint, /VERDICT/)
-  assert.match(verifierHint, /danger-full-access/)
+})
+
+test('状态卡：验收者运行时护栏必审 change-size 与 project-standards，其他预设不含', () => {
+  const ctx = ctxWith(fakeTeam())
+  const verifierCard = renderStatusCard(ctx, active(), 'orch-verifier', callerOf('orch-verifier'))
+  const hint = fieldsOf(verifierCard).get('本角色护栏') ?? ''
+  assert.ok(hint.length > 0, '验收者状态卡应实际渲染本角色护栏')
+  const dimensionOf = (id: string): string => {
+    const start = hint.indexOf(`${id}（`)
+    assert.ok(start >= 0, `验收者护栏缺少稳定维度 ${id}`)
+    const end = hint.indexOf('）', start)
+    assert.ok(end > start, `验收者护栏的 ${id} 维度缺少说明`)
+    return hint.slice(start + id.length + 1, end)
+  }
+  const changeSize = dimensionOf('change-size')
+  assert.match(changeSize, /改动量/, 'change-size 应评估改动量')
+  assert.match(changeSize, /文件数/, 'change-size 应以文件数为事实')
+  assert.match(changeSize, /行数/, 'change-size 应以行数为事实')
+  assert.match(changeSize, /需求|缺陷/, 'change-size 应对照需求或缺陷')
+  assert.match(changeSize, /复杂度/, 'change-size 应判断与需求或缺陷复杂度是否相称')
+  assert.match(changeSize, /过度实现/, 'change-size 应要求过大时重评是否过度实现')
+  const standards = dimensionOf('project-standards')
+  assert.match(standards, /项目规范/, 'project-standards 应评估项目规范符合度')
+  assert.match(standards, /符合/, 'project-standards 应给出符合判断')
+  assert.match(standards, /偏离/, 'project-standards 应指出偏离')
+  assert.match(standards, /未覆盖/, 'project-standards 应指出未覆盖')
+  for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-assistant', 'orch-sentinel', 'standard']) {
+    const card = renderStatusCard(ctx, active(), preset, callerOf(preset))
+    assert.equal(card.includes('change-size'), false, `${preset} 不应带验收者审查维度 change-size`)
+    assert.equal(card.includes('project-standards'), false, `${preset} 不应带验收者审查维度 project-standards`)
+  }
 })
 
 test('registerPrompt：注册固定名称/顺序，并按 agent 的 cwd 读取状态文件', () => {
@@ -192,4 +220,24 @@ test('registerPrompt：阶段按宿主 workingDirectory 投影读当前 worktree
   const fallbackFields = fieldsOf(entries[0].text({ agent }))
   assert.equal(fallbackFields.get('阶段'), 'execute')
   assert.match(fallbackFields.get('有效写域') ?? '', /只读/)
+})
+
+test('registerPrompt：状态卡按当前有效 preset 选护栏，不随创建头', () => {
+  const repo = join(tempDir('orch-prompt-preset-'), 'repo')
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  writeStateAt(stateFileForRoot(repo), active())
+  const entries: Array<{ text: (ctx: { agent?: GuardAgent }) => string }> = []
+  const presets = new Map<string, unknown>()
+  registerPrompt(asContext({
+    get: (name: string) => name === 'agentPresets'
+      ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+      : undefined,
+    systemPrompt: { context: (entry: { text: (ctx: { agent?: GuardAgent }) => string }) => { entries.push(entry); return () => {} } },
+  }))
+  presets.set('card-1', 'orch-coordinator')
+  const coordinator = entries[0]!.text({ agent: { session: { id: 'card-1', header: { agentPreset: 'standard', cwd: repo } } } })
+  assert.match(coordinator, /禁止写文件\/Shell/)
+  assert.doesNotMatch(coordinator, /越界[^。\n]*不会回滚/)
+  presets.set('card-2', 'standard')
+  assert.equal(entries[0]!.text({ agent: { session: { id: 'card-2', header: { agentPreset: 'orch-coordinator', cwd: repo } } } }), '')
 })

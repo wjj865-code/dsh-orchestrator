@@ -8,7 +8,7 @@
 |---|---|---|
 | `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，然后 `node --test "test/**/*.test.ts"` | 0 fail，无挂起 |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.client.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
-| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、断言数量下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
+| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
 | `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达 | exit 0 |
@@ -24,7 +24,7 @@
 ## 2. 测试布局
 
 ```text
-test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches
+test/kernel/        state / write-guard / program-tool-guard / gitignore / worktree-navigation / prompt / index / workspace-active-branches / ask-user-forward（提问转发）
 test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面；独立入口/热更新/旧配置兼容迁移见 test/kernel/sentinel-plugin.test.ts
@@ -35,9 +35,9 @@ test/release/       tarball 冒烟（打包后加载入口）
 
 约定：
 
-- `node:test` + `assert/strict`，一条用例一个场景；行为断言优先，不锁源码文本或内部函数名。
+- `node:test` + `assert/strict`，一条用例一个场景；行为断言优先，不锁源码文本、内部实现或提示词措辞；新增测试先确认现有 owner 漏掉的真实失败，优先扩已有用例，只补这一条（新增函数/纯重构不新增测试）；重复证明、自证 mock、test-only seam 不收。
 - 不写内容断言去锁 SKILL.md / persona / 系统提示词；注册与目录存在用结构断言。
-- 新增或修改行为先补一条会红的用例，再改实现。
+- 修复 bug 或改变可观察行为且现有覆盖确有缺口时，先扩已有 owner 用例或写一条会红的用例；若因耦合难测、需要大量 fixture/mock，先造真实生产接缝（优先复用真实宿主服务；采用真实调用方使用的清晰接口/注入点或纯函数边界），再继续实现与修复；不新增 test-only 导出/开关，不在测试里重实现平台语义。
 - 用例不读写真实 `~`；状态类用 `tempDir`，全局 ignore/进入 worktree 用例用 `withIsolatedGitEnv`（临时 HOME/GIT_CONFIG_GLOBAL/XDG）。
 - 不加 `test.skip` / `test.only` / TODO 占位；无法验证的路径要么实现，要么在报告里标为未验证。
 
@@ -46,38 +46,40 @@ test/release/       tarball 冒烟（打包后加载入口）
 | 门禁 | 防的是什么 |
 |---|---|
 | `check:boundaries` | 内核反向依赖脚本/测试、根模块 import `src` 之外的东西 |
-| `check:metrics` | 死导出回流、绕过 zod 的裸 `JSON.parse`、断言数量下降 |
+| `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、代码/类型棘轮；断言数只报告，不作下限 |
 | `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
 | `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404 |
 | `check:docrefs` | 文档引用了已删除的 `.js` / `.mjs` 文件（符号与 `.ts` 不在自动检查范围，靠人工/类型检查） |
 | `check:version` | README 与 CHANGELOG 落后于 `package.json` |
 
-基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。
+基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。`test/assertion-ledger.json` 为历史审计档案，不再被脚本读取或作为 CI 下限；清理测试只需保留等价行为/契约证据。
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
-`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：打包当前工作树，在隔离的临时 `DSH_HOME` 安装并拉起真实 `dsh web`，运行期再隔离临时 HOME/GIT_CONFIG_GLOBAL/XDG（不碰真实 `~` 或 gomoku-ai）；目标仓本地 `.gitignore` 故意不含状态/worktree 池规则，验证：
+`scripts/probe-dsh-bundle.mjs` 打包当前工作树，在临时 `DSH_HOME` 安装并启动本机 Desktop 的 `dsh web`，隔离 HOME/GIT_CONFIG_GLOBAL/XDG，不改真实 profile。目标仓不预置 worktree 池或状态目录的 ignore 规则。检查项：
 
-- 七个静态预设加载：第七个 `orch-sentinel` 工具表为空且无 `run_code`、无自有工具、不在协调者/助理白名单；除哨兵外六个预设工具表都含根工具 `workspace_active_branches`；协调者真机调用（`workspace_path=targetRepo, days=7`）返回可解析 JSON、`branches` 含 `main`、`workspace` 匹配目标仓库；协调者/助理原工具面与 deny 基本不变，worktree 导航工具挂在协调者与执行者（explorer/planner/verifier 与助理不挂）；只读三角色（explorer/planner/verifier）工具表只有 `read`（无 `write`/`edit`/`apply_patch`）+ `glob`/`grep` + 平台 Shell，executor 四者与 worktree 工具齐全；四者都无 `job_*`；根作用域夹具工具对 `standard` 可见，对受管角色与协调者不可见。`--ptc-root --skip-build` overlay 同样验证六受限预设（含零工具哨兵）无原生 `run_code`、executor 原生 `run_code` 读写绑定调用成功、内置 `ptc` 正控制可见；隔离 probe 中 executor 的 `cua_run_code` 正控制实际返回 `UNKNOWN_TOOL`（环境无桌面 CUA runtime，environmentBlocked），不能据此声称 overlay 验证了该工具的执行能力。程序工具守卫的行为证据在 `test/kernel/program-tool-guard.test.ts`（六个受限预设直接调用 `run_code` 或 `cua_run_code` 返回 `ORCH_PROGRAM_TOOL_DENIED`、不执行 `next()`、无副作用；executor 的 `run_code` 与 `cua_run_code` 不被拒绝仅由该单测证明；非编排预设放行），probe overlay 另验证六受限预设的拒绝路径，不证明 executor `cua_run_code` 可执行。注意 dsh-cua 私有的 `cua_run_code` 经 agent-own scope include 注册，模型仍可见其 schema（真实桌面 request/header 五受限预设均含），预设 deny/restrict 遮不住；不能用工具表探测缺席推定它不可见，执行边界由该执行层守卫保证。
+- **工作区**：宿主登记指挥舱与目标仓；助理工具列出两者的 ID 和目录，分别按 ID 向指挥舱派协调者、向目标仓直派探索者，核对新会话的工作区归属与有效 cwd。指挥舱的协调者再按目标 `workspace_id` 调用 `workspace_active_branches`，必须返回目标仓目录和 `main`，不能误用自身 cwd（`checks.assistant`、`checks.activeBranches`）。
+- **预设和工具**：七个预设加载，哨兵工具表空且不在派发白名单；其他六个能查活跃分支。根夹具工具对 `standard` 可见，窄 deny 对协调者与四个受管角色生效；助理按完整允许清单检查，隔离环境不加载自动记忆。协调者与执行者有 worktree 导航，三只读子角色无写文件工具但保留只读检索和 Shell，四受管角色均有 `ask_user_question`、无 `job_*`；验收者实调 `skill` 读取 `karpathy-guidelines`。
+- **原生 PTC 与 Desktop CUA**：`--ptc-root --skip-build` 核对受限预设无原生 `run_code`，执行者继承 PTC 根并实调读写绑定，内置 `ptc` 作正控制。`checks.cuaProbe` 单列 `cua_run_code` 的 agent-own 注册、可见性、拒绝码和副作用：五个受限预设仍能看到宿主注册的 schema，但调用应被守卫拒绝；哨兵空 native 根可先返回 `UNKNOWN_TOOL`。执行者在 overlay 的 CUA 正控制按实际 `ran`、`environmentBlocked` 和错误详情记录；环境阻塞不证明可执行。守卫本身的角色分支见 `test/kernel/program-tool-guard.test.ts`。
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
 - A/B 各自进入唯一 worktree 并 `orch_mode start`（不再有 scope；W 内无遗留 in_progress 才允许开启，主仓与无 Team 的路径 fail-closed）。用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：执行者作为自己 root 的 Team Lead 用真实官方 `team_task_create(write_scopes)`→`reassign` 给具名 `lead` 获得 in_progress 任务，验证本人写域并集、B 写/验只改 W B、A 写/验只改 W A、A 越界写 → `ORCH_WRITE_VIOLATION` 不回滚且证据 stale/complete 拒绝、B 状态逐字节不变；A 复验后由官方 `release`/再次 `reassign`/`complete` 驱动撤权与恢复并验证状态 `writablePaths`，最后 `orch_mode complete` 通过、保留违规历史、`exit_worktree` 退回主仓；B 仍保留自己的官方任务/证据/零违规，随后以新鲜证据 `complete` 通过；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree`（含 `directExecutorWorktree` 报告项）。
 
-探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。派发并发（可选真机，尚未纳入自动 probe）：行为用例在 `test/assistant/assistant.test.ts` 覆盖默认 4 满额拒第 5 个新建、空闲/冷复用满额拒绝、running 续派放行、排除 caller/idle/subagent 而 `side`/`rewind` 计入、并发新建与唤醒不超卖、create/prompt 失败释放、成功不双占、`agents` 不可用 fail-closed、绑定 getter 热更新（降低不取消已有任务、恢复默认即时放行）；`test/client/watchdog-settings.test.ts` 与 `test/kernel/index.test.ts` 覆盖 18 项设置/19 键 Config、正整数校验、draft/dirty/unset 与非法配置回落。真机可在隔离 profile 临时设 `maxActiveTaskSessions: 2`，由主会话并发发起 3 个新派发，应仅 2 个 running 顶层会话、第 3 个返回满额普通文本且零新建/投递；向其中一个 running 续派应成功且不新建，等其真正 idle 后新建恢复；设置页热改上限后下一次派发按新值，降低不取消已有任务，「恢复默认」保存发 `unset`。
+探针用隔离的临时 `DSH_HOME` 与临时 HOME/GIT_CONFIG_GLOBAL/XDG，不要与 `pnpm test` 或共用 `DSH_HOME` 的其它宿主并行；长输出可重定向到 ignored 的 `.dsh-orch/reports/`。派发并发（可选真机，尚未纳入自动 probe）：行为用例在 `test/assistant/assistant.test.ts` 覆盖默认 4 满额拒第 5 个新建、空闲/冷复用满额拒绝、running 续派放行、排除 caller/idle/subagent 而 `side`/`rewind` 计入、并发新建与唤醒不超卖、create/prompt 失败释放、成功不双占、`agents` 不可用 fail-closed、绑定 getter 热更新（降低不取消已有任务、恢复默认即时放行）；`test/client/watchdog-settings.test.ts` 与 `test/kernel/index.test.ts` 覆盖 17 项设置/18 键 Config、正整数校验、draft/dirty/unset 与非法配置回落。真机可在隔离 profile 临时设 `maxActiveTaskSessions: 2`，由主会话并发发起 3 个新派发，应仅 2 个 running 顶层会话、第 3 个返回满额普通文本且零新建/投递；向其中一个 running 续派应成功且不新建，等其真正 idle 后新建恢复；设置页热改上限后下一次派发按新值，降低不取消已有任务，「恢复默认」保存发 `unset`。
 
-输出 `checks.activeBranches` / `checks.sentinel` / `checks.sentinelRuntime` / `checks.settingsForms` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项。
+输出 `checks.activeBranches` / `checks.sentinel` / `checks.sentinelRuntime` / `checks.settingsForms` / `checks.kernel` / `checks.mainStart` / `checks.navigation` / `checks.worktreeA` / `checks.teamTasks` / `checks.stateFiles` / `checks.verificationA|B` / `checks.staleA` / `checks.taskRevocation` / `checks.aLifecycle` / `checks.bLifecycle` / `checks.directExecutorWorktree` / `checks.isolation` 等，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。真实非 Lead 子代理需要模型驱动，probe 不自动创建；该路径由 `test/kernel/team-authorization-source.test.ts` 的真实 Cordis ToolsService + stub 服务覆盖，真机子代理自授权拒绝仍属手工/未自动覆盖项；提问转发的归属/拦截/投递/回传/超时取消/助理技能挂载由 `test/kernel/ask-user-forward.test.ts` 与 `test/platform/cordis-patch-yaml.test.ts` 覆盖（真实 Cordis `ToolsService` + 假宿主/主会话通道），真实模型“先问用户再回传”仍属桌面手工验收。一个契约只有一个 owner：策略/状态机由纯函数或复用真实宿主服务的集成测试证明，probe 只验证真实安装/加载/调用链与最小冒烟；已由自动测试覆盖的步骤不要求人工重跑。
 
 ## 5. web-test profile 验证哨兵与心跳
-- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 做下列临时覆盖并恢复：哨兵 9 键与心跳 5 键写在新行 `orch-sentinel-runtime.config`（独立插件自有表单），旧 `orchestrator.config` 里的同名字段只用于升级兼容/迁移回归（确认启动后新行收到旧值、旧行同名键被清理、设置页两表各自显示 4/14 项且能各自保存/恢复默认）。
-- 哨兵（默认关闭）：临时在新行 `orch-sentinel-runtime.config` 设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，日志/报告通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次、重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
-- 心跳（默认开启）：在新行保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读催办及 `.dsh-orch/reports/heartbeat-*.md`，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。`progressSourceNotice` 默认关闭，单独开启时只验证源主会话收到只读知情且不代表已汇报。
+- 本机 `~/.dsh/profiles/web-test` 与 desktop 共用 `DSH_HOME`，`package.json` 的 `link:` 指向待验工作树（验收前确认并改为当前 worktree，结束恢复原 link 与配置）。先 `pnpm run build:server` 与 `pnpm run build:client`，更新 profile 依赖后启动 `DeepSeek Harness.exe --expose-internals <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile web-test --no-open --port 4320`（用桌面安装目录内的实际路径），验证完彻底停掉该进程再用 `~/.dsh/profiles/web-test/cordis.patch.yml` 做下列临时覆盖并恢复：哨兵 9 键与心跳 4 键写在新行 `orch-sentinel-runtime.config`（独立插件自有表单），旧 `orchestrator.config` 里的同名字段只用于升级兼容/迁移回归（确认启动后新行收到旧值、旧行同名键被清理、设置页两表各自显示 4/13 项且能各自保存/恢复默认）。
+- 哨兵（默认关闭）：临时在新行 `orch-sentinel-runtime.config` 设 `sentinel: true`，调小 `sentinelIntervalMinutes` / `sentinelMinAgeMinutes` / `sentinelStallMinutes`（心跳共享 tick），通过助理派发一个明确可挑错的协调者任务并保持编排 active；观察未被协调者调用的 `orch-sentinel` 子代理出现、不发起任何工具调用且正常完成，输出通过严格 JSON 与引用编号校验；达标 finding 只提醒协调者一次（正文含建议、无详情路径、不生成报告文件），重复 tick 不重复；关闭 `sentinel` 后不再新增模型调用。真实模型判断属概率结果，验收重点为运行、隔离、格式、限频与恢复。
+- 心跳（默认开启）：在新行保留 `progressHeartbeat: true`，调小 `progressHeartbeatMinutes` / `progressStallMinutes` / `progressCooldownMinutes` 与共享 `sentinelIntervalMinutes`；确认无新增模型调用、协调者收到 `source.kind='orchestrator-progress'` 的四字段只读短提醒（无详情或报告路径、≤200 字符）、不再新增 `.dsh-orch/reports/heartbeat-*.md`、源主会话不再收到只读知情提示，成功 `session_send_message` 后计数清零，关闭后不再新增；不得把提醒当成卡死或任务失败。旧报告文件仍可打开。
 
 ## 6. 发布包冒烟
 
 `pnpm pack` 后用 `test/release/tarball-smoke.test.ts` 的同一口径检查：
 
-- `files` 含 `lib/`、`skills/`、`cordis.patch.yml`、locale、icon、README、CHANGELOG 与 `docs/` 下的随包文档（清单见 `package.json.files`，含开发标准与 DSH 内置机制）；
+- `files` 含服务端 `lib/`、客户端 `dist/client.js`、`skills/`、`cordis.patch.yml`、locale、icon、README、CHANGELOG 与 `docs/` 下的随包文档（清单见 `package.json.files`）；
 - `main` 指向 `lib/src/index.js`，全部 `exports` 目标都存在；
-- 包内没有 `packages/`、`client/`、`dist/`、`packs/`；
+- 包内没有旧 `packages/`、`packs/` 目录；
 - 技能按 `group/skill` 出现在包内。
 
 `prepublishOnly` 全绿后再打 tag。

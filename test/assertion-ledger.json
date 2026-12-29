@@ -374,6 +374,126 @@
         }
       ],
       "reason": "只读循环里删除的 4 条冗余断言：r.result.isError 由 r.code=ORCH_WRITE_VIOLATION 蕴含（L139）；文案 outside-scope 由违规记录 reason 精确断言（L150）取代；violation.time 由最小审计记录键集含 time（L153）覆盖；logged.paths 重复了 state.violations.paths（L149）。四种只读来源与不回滚、证据失效的核心断言保留。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/progress-watch.test.ts",
+        "line": 72,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H3：运行迹象信号退役，ProgressSignals 不再含 pendingToolCalls/latestActivityAt，移除两条字段断言；成功工具结果与 completed 子代理结算才算进展、失败/控制类/未配对调用不算的断言全部保留。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/progress-watch.test.ts",
+        "line": 208,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H3：运行迹象措辞退役，移除“协调者运行中/子代理活跃/工具未完成/近期有活动”的正向匹配；无确认进展仍按静默时间催四字段卡点、200 字上限、不判定卡死及不再输出运行措辞由改写用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/progress-watch.test.ts",
+        "line": 241,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H1：renderHeartbeatNotice 不再接受报告路径，阶段与卡点模板原先两条正向包含“详情/报告路径”的断言随报告输出退役；四字段、第 N 次/冷却文案、≤200 字与无详情/路径由剩余模板断言覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/progress-watch.test.ts",
+        "line": 262,
+        "count": 7,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H1/H2：renderHeartbeatReport 与 renderProgressSourceNotice 随完整报告和源主会话知情退役，删除完整报告正文循环断言与源提示 6 条断言；短提醒四字段/上限/无路径与运行时只发协调者、不写报告的断言保留或新增。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/protocol.test.ts",
+        "line": 138,
+        "count": 6,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "哨兵减重 H4：完整报告与详情路径退役，移除提醒含报告路径的一条正向断言及 renderSentinelReport 整例正文/证据/建议/免责声明/时间 5 条断言；四字段、置信度、归一化建议随 followup、建议后自行核对与不替代用户决定结尾及无详情/路径由迁移后提醒断言覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/state.test.ts",
+        "line": 52,
+        "count": 8,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳/哨兵减重 H1/H4：共用报告写盘器 writeSentinelReport 退役，删除哨兵/心跳独占创建、不覆盖、重名后缀、内容与数量 8 条断言；私有状态 v1 旧诊断键兼容与重写剥离由新增兼容用例覆盖，账本/原子写/坏状态/心跳默认的通用覆盖保留。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/runtime.test.ts",
+        "line": 225,
+        "count": 15,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "哨兵减重 H4：不再生成完整报告，移除提醒中的详情路径、哨兵报告文件名/正文/建议内容断言，以及哨兵成功/去重/门槛/失败退避/取消/过期/超时/followup 失败路径上 f.reports() 报告文件断言；建议随 followup、无详情/路径、成功才写指纹/失败回滚改为不写报告文件的断言，核心数量与退避断言保留。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/runtime.test.ts",
+        "line": 235,
+        "count": 9,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "哨兵减重 S2：写-only 诊断字段 lastAuditOutcome/lastAuditFinishedAt 退役，移除成功、重复、低于门槛、超时、followup 失败处的 findings/delivered/deferred/时间戳 9 条断言；lastError、退避、指纹、小时窗口、审计锚点断言保留并强化，旧 v1 含已删键读取/重写剥离由 state.test 新增覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/runtime.test.ts",
+        "line": 416,
+        "count": 6,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "哨兵减重 S1：2s 在飞监视器与内部 monitorMs 选项退役，删除该用例立即取消、释放激活、不投递、不写报告、不记失败退避 6 条断言；目标离开 active 后晚到结果丢弃回滚、关闭立即取消、超时中止释放的重验断言保留，不以外层时序闸替代结果后重验。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/runtime.test.ts",
+        "line": 534,
+        "count": 19,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H1：不再写 heartbeat-*.md 完整报告，移除阶段提醒的报告路径/内容/文件断言、卡点与失败回滚用例的报告文件断言、配置关闭用例的报告断言，以及整例“报告写入失败仍发短提醒”的 11 条断言（该失败路径已退役）；短提醒四字段/≤200/无详情与路径、成功才计数、followup 失败回滚、冷却 15→30/上限 3 保留并新增不写报告文件的断言。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/runtime.test.ts",
+        "line": 570,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H3：运行迹象 hooks 与措辞证据退役，移除“协调者运行中、1个子代理活跃、2个工具未完成、近期有活动”一条文案断言；改用仅有未配对调用/失败结果时仍催四字段卡点且不含运行措辞、不写确认进展锚点的断言覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/sentinel/runtime.test.ts",
+        "line": 720,
+        "count": 16,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "心跳减重 H2：progressSourceNotice、源提示模板与第二收件人退役，移除默认不提示源主会话一条断言及可选源提示开启/源离线整例 15 条断言；心跳仅协调者入箱、默认开关、零模型、成功计数、缺服务降级与不写报告的断言保留。"
     }
   ]
 }

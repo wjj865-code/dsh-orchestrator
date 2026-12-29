@@ -17,14 +17,16 @@ const callOf = (name: string, args: unknown, agent: unknown): ToolDispatchExecut
 type ExecuteHook = (exec: ToolDispatchExecution, next: () => Promise<ToolExecutionResult>) => Promise<ToolExecutionResult>
 type PostHook = (exec: ToolExecution, result: ToolExecutionResult, next: () => Promise<PostToolDecision>) => Promise<PostToolDecision>
 
-const makeGuard = (workingDirs?: Map<object, string>) => {
+const makeGuard = (workingDirs?: Map<object, string>, presets?: Map<string, unknown>) => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const warnings: string[] = []
   const ctx = {
     on(event: string, handler: (...args: unknown[]) => unknown) { handlers.set(event, handler); return () => {} },
     get: (name: string) => name === 'workingDirectory'
       ? { get: (session: object) => workingDirs?.get(session) }
-      : undefined,
+      : name === 'agentPresets' && presets !== undefined
+        ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+        : undefined,
     logger: { warn: (message: string) => { warnings.push(message) } },
   }
   createWriteGuard(asContext(ctx))
@@ -114,6 +116,34 @@ test('直接派发的 executor 在活动编排状态存在时仍可 exit/enter�
     assert.equal(entered.executed, true)
     assert.equal(entered.result.isError, false)
     assert.deepEqual(readFileSync(env.ignoreFile, 'utf8').split(/\r?\n/).filter(Boolean), ['.agents/', '.dsh-orch/'])
+  })
+})
+
+test('导航守卫按当前有效 preset：协调者二次 enter/活动 exit 被拒，反向 executor 放行', async () => {
+  await withIsolatedGitEnv(async () => {
+    const { main, wt } = makeTree()
+    writeStateAt(stateFileForRoot(wt), { ...defaultState(1), active: true, phase: 'execute' })
+    const workingDirs = new Map<object, string>()
+    const coordinator = agentOf(main, 'standard', 'switch-nav')
+    const executor = agentOf(main, 'orch-coordinator', 'switch-exec')
+    workingDirs.set(coordinator.session, wt)
+    const coordinatorPresets = new Map<string, unknown>([['switch-nav', 'orch-coordinator']])
+    for (const tool of ['enter_worktree', 'exit_worktree']) {
+      const r = await makeGuard(workingDirs, coordinatorPresets).run(callOf(tool, { name: 'second' }, coordinator), () => ok('must not run'))
+      assert.equal(r.executed, false, tool)
+      assert.equal(r.code, 'ORCH_WORKTREE_NAV_DENIED', tool)
+    }
+    assert.equal(readStateAt(stateFileForRoot(wt)).active, true)
+    workingDirs.delete(coordinator.session)
+    workingDirs.set(executor.session, wt)
+    const executorPresets = new Map<string, unknown>([['switch-exec', 'orch-executor']])
+    const exited = await makeGuard(workingDirs, executorPresets).run(callOf('exit_worktree', {}, executor), () => ok('exited'))
+    assert.equal(exited.executed, true)
+    assert.equal(exited.result.isError, false)
+    workingDirs.delete(executor.session)
+    const entered = await makeGuard(workingDirs, executorPresets).run(callOf('enter_worktree', { name: 'direct-next', from: 'main' }, executor), () => ok('entered'))
+    assert.equal(entered.executed, true)
+    assert.equal(entered.result.isError, false)
   })
 })
 

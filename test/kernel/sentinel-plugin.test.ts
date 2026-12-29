@@ -48,7 +48,7 @@ const setup = () => {
   return { ctx: asContext(ctx), handlers, warnings, cleanups }
 }
 
-test('入口契约：独立 dsh-orchestrator-sentinel，inject 为空，自有 Config 恰含哨兵 9 键与心跳 5 键且全部 volatile', () => {
+test('入口契约：独立 dsh-orchestrator-sentinel，inject 为空，自有 Config 恰含哨兵 9 键与心跳 4 键且全部 volatile', () => {
   assert.equal(name, 'dsh-orchestrator-sentinel')
   assert.deepEqual(inject, [])
   assert.equal(typeof apply, 'function')
@@ -58,7 +58,7 @@ test('入口契约：独立 dsh-orchestrator-sentinel，inject 为空，自有 C
     'sentinelStallMinutes', 'sentinelDuplicateMinutes', 'sentinelMaxAuditsPerHour',
     'sentinelMaxNoticesPerHour', 'sentinelContextChars',
     'progressHeartbeat', 'progressHeartbeatMinutes', 'progressStallMinutes',
-    'progressCooldownMinutes', 'progressSourceNotice',
+    'progressCooldownMinutes',
   ]
   assert.deepEqual(Object.keys(dict).sort(), [...expected].sort())
   for (const key of expected) assert.equal(dict[key]?.meta?.volatile, true, `${key} 必须 volatile`)
@@ -67,7 +67,7 @@ test('入口契约：独立 dsh-orchestrator-sentinel，inject 为空，自有 C
   }
 })
 
-test('sentinelConfigSchema：默认值保持哨兵关、心跳开；正小数与正整数可配，非法配置回落默认并 warn 后仍建默认心跳运行时', () => {
+test('sentinelConfigSchema：13 键默认值保持哨兵关、心跳开，退役键被忽略；正小数与正整数可配，非法配置回落默认并 warn 后仍建默认心跳运行时', () => {
   const defaults = sentinelConfigSchema.parse({})
   assert.deepEqual(defaults, {
     sentinel: false,
@@ -83,7 +83,6 @@ test('sentinelConfigSchema：默认值保持哨兵关、心跳开；正小数与
     progressHeartbeatMinutes: 10,
     progressStallMinutes: 20,
     progressCooldownMinutes: 15,
-    progressSourceNotice: false,
   })
   const configured = sentinelConfigSchema.parse({
     sentinel: true, sentinelIntervalMinutes: 0.5, sentinelMinAgeMinutes: 2.125, sentinelRecheckMinutes: 3,
@@ -102,7 +101,7 @@ test('sentinelConfigSchema：默认值保持哨兵关、心跳开；正小数与
   assert.equal(progress.progressHeartbeatMinutes, 3)
   assert.equal(progress.progressStallMinutes, 9)
   assert.equal(progress.progressCooldownMinutes, 7)
-  assert.equal(progress.progressSourceNotice, true)
+  assert.equal(Object.hasOwn(progress, 'progressSourceNotice'), false, '退役键不进入运行时配置')
 
   const f = setup()
   apply(f.ctx, { sentinel: 'yes', sentinelIntervalMinutes: -1, progressHeartbeatMinutes: 0 })
@@ -221,7 +220,7 @@ test('真实 Cordis Loader：独立入口保持 ACTIVE；volatile 热更新可�
   })
 })
 
-test('旧 profile 兼容：新行未显式配置时读取 orchestrator 旧覆盖里的 14 键并运行；无 configEditor 时只告警不丢配置', async () => {
+test('旧 profile 兼容：新行未显式配置时读取 orchestrator 旧覆盖里的 13 键并运行；无 configEditor 时只告警不丢配置', async () => {
   const fixture = makeLegacyFixture()
   try {
     await withApp(async app => {

@@ -22,7 +22,6 @@ export type SentinelFields = {
   readonly progressHeartbeatMinutes: number
   readonly progressStallMinutes: number
   readonly progressCooldownMinutes: number
-  readonly progressSourceNotice: boolean
 }
 
 export type FieldValue = boolean | number
@@ -165,9 +164,9 @@ export const SENTINEL_MODEL = defineForm<SentinelFields>({
     'sentinelStallMinutes', 'sentinelDuplicateMinutes', 'sentinelMaxAuditsPerHour',
     'sentinelMaxNoticesPerHour', 'sentinelContextChars',
     'progressHeartbeat', 'progressHeartbeatMinutes', 'progressStallMinutes',
-    'progressCooldownMinutes', 'progressSourceNotice',
+    'progressCooldownMinutes',
   ],
-  booleanKeys: ['sentinel', 'progressHeartbeat', 'progressSourceNotice'],
+  booleanKeys: ['sentinel', 'progressHeartbeat'],
   decimalKeys: [
     'sentinelIntervalMinutes', 'sentinelMinAgeMinutes', 'sentinelRecheckMinutes',
     'sentinelStallMinutes', 'sentinelDuplicateMinutes',

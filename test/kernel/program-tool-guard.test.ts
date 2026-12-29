@@ -16,11 +16,13 @@ const callOf = (name: string, agent: unknown): ToolDispatchExecution =>
 type ExecuteHook = (exec: ToolDispatchExecution, next: () => Promise<ToolExecutionResult>) => Promise<ToolExecutionResult>
 type PostHook = (exec: ToolExecution, result: ToolExecutionResult, next: () => Promise<PostToolDecision>) => Promise<PostToolDecision>
 
-const makeGuard = () => {
+const makeGuard = (presets?: Map<string, unknown>) => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ctx = {
     on(event: string, handler: (...args: unknown[]) => unknown) { handlers.set(event, handler); return () => {} },
-    get: () => undefined,
+    get: (name: string) => name === 'agentPresets' && presets !== undefined
+      ? { presetForSession: (session: { id?: string } | undefined) => presets.get(session?.id ?? '') }
+      : undefined,
     logger: { warn: () => {} },
   }
   createWriteGuard(asContext(ctx))
@@ -102,4 +104,27 @@ test('非编排预设不受程序工具守卫影响：standard 与未知预设�
       assert.equal(decision.kind, 'accept', `${preset} ${tool}`)
     }
   }
+})
+
+test('程序工具守卫按当前有效 preset：旧 standard 头切到受限角色被拒且不执行 next', async () => {
+  const cases = [
+    ['orch-coordinator', 'run_code'],
+    ['orch-verifier', 'cua_run_code'],
+  ] as const
+  for (const [effective, tool] of cases) {
+    const repo = makeRepo()
+    const g = makeGuard(new Map([['standard-1', effective]]))
+    const { executed, raw } = await g.run(callOf(tool, agentOf(repo, 'standard')), () => ok('程序已执行'))
+    const label = `${effective} ${tool}`
+    assert.equal(executed, false, label)
+    assert.equal(raw.error?.info?.code, 'ORCH_PROGRAM_TOOL_DENIED', label)
+  }
+})
+
+test('程序工具守卫：旧协调者头切到有效 executor 后放行', async () => {
+  const repo = makeRepo()
+  const g = makeGuard(new Map([['orch-coordinator-1', 'orch-executor']]))
+  const { executed, raw } = await g.run(callOf('cua_run_code', agentOf(repo, 'orch-coordinator')), () => ok('ran'))
+  assert.equal(executed, true)
+  assert.equal(raw.isError, false)
 })

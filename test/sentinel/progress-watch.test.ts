@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   HEARTBEAT_MAX_NOTICES, evaluateProgressHeartbeat, extractProgressSignals, heartbeatCooldownForNext, heartbeatNoticeCommitted, isCommunicationOrControlTool,
-  renderHeartbeatNotice, renderHeartbeatReport, renderProgressSourceNotice,
+  renderHeartbeatNotice,
 } from '../../src/progress-watch.ts'
-import type { HeartbeatReminder, HeartbeatRunningEvidence, ProgressSignals } from '../../src/progress-watch.ts'
+import type { HeartbeatReminder, ProgressSignals } from '../../src/progress-watch.ts'
 import { defaultHeartbeatState } from '../../src/sentinel-state.ts'
 
 const MIN = 60_000
@@ -28,16 +28,12 @@ const toolResult = (seq: number, time: number, callId: string, failed = false) =
   },
 })
 const signal = (overrides: Partial<ProgressSignals> = {}): ProgressSignals => ({
-  progressSinceReport: [], pendingToolCalls: 0, latestActivityAt: 0, ...overrides,
+  progressSinceReport: [], ...overrides,
 })
 const progress = (seq: number, time: number, kind: 'tool' | 'subagent' = 'tool', name = 'pwsh') => ({ seq, time, kind, name })
-const evidence = (overrides: Partial<HeartbeatRunningEvidence> = {}): HeartbeatRunningEvidence => ({
-  agentRunning: false, activeSubagents: 0, pendingToolCalls: 0, recentActivity: false, ...overrides,
-})
 const config = { heartbeatMs: 10 * MIN, stallMs: 20 * MIN, cooldownMs: 15 * MIN }
-const reportPath = '.dsh-orch/reports/heartbeat-20261217T013500123Z-abcdef12.md'
 
-test('信号：成功工具结果与 completed 子代理结算才算确认进展；失败、控制类、assistant、tool/call、启动子代理都不算', () => {
+test('信号：成功工具结果与 completed 子代理结算才算确认进展；失败、控制类、assistant、tool/call、未配对调用都不算', () => {
   const events = [
     { seq: 0, time: T0, type: 'agent/inbox/spliced', data: {} },
     user(1, T0 + MIN, 'user', {}, '任务'),
@@ -69,8 +65,6 @@ test('信号：成功工具结果与 completed 子代理结算才算确认进展
   assert.equal(s.lastProgressSinceReportSeq, 15)
   assert.equal(s.lastProgressSinceReportAt, T0 + 15 * MIN)
   assert.equal(s.lastReportSeq, undefined, '失败/发错会话/仅调用都不算成功汇报')
-  assert.equal(s.pendingToolCalls, 1, '只统计尚无配对结果的工具调用')
-  assert.equal(s.latestActivityAt, T0 + 22 * MIN, '活动仅用于措辞，来自工作类日志')
   for (const name of ['session_send_message', 'send_message', 'list_agents', 'wait_agent', 'interrupt_agent', 'subagent', 'subagent_fork', 'team_task_update', 'ask_user_question', 'orch_mode', 'present', 'update_goal']) {
     assert.equal(isCommunicationOrControlTool(name), true, name)
   }
@@ -109,13 +103,13 @@ test('判定：无进展满 20 分钟催一次卡点说明；有确认进展且�
   const before = evaluateProgressHeartbeat({ state, binding: BINDING, signals: signal(), now: T0 + 19 * MIN, config })
   assert.equal(before.reminder, undefined)
   assert.equal(before.state.notices, 0)
-  const stall = evaluateProgressHeartbeat({ state, binding: BINDING, signals: signal(), now: T0 + 20 * MIN, config, evidence: evidence({ agentRunning: true }) })
+  const stall = evaluateProgressHeartbeat({ state, binding: BINDING, signals: signal(), now: T0 + 20 * MIN, config })
   assert.equal(stall.reminder?.kind, 'stall')
   assert.equal(stall.reminder?.number, 1)
   assert.equal(stall.reminder?.quietMinutes, 20)
   assert.equal(stall.reminder?.nextCooldownMinutes, 15)
 
-  const progressSignals = signal({ progressSinceReport: [progress(4, T0 + 2 * MIN)], lastProgressSinceReportSeq: 4, lastProgressSinceReportAt: T0 + 2 * MIN, lastConfirmedProgressSeq: 4, lastConfirmedProgressAt: T0 + 2 * MIN, pendingToolCalls: 1, latestActivityAt: T0 + 9 * MIN })
+  const progressSignals = signal({ progressSinceReport: [progress(4, T0 + 2 * MIN)], lastProgressSinceReportSeq: 4, lastProgressSinceReportAt: T0 + 2 * MIN, lastConfirmedProgressSeq: 4, lastConfirmedProgressAt: T0 + 2 * MIN })
   const tooEarly = evaluateProgressHeartbeat({ state, binding: BINDING, signals: progressSignals, now: T0 + 9 * MIN, config })
   assert.equal(tooEarly.reminder, undefined)
   assert.equal(tooEarly.state.lastProgressSeq, 4, '锚点即使未到时间也要先记录')
@@ -197,16 +191,26 @@ test('判定：新确认进展开启新周期但不清零无汇报次数；第�
   assert.equal(ev.reminder?.minutesSinceReport, 10)
 })
 
-test('判定：仍在运行的迹象只影响措辞，不刷新确认进展锚点；无任何进展仍按静默时间催说明', () => {
-  const running = evidence({ agentRunning: true, activeSubagents: 2, pendingToolCalls: 3, recentActivity: true })
-  const ev = evaluateProgressHeartbeat({ state: defaultHeartbeatState(T0), binding: BINDING, signals: signal({ pendingToolCalls: 3, latestActivityAt: T0 + 19 * MIN }), now: T0 + 20 * MIN, config, evidence: running })
-  assert.equal(ev.reminder?.kind, 'stall', '有成堆运行证据但没有确认进展，不能当作阶段汇报')
+test('判定：只有未配对调用、失败结果和 assistant 文本，无确认进展仍按静默时间催卡点且不写进展锚点', () => {
+  const events = [
+    assistant(1, T0 + MIN, '正在处理'),
+    toolCall(2, T0 + 2 * MIN, 'c1', 'pwsh', { command: '长时间任务' }),
+    toolCall(3, T0 + 3 * MIN, 'c2', 'write', { path: 'a.ts' }),
+    toolResult(4, T0 + 4 * MIN, 'c2', true),
+  ]
+  const signals = extractProgressSignals(BINDING, events)
+  assert.deepEqual(signals.progressSinceReport, [])
+  assert.equal(signals.lastConfirmedProgressSeq, undefined, '未配对调用与失败结果不是确认进展')
+  assert.equal(signals.lastReportSeq, undefined)
+  const ev = evaluateProgressHeartbeat({ state: defaultHeartbeatState(T0), binding: BINDING, signals, now: T0 + 20 * MIN, config })
+  assert.equal(ev.reminder?.kind, 'stall', '有未完成调用但没有确认进展，不能当作阶段汇报')
   assert.equal(ev.reminder?.quietMinutes, 20)
-  assert.equal(ev.state.lastProgressSeq, undefined, 'running/pending 等不写入确认进展锚点')
+  assert.equal(ev.state.lastProgressSeq, undefined, '仅调用/失败结果不写入确认进展锚点')
   assert.equal(ev.state.lastProgressAt, undefined)
-  const notice = renderHeartbeatNotice({ reminder: ev.reminder!, reportRelativePath: reportPath })
-  assert.match(notice.text, /协调者运行中、2个子代理活跃、3个工具未完成、近期有活动/)
+  const notice = renderHeartbeatNotice({ reminder: ev.reminder! })
+  assert.match(notice.text, /已20分钟无新确认进展，请说明卡点/)
   assert.match(notice.text, /不判定卡死/)
+  assert.match(notice.text, /无进展20分钟；第1\/3次，下次冷却15分钟/)
   assert.ok(notice.text.length <= 200)
 })
 
@@ -229,52 +233,32 @@ test('判定：reuse 新派发（dispatchedAt 变化）重置心跳次数/冷却
   assert.deepEqual([0, 1, 2, 3].map(n => heartbeatCooldownForNext(n, 15 * MIN) / MIN), [0, 15, 30, 0])
 })
 
-test('模板：固定四字段短提醒含报告路径也硬 ≤200 字；报告失败省略路径且不引用假路径', () => {
+test('模板：固定四字段短提醒，阶段/卡点两种文案都硬 ≤200 字且不含详情或报告路径', () => {
   const base: HeartbeatReminder = {
     kind: 'report', number: 2, maxNotices: 3, nextCooldownMinutes: 30, minutesSinceReport: 25, quietMinutes: 20,
-    progressCount: 3, lastProgressSeq: 48, progressSeqAtNotice: 48, evidence: evidence({ agentRunning: true }),
+    progressCount: 3, lastProgressSeq: 48, progressSeqAtNotice: 48,
   }
-  const report = renderHeartbeatNotice({ reminder: base, reportRelativePath: reportPath })
+  const report = renderHeartbeatNotice({ reminder: base })
   assert.ok(report.text.length <= 200, `actual=${report.text.length}`)
   assert.match(report.text, /^\[系统·进度心跳｜只读催办\] 结论：/)
   for (const field of ['结论：', '；改动：无（只读）；验证：', '；风险：']) assert.ok(report.text.includes(field), field)
-  assert.ok(report.text.includes(`详情：${reportPath}`))
+  assert.match(report.text, /距上次汇报或派发已25分钟且有新进展，请简要汇报阶段与下一步/)
+  assert.match(report.text, /确认进展3项，最后T48；第2\/3次，下次冷却30分钟/)
   assert.match(report.text, /第2\/3次，下次冷却30分钟/)
   assert.ok(report.summary.length <= 120)
   assert.equal(report.text.includes('\n'), false)
+  assert.equal(report.text.includes('详情：'), false)
+  assert.equal(report.text.includes('.dsh-orch/reports'), false)
+  assert.ok(report.text.endsWith('。'))
 
   const stall = renderHeartbeatNotice({
-    reminder: { ...base, kind: 'stall', number: 3, nextCooldownMinutes: 0, quietMinutes: 99, progressSeqAtNotice: undefined, evidence: evidence({ agentRunning: true, activeSubagents: 2, pendingToolCalls: 3, recentActivity: true }) },
-    reportRelativePath: reportPath,
+    reminder: { ...base, kind: 'stall', number: 3, nextCooldownMinutes: 0, quietMinutes: 99, progressSeqAtNotice: undefined },
   })
   assert.ok(stall.text.length <= 200, `actual=${stall.text.length}`)
   assert.match(stall.text, /不判定卡死/)
   assert.match(stall.text, /已达3次上限/)
-  assert.ok(stall.text.includes(reportPath))
-
-  const noReport = renderHeartbeatNotice({ reminder: base })
-  assert.ok(noReport.text.length <= 200)
-  assert.equal(noReport.text.includes('详情：'), false)
-  assert.equal(noReport.text.includes('.dsh-orch/reports'), false)
-  assert.ok(noReport.text.endsWith('。'))
-})
-
-test('模板：完整报告含证据/状态/第 N 次/冷却/运行迹象与边界；可选源提示只读知情且不代表协调者已汇报', () => {
-  const reminder: HeartbeatReminder = {
-    kind: 'stall', number: 2, maxNotices: 3, nextCooldownMinutes: 30, minutesSinceReport: 30, quietMinutes: 25,
-    progressCount: 1, lastProgressSeq: 6, evidence: evidence({ agentRunning: true, activeSubagents: 1, pendingToolCalls: 2, recentActivity: true }),
-  }
-  const signals = signal({ lastReportSeq: 5, lastReportAt: T0 + 5 * MIN, lastConfirmedProgressSeq: 6, lastConfirmedProgressAt: T0 + 12 * MIN, lastProgressSinceReportSeq: 6, lastProgressSinceReportAt: T0 + 12 * MIN, progressSinceReport: [progress(6, T0 + 12 * MIN, 'subagent', 'subagent-settled')], pendingToolCalls: 2, latestActivityAt: T0 + 36 * MIN })
-  const report = renderHeartbeatReport({ binding: BINDING, goalRevision: 'rev-1', signals, reminder, now: T0 + 37 * MIN, state: defaultHeartbeatState(T0) })
-  for (const text of ['# 进度心跳报告', '协调者会话：target-1', '绑定源主会话：assistant-1', '卡点说明', '第 2/3 次', '下次冷却：下次冷却30分钟', '无确认进展 25 分钟', '最近成功对外汇报 seq：T5', 'seq T6', 'completed 子代理结算', '未完成工具调用：2', '协调者运行中', '不调用模型', '不修改任务状态', '不等于停摆或死锁']) {
-    assert.ok(report.includes(text), text)
-  }
-  const source = renderProgressSourceNotice({ targetSessionId: 'target-1', reminder, reportRelativePath: reportPath })
-  assert.match(source.text, /协调者会话 target-1/)
-  assert.match(source.text, /只读知情，不能判定卡死，无需回复或转发/)
-  assert.match(source.text, /不代表协调者已汇报/)
-  assert.ok(source.text.includes(reportPath))
-  assert.ok(source.summary.length <= 120)
-  const sourceNoReport = renderProgressSourceNotice({ targetSessionId: 'target-1', reminder })
-  assert.equal(sourceNoReport.text.includes('参考报告'), false)
+  assert.match(stall.text, /已99分钟无新确认进展，请说明卡点/)
+  assert.equal(stall.text.includes('详情：'), false)
+  assert.equal(stall.text.includes('.dsh-orch/reports'), false)
+  assert.ok(stall.text.endsWith('。'))
 })

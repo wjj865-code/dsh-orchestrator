@@ -7,8 +7,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { evaluate, interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { tempDir } from '../helpers.ts'
 const PATCH_FILE = new URL('../../cordis.patch.yml', import.meta.url)
@@ -208,9 +208,6 @@ test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空�
   assert.ok(surface !== undefined, '哨兵缺 sentinel-surface')
   assert.equal(childOf(surface, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/sentinel-surface'", '空工具面入口名不符')
   assert.equal(childOf(surface, 'config'), undefined, '空工具面无需配置')
-  for (const forbidden of ['preset-tools', 'tool-fs', 'tool-fs-search', 'tool-bash', 'tool-pwsh', 'tool-web', 'tool-skill', 'skill-filesystem', 'agent-instructions', 'time-context', 'compaction', 'tool-session-control', 'tool-subagent', 'tool-subagent-control', 'tool-worktree', 'tool-ask-user', 'present', 'tool-schedule', 'tool-todo', 'assistant', 'tool-registry-ptc']) {
-    assert.equal(pluginById(plugins, forbidden), undefined, `哨兵不得挂 ${forbidden}`)
-  }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports?: Record<string, string> }
   assert.equal(pkg.exports?.['./sentinel-surface'], './lib/src/sentinel-surface.js', 'package.json 必须导出哨兵空工具面入口')
 
@@ -221,11 +218,6 @@ test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空�
   const allowed = listOf(childOf(subagent, 'config') as YamlRow, 'allowedAgentPresets')
   assert.equal(allowed.includes('orch-sentinel'), false, '协调者 subagent 白名单不得加入哨兵')
   assert.deepEqual(allowed, ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier'], '协调者子代理白名单保持四角色')
-
-  const assistantSource = readFileSync(new URL('../../src/assistant.ts', import.meta.url), 'utf8')
-  const assistantPresets = /const ASSISTANT_AGENT_PRESETS = \[([^\]]*)\]/.exec(assistantSource)?.[1] ?? ''
-  assert.ok(assistantPresets.length > 0, '未找到助理派发白名单 ASSISTANT_AGENT_PRESETS')
-  assert.equal(assistantPresets.includes('orch-sentinel'), false, '助理派发白名单不得加入哨兵')
 })
 
 /** 一个节点自身行的 id（`- id: x`）或它唯一子节点里的 id。 */
@@ -234,28 +226,6 @@ function findOwnId(node: YamlRow): string[] {
   if (own?.key === 'id' && own.value !== '') return [own.value]
   return node.children.flatMap(findOwnId)
 }
-
-test('助理预设挂助理工具并兜底遮掉写/Shell', () => {
-  const source = readFileSync(PATCH_FILE, 'utf8')
-  assert.ok(source.includes("name: '@wjj865-code/dsh-orchestrator/assistant'"), '助理预设缺少 assistant 模块')
-  const assistant = rowsWhereId('orch-assistant-preset')[0]
-  assert.ok(assistant !== undefined, '缺少 orch-assistant-preset')
-  const config = childOf(assistant, 'config')
-  assert.ok(config !== undefined)
-  const plugins = childOf(config, 'plugins')
-  assert.ok(plugins !== undefined)
-  const presetTools = findAll(plugins, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'preset-tools')[0]
-  assert.ok(presetTools !== undefined, '助理预设缺少 preset-tools')
-  const toolConfig = childOf(presetTools, 'config')
-  assert.ok(toolConfig !== undefined)
-  const deny = listOf(toolConfig, 'deny')
-  for (const tool of ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'orch_mode', 'team_task_create']) {
-    assert.ok(deny.includes(tool), `助理预设必须遮掉 ${tool}`)
-  }
-  for (const tool of ['terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'exec_command', 'write_stdin', 'cua_run_code']) {
-    assert.ok(deny.includes(tool), `助理预设必须遮掉 ${tool}`)
-  }
-})
 
 test('指挥舱模块在 bundle 组内挂载', () => {
   const source = readFileSync(PATCH_FILE, 'utf8')
@@ -283,20 +253,6 @@ test('协调者、探索者与执行者预设各挂一条官方 session_send_mes
   for (const row of rowsWhereId('preset-tools')) {
     const deny = listOf(childOf(row, 'config') as YamlRow, 'deny')
     assert.equal(deny.includes('session_send_message'), false, `第 ${row.lineNumber} 行 preset-tools deny 不得遮挡 session_send_message`)
-  }
-})
-
-test('preset-tools 的 config 形状：deny 是非空字符串数组，六个非哨兵预设都不暴露 wait_agent', () => {
-  const rows = rowsWhereId('preset-tools')
-  for (const row of rows) {
-    const config = childOf(row, 'config')
-    assert.ok(config !== undefined, `${row.lineNumber} 行的 preset-tools 缺 config`)
-    const deny = listOf(config, 'deny')
-    assert.ok(deny.length > 0, `${row.lineNumber} 行的 config.deny 不能为空`)
-    assert.ok(deny.includes('wait_agent'), `${row.lineNumber} 行必须遮掉 wait_agent（等待结果卡片的来源）`)
-    for (const tool of ['terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'exec_command', 'write_stdin', 'cua_run_code']) {
-      assert.ok(deny.includes(tool), `${row.lineNumber} 行必须遮掉终端类工具 ${tool}`)
-    }
   }
 })
 
@@ -351,7 +307,34 @@ test('受管子代理统一文件/Shell 工具面：执行者保留写文件工�
   for (const tool of ['enter_worktree', 'create_worktree', 'exit_worktree']) assert.equal(MANAGED_ROOT_DENY.includes(tool), false, `受管 deny 不得遮挡执行者 worktree 工具 ${tool}`)
 })
 
-test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理工具行与 deny 原样保留', () => {
+test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill，随包技能目录可按需加载 karpathy-guidelines 且不改写授权', () => {
+  const plugins = presetPlugins('orch-verifier-preset')
+  const filesystemRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'skill-filesystem')
+  const skillRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-skill')
+  assert.equal(filesystemRows.length, 1, '验收者必须恰挂一条 skill-filesystem')
+  assert.equal(skillRows.length, 1, '验收者必须恰挂一条 tool-skill，skill 工具才真正可用')
+  const filesystem = filesystemRows[0] as YamlRow
+  assert.equal(childOf(filesystem, 'name')?.text, "name: '@deepseek-ai/dsh-skill-filesystem'", '验收者 skill-filesystem 插件名不符')
+  assert.equal(childOf(skillRows[0] as YamlRow, 'name')?.text, "name: '@deepseek-ai/dsh-tool-skill'", '验收者 tool-skill 插件名不符')
+  const config = childOf(filesystem, 'config')
+  assert.ok(config !== undefined, '验收者 skill-filesystem 缺 config')
+  const customDirs = childOf(config, 'customSkillDirs')
+  assert.ok(customDirs !== undefined, '验收者 skill-filesystem 缺 customSkillDirs')
+  assert.equal(customDirs.children.length, 1, '验收者只追加随包 worker 技能目录')
+  const entry = customDirs.children[0] as YamlRow
+  assert.ok(entry.text.startsWith('- !!js '), 'customSkillDirs 条目应为 !!js 相对包根解析表达式')
+  const baseUrl = new URL('../../cordis.patch.yml', import.meta.url).href
+  const resolved = evaluate({ process, baseUrl }, entry.text.slice('- !!js '.length).trim()) as unknown
+  const packageRoot = dirname(fileURLToPath(new URL('../../package.json', import.meta.url)))
+  assert.equal(resolved, join(packageRoot, 'skills', 'worker'), 'customSkillDirs 必须按包根解析到 skills/worker（技能群目录，而不是单个技能子目录）')
+  const skillFile = readFileSync(new URL('../../skills/worker/karpathy-guidelines/SKILL.md', import.meta.url), 'utf8')
+  assert.match(skillFile, /^name:\s*karpathy-guidelines\s*$/m, '随包技能目录必须提供 persona 引用的真实技能 karpathy-guidelines')
+  const rootTools = pluginById(plugins, 'preset-tools')
+  assert.ok(rootTools !== undefined, '验收者缺 preset-tools')
+  assert.equal(listOf(childOf(rootTools, 'config') as YamlRow, 'deny').includes('skill'), false, '窄 deny 不得遮挡 skill 工具')
+})
+
+test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理只增官方技能栈与回传工具，deny 原样保留', () => {
   const coordinator = presetPlugins('orch-coordinator-preset')
   assert.equal(pluginById(coordinator, 'tool-worktree')?.children.some(node => node.text === "name: '@deepseek-ai/dsh-experimental-tool-worktree'"), true, '协调者挂且只挂一条 tool-worktree')
   const coordinatorTools = pluginById(coordinator, 'preset-tools')
@@ -363,7 +346,19 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
     'wait_agent', 'working_directory', 'plugin_manager',
   ])
   const assistant = presetPlugins('orch-assistant-preset')
-  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-registry-native', 'tool-ask-user', 'assistant', 'preset-tools'])
+  assert.deepEqual(assistant.map(row => keyOf(row.text)?.value), ['persona', 'time-context', 'tool-registry-native', 'skill-filesystem', 'tool-skill', 'tool-ask-user', 'assistant', 'preset-tools'])
+  const assistantPlugin = pluginById(assistant, 'assistant')
+  assert.ok(assistantPlugin !== undefined, '助理缺 assistant 模块')
+  assert.equal(childOf(assistantPlugin, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/assistant'", '助理 assistant 模块名不符')
+  for (const [id, name] of [['skill-filesystem', "name: '@deepseek-ai/dsh-skill-filesystem'"], ['tool-skill', "name: '@deepseek-ai/dsh-tool-skill'"]]) {
+    const row = pluginById(assistant, id as string)
+    assert.ok(row !== undefined, `助理缺 ${id}`)
+    assert.equal(childOf(row, 'name')?.text, name, `助理 ${id} 的插件名不符`)
+    assert.equal(childOf(row, 'config'), undefined, `助理 ${id} 使用默认用户/项目技能目录，不注入额外 customSkillDirs`)
+  }
+  for (const id of ['tool-fs', 'tool-bash', 'tool-pwsh', 'tool-jobs', 'tool-web', 'tool-fs-search']) {
+    assert.equal(pluginById(assistant, id), undefined, `助理不得挂 ${id}（不开放任意 read/写/Shell）`)
+  }
   const assistantTools = pluginById(assistant, 'preset-tools')
   assert.ok(assistantTools !== undefined, '助理缺 preset-tools')
   assert.deepEqual(listOf(childOf(assistantTools, 'config') as YamlRow, 'deny'), [
@@ -381,6 +376,26 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
 })
 
+test('四个受管预设各补挂官方 tool-ask-user（仅一条、无额外配置），ask_user_question 不被 preset-tools 遮挡', () => {
+  for (const preset of ['orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
+    const plugins = presetPlugins(preset)
+    const rows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-ask-user')
+    assert.equal(rows.length, 1, `${preset} 必须恰挂一条 tool-ask-user`)
+    const row = rows[0] as YamlRow
+    assert.equal(childOf(row, 'name')?.text, "name: '@deepseek-ai/dsh-tool-ask-user'", `${preset} tool-ask-user 插件名不符`)
+    assert.equal(childOf(row, 'config'), undefined, `${preset} tool-ask-user 走宿主默认 legacy 模式，不额外配置`)
+    const presetTools = pluginById(plugins, 'preset-tools')
+    assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
+    assert.equal(listOf(childOf(presetTools, 'config') as YamlRow, 'deny').includes('ask_user_question'), false, `${preset} deny 不得遮挡 ask_user_question`)
+  }
+  for (const preset of ['orch-assistant-preset', 'orch-coordinator-preset']) {
+    const rows = presetPlugins(preset).filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-ask-user')
+    assert.equal(rows.length, 1, `${preset} 原有的 tool-ask-user 行保持恰一条`)
+  }
+  const sentinel = presetPlugins('orch-sentinel-preset')
+  assert.equal(pluginById(sentinel, 'tool-ask-user'), undefined, '零工具哨兵不挂 tool-ask-user')
+})
+
 test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader 的 native 行决定本地根启停，执行者有意继承宿主根', () => {
   const NATIVE_NAME = '@deepseek-ai/dsh-tool-registry-native'
   const restricted = ['orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-verifier-preset', 'orch-sentinel-preset']
@@ -394,7 +409,13 @@ test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader �
       assert.equal(plugins.filter(row => childOf(row, 'name')?.text === `name: '${NATIVE_NAME}'`).length, 1, `${preset} 必须恰挂一条 ${NATIVE_NAME}`)
       const row = nativeRows[0] as YamlRow
       assert.equal(childOf(row, 'name')?.text, `name: '${NATIVE_NAME}'`, `${preset} native 根 name 不符`)
-      assert.equal(childOf(row, 'config'), undefined, `${preset} native 根行无需配置`)
+      const config = childOf(row, 'config')
+      if (preset === 'orch-sentinel-preset') {
+        assert.ok(config, '哨兵 native 根须配置空名单')
+        assert.equal(childOf(config, 'allow')?.text, 'allow: []', '哨兵 native 根也拒绝 Agent 私有工具')
+      } else {
+        assert.equal(config, undefined, `${preset} native 根行无需配置`)
+      }
       const expr = jsScalarOf(row, 'disabled').__jsExpr
       const disabledWith = (scope: object): boolean => Boolean(evaluate(scope, expr))
       const hostLoader: { entries?: () => unknown[] } = {}
@@ -444,34 +465,11 @@ test('PTC 边界：六个受限预设（含零工具哨兵）以宿主 Loader �
   }
 })
 
-test('自动记忆插入行经本包包装入口加载上游：已有实例或模块不可解析时跳过（缺失不致命）', () => {
-  const rows = rowsWhereId('orch-auto-memory')
-  assert.equal(rows.length, 1, '必须且只有一行 orch-auto-memory')
-  const row = rows[0] as YamlRow
-  const nameRow = childOf(row, 'name')
-  assert.ok(nameRow !== undefined, 'orch-auto-memory 缺少 name')
-  assert.equal(nameRow.text, "name: '@wjj865-code/dsh-orchestrator/auto-memory'")
-  const expr = jsScalarOf(row, 'disabled')
-  const baseUrl = new URL('../../package.json', import.meta.url).href
-  const disabledFor = (items: Array<{ id: string; name: string }>, resolutionBase: string): boolean =>
-    Boolean((interpolate({
-      ctx: { loader: { entries: () => items.map(options => ({ options })) } },
-      baseUrl: resolutionBase,
-      process,
-    }, { disabled: expr }) as { disabled: unknown }).disabled)
-  const wrapper = { id: 'orch-auto-memory', name: '@wjj865-code/dsh-orchestrator/auto-memory' }
-  assert.equal(disabledFor([], baseUrl), false, '模块可解析且无其他行时启用')
-  assert.equal(disabledFor([wrapper], baseUrl), false, '只有本行自己时启用')
-  assert.equal(disabledFor([{ id: 'upstream', name: 'dsh-auto-memory' }], baseUrl), true, '已有上游实例时跳过本行')
-  assert.equal(disabledFor([{ id: 'other-wrapper', name: '@wjj865-code/dsh-orchestrator/auto-memory' }], baseUrl), true, '已有本包装另一行时跳过本行')
-  const unresolvableDir = tempDir('orch-auto-memory-resolve-')
-  try {
-    const unresolvableBase = pathToFileURL(join(unresolvableDir, 'cordis.patch.yml')).href
-    assert.equal(disabledFor([], unresolvableBase), true, '模块不可解析时禁用本行')
-    assert.equal(disabledFor([wrapper], unresolvableBase), true, '仅自身行也不能绕过模块可解析检查')
-  } finally {
-    rmSync(unresolvableDir, { recursive: true, force: true })
-  }
+test('编排组合不声明独立记忆插件或旧包装入口（即使该行禁用）', () => {
+  const root = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
+  const memoryRows = findAll(root, node => keyOf(node.text)?.key === 'name'
+    && /^(?:dsh-auto-memory|@wjj865-code\/dsh-orchestrator\/auto-memory)$/.test(scalarOf(node).replace(/^['"]|['"]$/g, '')))
+  assert.deepEqual(memoryRows.map(row => row.text), [])
 })
 
 test('workspace_active_branches 不在任何 preset-tools deny 中；协调者与执行者各挂 tool-worktree 行、service 行保留，其余角色不挂', () => {

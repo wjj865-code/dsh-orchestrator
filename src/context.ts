@@ -2,7 +2,7 @@
 // 宿主服务与事件面由各官方插件包的声明合并提供（只做类型导入，构建产物里没有这些 import）：
 //   tools / tools/result / tools/change、systemPrompt、sessionController、workspaceRegistry、
 //   permissionPresets、agents / agent/status / agent/assistant-stream、subagent/start / subagent/end、loader。
-// 类型以 DSH 0.3.0-rc.1 为基线；0.2.x 才有的成员（如 tools.view）在本文件补合并，
+// 类型以 DSH 0.4.0-rc.1 为基线；旧宿主的 tools.view 与 workspace.path 在这里兼容读取，
 // 跨版本可能缺失的能力仍由各模块运行时检查后 warn 降级。
 import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
@@ -49,6 +49,26 @@ export const workingDirectoryOf = (ctx: Context, agent: Agent | undefined): stri
   } catch {
     return undefined
   }
+}
+
+/**
+ * 工作区默认环境的主目录：0.4.0+ 从 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 读取；
+ * 0.2.x/0.3.x 旧宿主回退工作区记录上的 `path`。
+ */
+export const workspaceDirectoryOf = (
+  registry: Context['workspaceRegistry'],
+  workspace: Workspace,
+): string | undefined => {
+  if (registry.environments !== undefined) {
+    try {
+      const directory = registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+      return typeof directory === 'string' && directory !== '' ? directory : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const legacy = (workspace as Workspace & { path?: unknown }).path
+  return typeof legacy === 'string' && legacy.trim() !== '' ? legacy.trim() : undefined
 }
 
 /** 品牌化字符串 id 在运行时就是普通字符串；模型或本插件自造的 id 在这里收口成宿主类型（有效性仍由宿主校验）。 */

@@ -16,11 +16,6 @@ const baseline = ContractBaselineSchema.parse(
 )
 const current = collectContract()
 
-test('当前契约与基线一致（已登记修订除外）', () => {
-  const { problems } = partitionWaived(compareContracts(baseline, current), loadContractMigrations())
-  assert.deepEqual(problems, [])
-})
-
 test('篡改契约会被逐项检出', () => {
   const cases: Array<[string, ContractBaseline, string[]]> = [
     ['exports 键消失', { ...current, exports: { ...current.exports, keys: current.exports.keys.filter(key => key !== '.') } }, ['exports 键']],

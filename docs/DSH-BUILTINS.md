@@ -2,7 +2,7 @@
 
 面向本仓库开发者的速查：协调插件依赖的官方机制——预设（preset）、工具、subagent、会话（session）、worktree、事件/Hook、依赖与加载——都按「结论 + 最小签名 + 源码位置 + 坑」整理，免得每次重读官方源码。协调插件自身的端到端流程见 [ARCHITECTURE](ARCHITECTURE.md)，该不该写代码的判断标准见 [开发标准](DEVELOPMENT-STANDARDS.md)。
 
-**版本与取证**：运行中的 Desktop DSH 为 `0.3.0-rc.2`；仓库 `devDependencies` 类型钉 `0.3.0-rc.1`；`0.2.x` 差异单独标注。官方源码在 `DSH_INSTALL_DIR/node_modules/@deepseek-ai/<包>/src`（Desktop 在 `resources/app.asar/dsh/...` 内，用 read 工具读，原生 shell 不能直接列目录）。运行中契约以 `cordis_inspect` 为准：`Event.listEvents`（传 `event` 展开类型）、`Service.listService`（传 `service`）、`Tool.listTools`、`Config.listConfigs`。版本核对：devDeps 里存在的 `dsh-agent`、`dsh-api-session-controller`、`dsh-experimental-worktree`、`dsh-permission-presets`、`dsh-session`、`dsh-subagent`、`dsh-system-prompt`、`dsh-tools`、`dsh-working-directory`、`dsh-workspace` 在 `rc.1` 与运行中的 `rc.2` 源码仅两处非语义差异（一处注释链接、一个客户端文件）；其余包（`dsh-tool-subagent`、`dsh-agent-preset-registry`、`dsh-tool-session-control` 等）不在仓库 devDeps，行号仅对应 `rc.2`；`dsh-experimental-tool-worktree` 的 `rc.1` 与 `0.2.2-rc.5` 工具参数经 npm 发布包核对。
+**版本与取证**：仓库 DSH 类型基线为 `0.4.0-rc.1`；旧版契约差异见 [兼容性说明](compat.md)。旧版取证的源码行号仅用于定位，核对实际安装版的包源码（Desktop 在 `app.asar` 中，用读文件工具读取）及运行中的 `cordis_inspect`：`Runtime.getVersion`、`Event.listEvents`、`Service.listService`、`Tool.listTools`、`Config.listConfigs`。
 
 ## 核心流程
 
@@ -47,13 +47,13 @@ sequenceDiagram
 
 - Loader 行 `id`（惯例 `preset-<id>`）用于 profile patch 覆盖，与 `config.id` 不是一回事；本仓库是 `orch-assistant-preset` / `orch-assistant` 这类成对命名。
 - preset 的 `plugins` 挂载成一个独立 scope：里面的 `tool-*` 注册只对该 preset 的 agent 可见，Hook 也只作用于它们；预设 revision 急切加载、被同 preset 的 agent 共享（`agent-preset-registry/src/mount.ts:204`）。preset 内某行挂载失败只会把该 preset 记入 roster 的 `broken` 诊断，不会让声明行整体失败。已运行的 agent 保持原 composition；无进行中 turn 且尚未以已记录的 preset 开跑（`agentPresetSelectable !== 'started'`）的会话可切换 preset 并写 `agent-preset/selected`（从未记录 preset 的会话跑过 turn 仍可补记；`agent-preset-registry/src/session.ts`）。
-- 坑：`session.header.agentPreset` 只是**创建时**的值；空白会话被复用并切换 preset 时写的是 `agent-preset/selected` 事件，header 不变。当前 preset 以 `agentPreset` 投影或 `ctx.agentPresets.presetForSession(session)` 为准；不要用 header 做角色判定（助理普通复用已按 live `agents.get` + `presetForSession(agent.session)` 选回报模板，不读 header；本插件 `src/guards.ts` 的 `presetOf` 与看门狗目前仍读 header，属已知偏差）。
+- 坑：`session.header.agentPreset` 只是**创建时**的值；空白会话被复用并切换 preset 时写的是 `agent-preset/selected` 事件，header 不变。当前 preset 以 `agentPreset` 投影或 `ctx.agentPresets.presetForSession(session)` 为准；不要用 header 做角色判定（本插件主插件的编排角色入口已优先读有效投影，仅在服务或读取不可用时回退创建头；哨兵与助理普通复用读严格投影、不回退创建头，残余边界见 LIMITATIONS）。
 - 会话/子代理怎样选中 preset：`sessionController.create({ agentPreset })`；`subagent({ agent_preset })` 或 tool-subagent 的 `config.agentPreset` 默认；未选且未配默认时子代理继承父 agent 当时的 preset。
 - **工具可见性三层**：
   1. 挂载面：preset 里没挂的插件就不会有对应工具（协调者没挂 read/write/Shell，挂 `tool-worktree`；executor 也挂 `tool-worktree` 且 `tool-fs` 全开；只读三角色 `tool-fs` 仅 `read: true`）。
-  2. 继承与按 Agent 下发：根作用域注册的全局工具对所有 preset 可见（如 `orch_mode`、`workspace_active_branches`、`memory_*`；终端类与插件管理类是否在根注册取决于宿主版本与组合——当前 Desktop DSH 0.3.0-rc.2 的 Web 组合在根禁用 `tool-plugin-manager`，终端工具只由默认未加载的可选 bundle `dsh-experimental-terminal-bundle` 声明，不能从安装目录存在源码推定当前根注册）；`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 用 `AgentToolRegistry` 按 Agent 下发——根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）根及其后代子代理都可见，preset 的 `deny` 仍可遮掉（助理行就显式 deny 了 `team_task_*`）。`ask_user_question`、`present`、`schedule_*` 由各自 preset 的行挂载，只出现在挂了它的预设里。
-  3. 遮挡：`ctx.tools.restrict({ deny })` 在当前 preset scope 过滤该 preset 下 Agent 可见的**继承工具**——包括同一 preset 其它行注册的工具（Agent 的 scope 是 preset scope 的子 scope，preset 层 registrations 在 Agent 视图里算 inherited；`dsh-tools/src/index.ts:305-321`），但不影响由 agent-own scope include 直接注册的私有工具（如 dsh-cua 私有 PTC runtime 的 `cua_run_code`，五个受限助手预设仍可见它，预设 deny/restrict 遮不住）。`deny` 可点名尚未注册的工具（0.3.0 起一次 `restrict` 覆盖后续注册；0.2.x 需先读 `tools.view().restrictableNames` 再随 `tools/change` 增量补）；`allow` 只能列已继承的名字（不能列 preset 自己挂的工具名），且会隐藏未列出的工具；`allow: []` 合法，隐藏全部继承工具且不注册自有工具（`orch-sentinel` 的 `src/sentinel-surface.ts` 就用它，无需抄全平台工具名；不点名保留入口 `run_code` 所以 `restrict` 接受）。本仓库 `preset-tools.ts` 的静态预设只用 `deny` 遮挡（名单短、0.2.x 也能增量补）；实现里另保留 `allow`（兼容旧 profile 与探针）和 `keep`（仅声明与审计，当前没有预设配置它），名单收敛在 `cordis.patch.yml` 的两个 YAML 锚点：`&readOnlyDeny` 只给协调者（原完整遮罩，顺带遮掉同预设 `subagent-control` 的 `wait_agent`）；`&managedRootDeny` 给四个受管子代理共用，只遮根作用域外部工具（`exec_command`、`write_stdin`、`terminal_*`、`user_terminal_*`、`cua_run_code`、`wait_agent`、`working_directory`、`plugin_manager`），不遮自己挂的 `read`/Shell/`tool-worktree` 工具，也不含任何写文件工具名；名单里的 `cua_run_code` 只能遮根作用域继承的同名根工具，遮不住 dsh-cua 经 agent-own scope include 注册的私有工具。只读三角色写文件工具在挂载层关闭，executor 保留完整写文件和 worktree 能力。
-- PTC / native 根：`ctx.tools.setRoot()` 按调用 scope 登记工具根，`selectBaseRoot` 选最近根；`@deepseek-ai/dsh-tool-registry-native` 的 `apply` 只在挂载 scope 安装 `NativeToolRegistry`，`@deepseek-ai/dsh-tool-registry-ptc` 是只直接暴露 `run_code` 的 PTC 根（native 根注册表从 0.3.0-alpha.1 起才有；0.2.x 走旧 executor 机制）。本插件五个受限助手预设（assistant/coordinator/explorer/planner/verifier）及零工具哨兵各条件挂 native 根，启用条件改为探测 Loader 可观测的宿主 native 行（顶层宿主行 `@deepseek-ai/dsh-tool-registry-native`），避免依赖条件处模块解析；缺该宿主行时条件禁用、保留 0.2.x 降级。启用后，自身 scope 的最近 native 根隐藏原生 PTC `run_code`（默认 native 实测五受限预设与 executor 的 request/header 均无它）。executor 有意继承宿主根保持脚本执行能力；`run_code` 是平台保留的 PTC 程序入口，`restrict` 不能命名或 deny 它。Desktop 实测另有 dsh-cua 私有 PTC runtime 经 agent-own scope include 注册的 `cua_run_code`：它不是继承工具，`preset-tools` deny/restrict 遮不住，五个受限助手预设仍看得到其 schema 且实际大量调用；本插件在 `tools/execute` 最前层对六个受限预设直接拒绝 `run_code` 与 `cua_run_code`（`ORCH_PROGRAM_TOOL_DENIED`，受限预设不得调用程序执行工具；失败且不执行、无副作用），executor/非编排预设放行，这是 native 根之外的额外执行层防线，不改变可见工具面。只读三角色的平台 Shell 仍保留，被隐藏的只是原生 PTC 入口。
+  2. 继承与按 Agent 下发：根作用域注册的全局工具（如 `orch_mode`、`workspace_active_branches`）可被 preset 继承，仍受 preset 过滤。`memory_*`、`plugin_manager` 与终端工具是否注册取决于宿主实际组合，不能从安装目录存在源码推定工具可见。`team_task_*` 不是根作用域常驻工具，而是 `dsh-tool-agent-team` 在根会话 Team 模式开启时（本仓库 `agent-team` 行 `defaultEnabled: true`）按 Agent 下发给根和后代；助理行显式 deny。`ask_user_question`、`present`、`schedule_*` 由各自预设挂载。
+  3. 遮挡：`ctx.tools.restrict` 过滤从祖先作用域继承的工具。对 Agent 来说，预设挂载的工具也算继承；由 Agent 自身作用域直接注册的工具不受预设过滤。0.3.0 起 `deny` 可以预先点名，0.2.x 要读 `tools.view().restrictableNames` 并随 `tools/change` 增量补遮；`allow: []` 隐藏所有继承工具，是 `sentinel-surface` 的旧宿主兼容路径。`&readOnlyDeny` 给协调者，`&managedRootDeny` 给四个受管子代理；换一种名单不会让 `restrict` 过滤 Agent 自身注册。
+- **PTC / native 根**：`ctx.tools.setRoot()` 按 scope 登记并选最近根。`@deepseek-ai/dsh-tool-registry-ptc` 直接暴露 `run_code`，这个保留名不能用 `restrict` 点名。六受限预设用 Loader 可见的宿主 native 行决定是否挂自己的 native 根，以遮住原生 PTC；执行者继承宿主根。DSH `0.4.0-rc.1` 的 `@deepseek-ai/dsh-tool-registry-native/src/index.ts` 支持 `allow`，过滤根的 `get` 和 `getAll`，包括 Agent 自身注册。哨兵给 `allow: []`，其余五个受限预设不设空名单，仍可见 Desktop 由 agent-own scope 注册的 `cua_run_code`；它与原生 `run_code` 不同，由执行层守卫限制，详见[已知限制](LIMITATIONS.md#后检不是沙箱)。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
 - 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、按角色复用对应 deny 锚点（协调者 `&readOnlyDeny`；四个受管子代理 `&managedRootDeny`）、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。内部零工具哨兵是例外：不挂 `preset-tools`/工具插件，不进 `allowedAgentPresets`、助理白名单或 `MANAGED_PRESETS`，只由运行时 `startActivation` 调用。
 
@@ -65,16 +65,16 @@ sequenceDiagram
 
 执行流水线（`dsh-tools/README.md`、运行中事件契约）：
 
-`tools/pre-execute`（waterfall，可返回 `allow`/`deny`/`ask`/`cancel`，可异步；**不能改 `exec.arguments`**）→（`ask` 时经审批）→ `ctx.tools.guard(fn)`（同步、单调，返回原因字符串或 `{ reason, info? }` 即拒绝，后序无法翻案；抛错会变成该调用失败，应自行 try/catch 收敛）→ `tools/execute`（around dispatch，只能替换 signal）→ 工具本体 → `tools/post-execute`（可替换 content/value、block、附加上下文）→ `finalizeContent` → `tools/result`（emit；冻结的最终结果，只读观察）。
+`tools/pre-execute`（waterfall，可返回 `allow`/`deny`/`ask`/`cancel`，可异步；**不能改 `exec.arguments`**）→（`ask` 时经审批）→ `ctx.tools.guard(fn)`（同步、单调，返回原因字符串或 `{ reason, info? }` 即拒绝，后序无法翻案；抛错会变成该调用失败，应自行 try/catch 收敛）→ `tools/execute`（around dispatch，只能替换 signal）→ 工具本体 → `tools/post-execute`（可替换 content/value、block、附加上下文）→ `finalizeContent` → `tools/result`（emit；冻结的最终结果，只读观察）。`tools/execute` wrapper 可**不调用 `next()`** 直接返回自造结果短路：成功 `{isError:false,value}` 仍按该工具 output schema 校验并重新 render（不合约定会报错），失败 `{isError:true,error:{message,info?},content}` 保留错误结构；`pre-execute`/`guard` 的拒绝或 post-execute 改写都在工具本体之后，不能替代在宿主本地提问前截获。
 
 | 想做什么 | 用哪个 | 说明 |
 |---|---|---|
-| 按角色隐藏工具 | 预设挂载面 + `ctx.tools.restrict({ deny })` | 预设 scope 内调用，过滤该 preset 下 Agent 的全部可见工具（含同预设其它行注册的）；返回 disposer；不要用 allow 抄全平台工具名 |
+| 按角色隐藏工具 | 预设挂载面 + `ctx.tools.restrict({ deny })` | 过滤继承工具（含同预设其它行注册的），不覆盖 Agent 自身注册；返回 disposer。要隐藏哨兵的全部工具，用支持 `allow` 的 native 根 |
 | 同步、单调的前置拒绝 | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件现在不用它（写域改为执行后后检） |
 | 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；不适合做本插件的同步硬拦 |
 | 只观察最终结果 | `tools/result` | emit 只读，不能阻断；本插件已不订阅（证据/失效在 `tools/execute` 后自行提交） |
 | 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
-| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`） |
+| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`），提问转发在写域守卫之前安装并对 `ask_user_question` 按名短路（`src/question-forward.ts`） |
 | 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算整份 runtime context；宿主只在首次非空或整份快照相对上次保留值变化时追加一条 runtime-context 用户消息，整份内容不变不重复发送；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
@@ -124,12 +124,18 @@ sequenceDiagram
 本插件助理路径：`create({ workspaceId, agentPreset })` → `ctx.get('permissionPresets')?.setPreset({ sessionId, preset: 'danger-full-access' })` → `rename`（可选）→ `prompt(...)`。创建失败与投递失败分开报告；`reuse_session_id` 只 `prompt`、不改权限。主管道只写 `sessionController`；`ctx.get('agents')` 是官方只读运行态：`agents.list()` 按登记顺序返回全部 live Agent（含 idle），`agents.get(id)` 返回 live Agent 或 `undefined`（冷会话）。本插件派发并发只同步读这两个方法与 `Agent.status`、`session.header.origin`：除当前 caller 外所有 `running` 且 `origin !== 'subagent'` 的 live 会话计入，idle 与子代理不计；不订阅 `agent/status`、不镜像 running 集合、不把账本当运行态。缺 `agents`、缺/坏 `list`/`get`、调用抛错或返回畸形时 fail-closed，拒绝新建与唤醒空闲/冷复用，不退回无限制；该能力读取失败不改变现有其他路径的 warn 降级策略。普通复用另在准入成功后、唯一 `prompt` 前只读同一代理 `agents.get(id)` 与可选的 `agentPresets.presetForSession(agent.session)`，仅用于尾部回报模板与 explorer 原生回传段的渲染：不读 `session.header.agentPreset`、不冷恢复、不 warn，目标非 live 或服务/方法缺失、抛错、返回非字符串/空值均按未知降级〈通用回报〉且仍投递一次；`agents` 整体缺失或 `get` 恒抛错时仍先被上面的并发准入 fail-closed 拒绝（零投递），两者是不同阶段的边界，不能把后者写成「已投递通用回报」。
 
 - 原始日志读取：`ctx.sessionQuery.readSession(sessionId)` 返回 `{ session, inheritedEventCount, events }`，事件为 `{ seq, time, type, data }`；`user/message` 的 `data` 即 UserMessage（`source.kind` 在顶层），`assistant/message` 在 `data.message.content`，工具调用/结果在 `data.name`/`data.arguments`/`data.message.isError`。本插件哨兵与进度心跳只读来源/目标原始事件，不写日志；读不到时 warn 一次并跳过本轮，缺 `sessionQuery.readSession` 时哨兵与心跳都降级跳过。
-- 直接 `followup`：看门狗、哨兵、心跳与可选源提示在目标精确 live 时向 `agent.followup(userMessage)` 入箱一条只读用户消息（`source.kind` 分别为 `orchestrator-watchdog` / `orchestrator-sentinel` / `orchestrator-progress`，后两者 `form: 'notice'`）；只是入箱，不代表模型已经读或执行，也不取消、不阻塞、不改任务状态。缺少 `agents.get`/`agentPresets.presetForSession` 或目标 not live/inactive 时心跳与哨兵降级跳过；可选源提示只对精确 live 源会话入箱，失败不回滚已成功的协调者催办。
+- 直接 `followup`：看门狗、哨兵与心跳在目标精确 live 时向 `agent.followup(userMessage)` 入箱一条只读用户消息（`source.kind` 分别为 `orchestrator-watchdog` / `orchestrator-sentinel` / `orchestrator-progress`，后两者 `form: 'notice'`）；只是入箱，不代表模型已经读或执行，也不取消、不阻塞、不改任务状态。缺少 `agents.get`/`agentPresets.presetForSession` 或目标 not live/inactive 时心跳与哨兵降级跳过。心跳与哨兵都只提醒协调者，不向源主会话另发知情提示，也不生成完整报告文件。
 
-- `ctx.workspaceRegistry`（`@deepseek-ai/dsh-workspace`）：`list(): Workspace[]`（`{ id, title, path }`）、`resolveByPath(path)`、`create(path, title?)`。`assistant_list_workspaces` 来自 `list()`；指挥舱来自 `resolveByPath` / `create`。
+- `ctx.workspaceRegistry`（`@deepseek-ai/dsh-workspace`）：`list()` 返回宿主 `Workspace`。DSH `0.4.0-rc.1` 通过 `registry.environments.mainDirectory(workspace.defaultEnvironmentId)` 取主目录，旧宿主读 `Workspace.path`；助理对外返回的 `{ id, title, path }` 不变。指挥舱仍用 `resolveByPath(path)` / `create(path, title?)`。
 - `ctx.get('permissionPresets').setPreset({ sessionId, preset })` → `{ currentValue }`；本插件用 `danger-full-access`。只对 live session 生效，未知 preset/非 live 报 `gateway/bad-request`；不在 `inject` 里，缺失只 warn/降级。
 - 跨会话消息 `session_send_message({ session_id, message }) → { message_id }`（`dsh-tool-session-control`，仅 Web 组合）：投递为 `agent-message`（relay）来源的 steering user 消息，文本前缀 `Session <caller session id> sent a message: `；运行中在下一步边界读取，空闲的会开启回合，冷会话先恢复；子代理不作为目标；只确认入箱，不是回复或完成。本插件协调者/探索者/执行者用它向助理回报。
 - 常用事件：`session/created`（emit）、`session/event`（每次 durable append 后 emit）、`session/flush`（parallel，等落盘）、`api-session/added|removed|status|activity|error`（列表/活动，emit）、`agent-preset/selected`（emit，`(sessionId, agentPreset)`，空白会话切换时也触发）。本插件只靠上面的服务方法路由，不订阅这些事件。
+
+### 提问与回答回流（宿主无跨会话回填）
+
+- `ctx.userQuestions.ask`（`dsh-tool-ask-user` legacy 本体）在 `user-questions/request` waterfall **之前**先校验 live root，并对 `origin==='subagent'` 抛 `DELEGATED_CALLER`；服务层 answerer Hook（dsh-im 以 `{global:true,prepend:true}` 把 IM 与 `next()` 竞速）只能看到根会话，到不了子代理。`userQuestions.answer(agent, callId, …)` 只接受本 root 的 timed pending（`continued`），不能结算另一个会话阻塞中的原调用；dsh-im 的自有 correlation id + pending + 强校验答案可借鉴，但不能直接复用为跨会话回填。证据：`.dsh-orch/reports/explorer-host-ask-user.md`（宿主 0.3.0-rc.2 源码只读解包；不入库）。
+- 子会话提问要真正回流，只能在 `tools/execute` 最外层自持挂起 Promise，并把问题投给源助理：`agents.get(id)` 只返回 live Agent；`sessionController.resolveAgent(id)` 可冷恢复普通根会话并返回 `{agent}` 或 `{error}`（`origin:'subagent'` 拒绝 resume）。直接 `agent.steer(message)` 可传自定义 `source:{kind,form:'notice',summary}`（`Agent.steer` idle 开一轮、running 在下一边界读；`followup` 另起一轮），而 `sessionController.prompt` 的 source 固定为 `user`；因此先 live/`resolveAgent` + `steer`，仅 resolve 不可用或报错才退回 `prompt(mode:'steer')`。`steer`/`followup` 只代表入箱，不代表模型已读或回答。宿主 Remote `prompt` 只在入口 `signal.throwIfAborted()` 后转 commands、准入中的 await 不再复查 signal，所以插件只能在超时/取消时中止自己的投递信号并在 `steer` 前复查，跨过入口后的消息无法撤回。`parentSession` 仅当 `origin:'subagent'` 表示委派，`side`/`rewind` 不继承归属。宿主 Web `QuestionComposer.submittedAnswer`/`recordedOptionLabel` 的提交语义是回传校验依据：选项 label 的 `(Recommended)`/`(推荐)` 后缀会剥离为提交值（若剥离值与另一选项精确 label 冲突则保留原 label）；单选 `custom` 覆盖 `selected`（提交 `selected:[]`），多选 `custom` 可与 `selected` 并存；`custom` 去首尾空白，空白即省略；`selected:[]` 且无 `custom` 表示跳过。
+- `skill-filesystem` 只提供技能发现/读取面（`customSkillDirs` 可省，默认用户/项目目录），`tool-skill` 只注册按名加载正文的 `skill`；两者都不注册文件工具。`tool-fs` 即使 `write:false` 也会注册 `read`（及可能的 `read_image`），配置没有“仅技能目录”路径白名单；`skill` 返回的 `resourceBase` 只是位置，读附件需要额外的 `read` 能力，主助理默认不挂。
 
 ## Worktree：服务、工具与目录语义
 
@@ -160,11 +166,11 @@ sequenceDiagram
 | `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 越界/后检不可用 `block` 成 `isError`（`src/guards.ts`） |
 | `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 本插件已不订阅 |
 | `tools/change` | emit | 无载荷 | 否 | 工具注册/遮挡变化；0.2.x `preset-tools` 增量补 deny |
-| `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳仅内存记录活跃直接子代理（排除哨兵） |
-| `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档（不再写 `lastSubagentEndAt`）；哨兵/心跳清内存运行迹象，不写任务状态 |
+| `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳不订阅、不记录运行迹象 |
+| `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档（不再写 `lastSubagentEndAt`）；哨兵/心跳不订阅、不写任务状态 |
 | `subagent/provider-added` / `-removed` | emit | `SubagentProvider` / `name` | `provider-added` 同步抛错会使 provider 注册失败并回滚；`-removed` 否 | tool-subagent 随 provider 注册/卸载工具 |
 | `agent/created` | serial | `{ agent, source, signal? }` | 可 await | per-agent 初始化（在 `agent.ctx` 注册行为，建议按 practices 包装 effect） |
-| `agent/status` | emit | `{ agent, status: 'idle' \| 'running' }` | 否 | 只观察；不要轮询。哨兵/心跳仅用它维护内存运行迹象，不进判定、不落盘；派发并发不订阅该事件，每次派发同步读 `agents.list/get` |
+| `agent/status` | emit | `{ agent, status: 'idle' \| 'running' }` | 否 | 只观察；不要轮询。派发并发不订阅该事件，每次派发同步读 `agents.list/get`；哨兵/心跳不订阅 |
 | `agent/turn-stopping` | serial | `{ agent, turn, signal }` | 可 await，但不能否决收尾；要继续须 `agent.steer()`（抛错会走错误路径） | 回合收尾前检查/补通知 |
 | `agent/pre-step` | waterfall | `({ agent, messages, turn, step, signal, modelSelection }, next) → PreStepDecision` | 可拒绝；可改步进消息 | `next()` 已含 runtime context（工作目录/时间等），改写请基于 `await next()` 的结果展开保留字段；`next()` 只能调一次 |
 | `agent/assistant-stream` | emit | `{ agent, frame }` | 否 | 流式 UI/进度，不做持久状态 |
@@ -174,7 +180,7 @@ sequenceDiagram
 | `worktree/cleanup` | emit | `{ sessionId, path, cleanup }` | 否 | 观察归档清理；无 start/enter 事件 |
 | `workspace/session-activity` / `session-archived` / `session-stop` / `session-unarchiving` | waterfall / parallel | `SessionActivityRequest` | 可协作停止/跟随 | 归档生命周期；worktree 清理由它驱动 |
 | `system-prompt/assemble` | waterfall | `(assembly, context, next)` | 可整份替换 | 不要用来改工具或加文本；用 `systemPrompt.context`/`section` |
-| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 5 键（看门狗/派发并发热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 14 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
+| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 5 键（看门狗/派发并发热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 13 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
 
 > 事件模式：`emit` 只通知；`serial` 依次 await；`parallel` 并行 await；`waterfall` 可拦截/改写，不拥有决定时必须 `return next()`。完整列表以 `cordis_inspect` 的 `Event.listEvents` 为准。`tools/pre-execute` 不能改 `exec.arguments`；`tools.guard` 不能异步；没有 subagent 专属的可否决开始事件（`subagent/start` 只读），但 `agent/created`（含子代理创建）抛错可让创建失败；worktree 没有开始/进入事件。
 > serial 事件要谨慎：`agent/created` 抛错会让 Agent 创建失败，`agent/turn-stopping` / `agent/created` 返回非空值会跳过后续监听器；`tools/change` 监听器抛错会回滚触发它的注册/限制；`session/created` 的同步抛错可 veto 创建（异步拒绝不行），且此时 Agent 尚未注册、不能 append。订阅者不要做无界或阻塞的工作。
@@ -183,24 +189,21 @@ sequenceDiagram
 
 **组合模型**（dsh-doc `references/composition-reference.md`、`dsh-agent-preset` README、本仓库 `cordis.patch.yml`）：
 
-- bundle = npm 包 + `package.json` 的 `dsh.bundle.patch`；安装时包的 `dependencies` 一起进 profile（`dsh-auto-memory` 就是这样随本包安装的）；DSH 安装自带的官方包由安装目录提供，**不要**写进 dependencies；需要单独安装的官方 bundle 由其安装流程写入 profile；第三方/自有依赖写进 dependencies 随包安装。
+- bundle = npm 包 + `package.json` 的 `dsh.bundle.patch`；安装时包的 `dependencies` 一起进 profile。DSH 自带的官方包由安装目录提供，**不要**写进 dependencies；独立安装的 bundle 由自己的安装流程写入 profile。
 - `cordis.patch.yml` 是组合层：`insert: [rows]` 追加行；带 `id` 的 patch 覆盖已有行的字段，**`config` 整体替换、不深合并**；`name: cordis:group` + `group: true` 把多行收成一个可整体装卸的组（`dsh-orchestrator-bundle`）。`disabled` 接受布尔、null 或 `!!js` 表达式，**每次挂载决策都在 Loader 上下文求值**；在 `config` 里的 `!!js` 是在该行注入激活后针对插件 ctx 求值。YAML 单引号内单引号写两遍（`''`）。
 - 共享宿主服务（`tools` / `agents` / `subagents` / `systemPrompt` / `worktrees` / `agentTeams`）只放根作用域、**不加 `isolate`**；`isolate` 只用于预设内需要私有实例的 service（如 compaction 组的 `compaction`、`toolResultPruner`）。Cordis 不允许同名 service 重复注册：`reflect.provide` 抛错使该行 fiber 失败（不覆盖旧实现；rc.2 里激活失败只把安装标为 failed，不回滚已写入的 profile 文件——只有 pnpm 阶段失败才恢复文件）；预设内插件若把 service 泄漏到根 realm，挂载审计会报 `Preset services require isolate realms`（`agent-preset-registry/src/mount.ts:204-213`）。
-- 硬依赖写进 `inject`：缺服务时该行保持不激活（不抛错，工具/能力直接缺失）；跨版本或增强能力用 `ctx.get('agents' | 'workingDirectory' | 'permissionPresets' | 'workspaceRegistry')` 运行时取，缺失或失败按模块降级（`workspace_active_branches` 按 id 调用缺 registry 时返回可读错误）；`loader` 则 duck-type 读 `ctx.loader?.entries?.()` 并用 try/catch 收敛（失败回退 `createRequire`），不算 `ctx.get` 服务。官方 `practices.md` 也建议：可选服务放 `inject` 或 `ctx.inject([...], fn)` 让插件在缺它时保持非激活，而不是抛错。
+- 硬依赖写进 `inject`：缺服务时该行保持不激活；跨版本或增强能力用 `ctx.get`，缺失或失败按模块降级（`workspace_active_branches` 按 id 调用缺 `workspaceRegistry` 时返回可读错误）。Loader 组合期使用 `ctx.loader.entries()`，不是通过 `ctx.get` 读取服务。
 
-**用户已装 / 未装时怎么补齐**（本仓库两个现实样例）：
+**worktree 服务补位**：
 
 | 依赖 | 形态 | 用户没装 / 没挂 | 用户已经装了 / 挂了 | 本仓库写法 |
 |---|---|---|---|---|
 | `@deepseek-ai/dsh-experimental-worktree` | 提供 Cordis service `worktrees` 的根插件 | 本插件 `orch-worktree-service` 行启用，提供 service | 跳过本行，用宿主已有的 service | `disabled: !!js 'ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-experimental-worktree'' && entry.options.id !== ''orch-worktree-service'')'` |
-| `dsh-auto-memory` | 普通模块插件，**没有** Cordis service | 由本包 `dependencies` 装进 profile，本插件 `orch-auto-memory` 行加载薄包装入口 `@wjj865-code/dsh-orchestrator/auto-memory`，经它调用上游 `apply`；任一记忆工具与本行激活时已注册的同名全局工具冲突时，回滚本次已注册工具并跳过整个插件 | 不再挂第二行（上游 `dsh-auto-memory` 行已存在时本插件行让位） | `disabled: !!js '已有同 name 且 id 不是本行 || createRequire(baseUrl).resolve("dsh-auto-memory") 抛错'`（示意，原文见 `cordis.patch.yml`） |
 
-- **为什么用 `ctx.loader.entries()` 而不是 `ctx.get('worktrees')`**：同一 group 的行 `Promise.all` 并发激活，判断时服务可能还没注册完；`loader.entries()` 在组合阶段就能看到同树内已创建的 entry（含 group 子行，也含 disabled/失败行；同一 group 里排在当前行之后、或更晚创建的嵌套组里的宿主行不一定可见）——Desktop 的 forge bundle 排在 orchestrator 之前，所以能看见它的 `worktree` 行（`cordis.patch.yml:26-33` 注释；运行态实测 `include:worktree` 活跃、`include:orch-worktree-service` inactive）。对没有 service 的 `dsh-auto-memory` 更是只能用「已有行 + 模块可解析」判断：Loader 表达式里用 `process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-auto-memory')`，`baseUrl` 是 profile 目录的 file URL，能解析到本包 dependencies。
-- **`disabled` 表达式的边界**：它拿到的是 Loader 级 `ctx`，只能用 `ctx.loader`、`baseUrl`、`process` 等 Loader 可见项，**不能**写 `ctx.tools` / `ctx.worktrees` 这类注入后的服务；表达式抛错会被记为 entry 失败（`disabled expression failed`），不是 disabled，所以应自带 try/catch（本仓库 auto-memory 行假定 `ctx.loader` 存在且模块解析项自带 try/catch；native 根行改为探测 Loader 可观测的宿主 native 行——顶层宿主行 `@deepseek-ai/dsh-tool-registry-native`，避免依赖条件处模块解析，缺该行或探测异常时条件禁用、保留 0.2.x 降级）。`Entry.disabled` 每次访问都重新求值：行激活后若条件翻为 `true`，会 dispose 已有 fiber（停掉服务）——所以条件行依赖的行顺序与值要稳定，调整 bundle 顺序或宿主行所在的嵌套组后，必须用 `Config.listConfigs` 复验 active/inactive。`disabled: true` 的行仍在 `entries()` 里、不导入不激活。判据是「存在同名宿主行就让位」：若宿主行本身 disabled 或导入失败，本插件也会跳过，最终没有 worktree 服务（协调者与执行者预设的 `tool-worktree` 行都会 pending、`enter_worktree` 不出现，属可接受取舍——存在即让位）。
-- **运行期再确认**：`src/auto-memory.ts` 的 `autoMemoryLoaded(ctx)` 先 duck-type 读 `ctx.loader?.entries?.()` 找 name（`dsh-auto-memory` 或本包包装入口 `@wjj865-code/dsh-orchestrator/auto-memory` 都算已加载）；拿不到时回退 `createRequire(import.meta.url).resolve('dsh-auto-memory')`；任何异常都算未加载。未加载时只在状态卡附一行提示并 `warn`，插件照常加载（记忆工具由上游 `dsh-auto-memory` 注册，经本包薄包装入口加载；本插件不实现记忆）。上游工具同名冲突时整个 `orch-auto-memory` 插件中止，零工具/零面板路由/零监听，`warn` 点名冲突工具；`dsh-auto-memory` 仍在 `dependencies` 中，宿主已有行时本插件补位行 disabled。
-- **本机 Desktop 实测（2026-12-15）**：`include:worktree` 活跃、`include:orch-worktree-service` inactive（forge bundle 先提供 service）；`include:orch-auto-memory` 活跃、没有其它 `dsh-auto-memory` 行。
+- **为什么用 `ctx.loader.entries()` 而非 `ctx.get('worktrees')`**：同 group 的行并发激活，服务可能尚未注册；Loader 组合期能看到已创建的 entry（含 group 子行及 disabled/失败行），但不保证更晚的行或嵌套组已创建。存在同名宿主行即让位；若宿主行本身禁用或失败，补位行也不会兜底，`tool-worktree` 会 pending。
+- **`disabled` 表达式的边界**：使用 Loader 可见的 `ctx.loader`、`baseUrl`、`process`，不能使用注入后的 `ctx.tools` / `ctx.worktrees`。抛错记为 `disabled expression failed`，不是 disabled；native 根探测宿主原生行，缺失或探测失败则禁用。`Entry.disabled` 重新求值为 true 可销毁已激活的 fiber；修改 bundle 顺序后用 `Config.listConfigs` 核对 active/inactive。
 - **工具行与 service 行的分工**：`dsh-experimental-tool-worktree` 挂在协调者与执行者预设行，`inject: ['tools', 'worktrees']`；它依赖根作用域 `worktrees` service（本插件补位或宿主提供）。service 缺失时该 preset 行会 pending（`waiting for worktrees`），`enter_worktree` 不出现——这是配置错误或依赖缺失，不是运行时降级；插件其余部分仍加载。
-- **排障与验证边界**：看 Plugins 页该行的 `enabled` / `fiberPhase`，或 `cordis_inspect` 的 `Config.listConfigs`；`pnpm run probe` 覆盖真机装载/卸载、7 个预设（含零工具 `orch-sentinel` 空工具表与白名单排除）、独立哨兵行 `orch-sentinel-runtime` 激活与 `settings.describe` 的表单归属（`checks.sentinelRuntime`/`checks.settingsForms`）、`workspace_active_branches` 六个非哨兵预设可见与真机调用、窄 deny 与执行后写域后检 E2E；`test/platform/cordis-patch-yaml.test.ts` 锁 preset 挂载、deny 名单/锚点复用与依赖行条件；`test/kernel/index.test.ts` 覆盖根服务缺失时的 warn 降级，`test/kernel/sentinel-plugin.test.ts` 用真实 Cordis Loader 覆盖独立入口、volatile 热更新启停、旧配置兼容/迁移/失败韧性；`test/kernel/auto-memory-degrade.test.ts` 用真实 Cordis + `ToolsService` 与真实上游覆盖同名冲突整插件跳过与回滚、正常路径与卸载清理。**已知边界**：两处 `!!js` 条件目前只有 `cordis-patch-yaml` 的结构/正则断言与运行态实测，单测与 probe 并不直接求值「宿主已装」分支（probe 走未装时由本插件补位的正常路径，不制造工具冲突）；改条件行或升级宿主后，用 `Config.listConfigs` 确认实际 active/inactive，并补相应测试。新增依赖行时补对应断言，并在文档里登记。
+- **排障与验证边界**：看插件页 `enabled` / `fiberPhase` 或 `cordis_inspect` 的 `Config.listConfigs`。真机覆盖和隔离条件见 [testing](testing.md)；`test/platform/cordis-patch-yaml.test.ts` 核对预设挂载及 deny 约定，`test/kernel/index.test.ts` 覆盖根服务缺失，`test/kernel/sentinel-plugin.test.ts` 覆盖独立哨兵入口、热更新与旧配置兼容。新增依赖行时补对应断言并在本文登记。
 
 ## 常用内置插件速查
 
@@ -215,16 +218,15 @@ sequenceDiagram
 | `@deepseek-ai/dsh-tool-bash` / `dsh-tool-pwsh` | Shell | 按平台 `disabled` 二选一（Windows 只有 pwsh） |
 | `@deepseek-ai/dsh-tool-jobs` / `dsh-tool-todo` | 后台任务 `jobs`（本插件不挂）/ 待办 `todo`（仅执行者） | `todo.allowParallelInProgress: true`；受管子代理 Shell 后台与 `promoteOnTimeout` 关闭 |
 | `@deepseek-ai/dsh-tool-web` | `web_search` / `web_fetch` | `fetch: true`、`searchTimeoutMs: 60000` |
-| `@deepseek-ai/dsh-skill-filesystem` + `dsh-tool-skill` | 技能目录与 `skill` 工具 | `customSkillDirs` 指向包内 `skills/<group>`；目录只露名称/描述，正文按需加载 |
+| `@deepseek-ai/dsh-skill-filesystem` + `dsh-tool-skill` | 技能目录与 `skill` 工具 | `customSkillDirs` 指向包内 `skills/<group>`；助理不传，使用默认用户/项目目录；目录只露名称/描述，正文按需加载 |
 | `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | 见「会话创建与投递」 |
 | `@deepseek-ai/dsh-subagent` + `dsh-subagent-spawn-in-process` + `dsh-tool-subagent` + `dsh-tool-subagent-control` | 子代理运行、派生与树内协作 | `provider: spawn`、`agentPreset`、`allowedAgentPresets`、`interrupt: true`；工具 `subagent` / `list_agents` / `send_message` / `interrupt_agent` / `wait_agent` |
-| `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | 决策询问，控制选项数；本插件协调者/助理用 |
+| `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | 决策询问；本插件五个编排角色均挂，仅主会话助理派发链的调用被转发到源助理，其余走宿主原生 |
 | `@deepseek-ai/dsh-tool-present` | `present` 交付文件 | 协调者/执行者用 |
 | `@deepseek-ai/dsh-tool-schedule` | `schedule_*` | 协调者用 |
 | `@deepseek-ai/dsh-agent-team` + `dsh-tool-agent-team` | 官方 Team 任务板 `team_task_*` | 顶层行 `id: agent-team`（`defaultEnabled: true`、`maxTasks: 256`）；工具由 `dsh-tool-agent-team` 注册；任务图唯一真源 |
 | `@deepseek-ai/dsh-experimental-worktree` + `dsh-experimental-tool-worktree` | worktree 服务与 `enter_worktree` / `exit_worktree` | 根行 `directory: .agents/worktrees`、`namePrefix: orch-`、`retainOnArchive: false`；工具挂在协调者与执行者预设（其余角色不挂）；协调者任务消息最前（`isolation`/兜底）要求其先调用 `enter_worktree` 一次，常规执行者继承 W 无需再进入；直派执行者可用 isolation 要求其自行进入/切换 |
 | `@deepseek-ai/dsh-compaction-basic` + `dsh-command-compact` + `dsh-compaction-tool-result-pruner` | 压缩组 | 预设内 `cordis:group` + `isolate: { compaction: true, toolResultPruner: true }`；`thresholdChars: 8192`、`headChars: 4096`、`tailChars: 1024` |
-| `dsh-auto-memory` | 跨会话记忆（`memory_*` 工具） | 随包依赖；本包薄包装入口补位调用上游 `apply`，只探测是否加载并在状态卡提示；任一记忆工具同名被其他插件占用时回滚已注册工具并跳过整个插件安装（不注册任何记忆工具/面板接口），`warn` 点名冲突工具（#36） |
 
 ## 源码索引
 
@@ -233,6 +235,6 @@ sequenceDiagram
 - 子代理：`dsh-tool-subagent/src/{index,preset-selection}.ts`、`dsh-subagent/src/{manager,child-agent}.ts`、`dsh-subagent-spawn-in-process/src/index.ts`、`dsh-tool-subagent-control/README.md`
 - 会话：`dsh-api-session-controller/src/{index,commands,types}.ts`、`dsh-tool-session-control/README.md`、`dsh-workspace` 的 `workspaceRegistry`
 - 目录：`dsh-working-directory/src/index.ts`、`dsh-experimental-worktree/src/{index,types,archive}.ts`、`dsh-experimental-tool-worktree/src/index.ts`
-- 加载：`@deepseek-ai/cordis-plugin-loader`、`dsh-app-boot`、dsh-doc `references/composition-reference.md` / `plugin-development.md` / `practices.md`；本仓库 `cordis.patch.yml`、`preset-tools.ts`、`src/auto-memory.ts`
+- 加载：`@deepseek-ai/cordis-plugin-loader`、`dsh-app-boot`、dsh-doc `references/composition-reference.md` / `plugin-development.md` / `practices.md`；本仓库 `cordis.patch.yml`、`preset-tools.ts`
 
 > 更新约定：升级 DSH 版本或新增官方 Hook 依赖时同步本文，并用 `cordis_inspect` 复核事件/签名；文档门禁 `pnpm run check:docs` 与 `pnpm run check:docrefs` 必须通过。

@@ -52,7 +52,8 @@ flowchart TD
 | 工具的返回值、拒绝操作时的具体文案 | 内部函数名、中间变量、调用顺序 |
 | 状态文件的内容、多次验证后哪些结果仍然有效 | 模块如何拆分、源码采用哪种写法 |
 
-**判断方法**：如果只是改了函数名、拆分模块或提取公共逻辑，原来的测试应该仍能通过。否则，先检查测试是否依赖了实现细节。
+**判断方法**：如果只是改了函数名、拆分模块或提取公共逻辑，原来的测试应该仍能通过。否则，先检查测试是否依赖了实现细节。**接缝先行**：需要大段 fixture/mock 才能测时，先停，优先复用真实宿主服务；确需隔离时找真实调用方需要的接口、注入点或纯函数边界，让实现和测试都变轻，再继续实现/修复；不新增 test-only 导出、开关或反向依赖，不在测试里重实现平台语义。
+**新增测试前先回答**：现有 owner 用例是否已覆盖该契约？这次漏掉的是哪条真实失败？优先扩已有用例，只补这一条；新增函数/纯重构不单独要测试，重复证明、自证 mock、test-only seam 或测试内重实现平台语义都不收。
 
 ### 一个用例，只验证一个场景
 
@@ -74,8 +75,8 @@ flowchart TD
 
 测试命令、通过条件和真机验证步骤统一以[测试指南](docs/testing.md)为准。
 
-- [ ] 新增或修改行为时，先写一个能复现问题的失败用例，再改实现。
+- [ ] 新增或修改行为时，先确认现有覆盖漏掉的真实失败，再写一条会红的用例；新增函数或纯重构本身不新增测试。
 - [ ] 缺少事件服务 `on`、`systemPrompt` 或宿主 `tools.register` 时，只验证不崩溃且明确说明降级，不模拟成功。
-- [ ] 重构时只解除测试对实现细节的依赖，不删除行为断言、不放宽错误文案要求、不跳过用例。
+- [ ] 重构时只解除测试对实现细节与措辞的依赖，不删除仍独立的行为契约或安全不变量；重复证明、实现锁与措辞锁按审计证据清理，不放宽关键错误/安全文案，不跳过用例。
 - [ ] 不新增 `test.skip`、`test.only` 或 TODO 占位；报告中列出未覆盖的路径。
-- [ ] 每个阶段结束时运行全量 `pnpm test`，其中 `pretest` 依次运行 typecheck、构建与 client 语法检查、check:metrics、check:boundaries、check:contracts、check:docs、check:docrefs；`check:version` 不在 pretest 内，由 `pnpm run check:version` 或 `prepublishOnly` 单独覆盖。
+- [ ] 改动所属 owner 定向验证；提交/交接前运行全量 `pnpm test`，其中 `pretest` 依次运行 typecheck、构建与 client 语法检查、check:metrics、check:boundaries、check:contracts、check:docs、check:docrefs；`check:version` 不在 pretest 内，由 `pnpm run check:version` 或 `prepublishOnly` 单独覆盖。

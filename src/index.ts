@@ -2,7 +2,6 @@
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { autoMemoryLoaded } from './auto-memory.ts'
 import type { Context, HostTool, HostToolOutput } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
 import { bindDispatchLimit, DEFAULT_MAX_ACTIVE_TASK_SESSIONS } from './dispatch-limit.ts'
@@ -11,6 +10,7 @@ import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, evidenceGate, isManagedPreset, presetOf,
 } from './guards.ts'
 import { registerPrompt } from './prompt.ts'
+import { installQuestionForward } from './question-forward.ts'
 import {
   defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
 } from './state.ts'
@@ -106,7 +106,7 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       if (!parsed.success) {
         return `orch_mode 参数非法：${parsed.error.issues.map(issue => `${issue.path.join('.') || 'args'}: ${issue.message}`).join('；')}`
       }
-      const args: ToolArgs = parsed.data, preset = presetOf(exec?.agent)
+      const args: ToolArgs = parsed.data, preset = presetOf(ctx, exec?.agent)
       if (preset !== COORDINATOR_PRESET) {
         if (args.action === 'status' && isManagedPreset(preset)) {
           return managedStatusOf(ctx, readStateAt(target.path), preset, exec?.agent)
@@ -171,13 +171,11 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，写域后检未注册（受管子代理的工具调用不会被拦截）')
   } else {
+    // 提问转发必须在写域守卫之前安装，命中时直接短路，不取受管根锁、不做 Git 快照。
+    installQuestionForward(ctx)
     createWriteGuard(ctx, { protectDefaultBranch: () => getConfig().protectDefaultBranch })
   }
-  const memoryMissing = !autoMemoryLoaded(ctx)
-  if (memoryMissing) {
-    warn('orchestrator: dsh-auto-memory 未加载，记忆能力未启用；安装：dsh plugin --profile <profile> add dsh-auto-memory')
-  }
-  registerPrompt(ctx, memoryMissing)
+  registerPrompt(ctx)
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
   } else {

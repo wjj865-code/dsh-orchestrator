@@ -12,7 +12,7 @@ import {
 } from '../../client/src/coordinator-status/constants.ts'
 import { formatRelativeTime, isLatestTurn, selectCoordinatorChips } from '../../client/src/coordinator-status/selector.ts'
 import type {
-  CoordinatorSources, SessionProjectionSnapshotLike, SessionRowLike, SessionStatusLike,
+  CoordinatorChip, CoordinatorSources, SessionProjectionSnapshotLike, SessionRowLike, SessionStatusLike,
 } from '../../client/src/coordinator-status/selector.ts'
 
 const NOW = Date.UTC(2026, 11, 14, 8, 0, 0)
@@ -154,106 +154,75 @@ test('子会话即使标了协调者 preset 也被排除', () => {
   assert.deepEqual(chips.visible.map(chip => chip.id), ['c1'])
 })
 
-test('五态逐条映射：运行中 / 等待交互 / 失败 / 完成未读 / 空闲', () => {
-  const labelFor = (status: SessionStatusLike | undefined): string | undefined => selectCoordinatorChips(
-    build(withMain([coordinator('c1', { lastPromptAt: NOW - 1_000, ...(status !== undefined ? { status } : {}) })])),
-    MAIN,
-    NOW,
-  ).visible[0]?.statusLabel
-  assert.equal(labelFor({ running: true }), '运行中')
-  assert.equal(labelFor({ pendingInteraction: { kind: 'approval' } }), '等待交互')
-  assert.equal(labelFor({ completionFailed: true, completionUnread: true }), '失败')
-  assert.equal(labelFor({ completionUnread: true }), '完成未读')
-  assert.equal(labelFor(undefined), '空闲')
+test('五态逐条映射与优先级 running > completionFailed > pendingInteraction > completionUnread', () => {
+  const cases: ReadonlyArray<{ label: string; status?: SessionStatusLike; expectedLabel: string }> = [
+    { label: '运行中', status: { running: true }, expectedLabel: '运行中' },
+    { label: '等待交互', status: { pendingInteraction: { kind: 'approval' } }, expectedLabel: '等待交互' },
+    { label: '失败（含未读）', status: { completionFailed: true, completionUnread: true }, expectedLabel: '失败' },
+    { label: '完成未读', status: { completionUnread: true }, expectedLabel: '完成未读' },
+    { label: '空闲（状态缺失）', expectedLabel: '空闲' },
+    { label: '四态重叠时 running 最优先', status: { running: true, pendingInteraction: { kind: 'approval' }, completionFailed: true, completionUnread: true }, expectedLabel: '运行中' },
+    { label: '失败/等待/未读重叠时失败优先', status: { pendingInteraction: { kind: 'approval' }, completionFailed: true, completionUnread: true }, expectedLabel: '失败' },
+    { label: '等待/未读重叠时等待交互优先', status: { pendingInteraction: { kind: 'approval' }, completionUnread: true }, expectedLabel: '等待交互' },
+    { label: '仅完成未读（未读基线）', status: { completionUnread: true }, expectedLabel: '完成未读' },
+  ]
+  for (const { label, status, expectedLabel } of cases) {
+    const chips = selectCoordinatorChips(build(withMain([
+      coordinator('c1', { lastPromptAt: NOW - 1_000, ...(status !== undefined ? { status } : {}) }),
+    ])), MAIN, NOW)
+    assert.equal(chips.visible[0]?.statusLabel, expectedLabel, label)
+  }
 })
 
-test('状态优先级 running > completionFailed > pendingInteraction > completionUnread', () => {
-  const labelFor = (status: SessionStatusLike): string | undefined => selectCoordinatorChips(
-    build(withMain([coordinator('c1', { lastPromptAt: NOW - 1_000, status })])),
-    MAIN,
-    NOW,
-  ).visible[0]?.statusLabel
-  assert.equal(labelFor({ running: true, pendingInteraction: { kind: 'approval' }, completionFailed: true, completionUnread: true }), '运行中')
-  assert.equal(labelFor({ pendingInteraction: { kind: 'approval' }, completionFailed: true, completionUnread: true }), '失败')
-  assert.equal(labelFor({ pendingInteraction: { kind: 'approval' }, completionUnread: true }), '等待交互')
-  assert.equal(labelFor({ completionUnread: true }), '完成未读')
-})
-
-test('父会话空闲 + 一个子会话运行中：整体运行中并计数', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, children: ['sub-1'] }),
-    { id: 'sub-1', preset: 'orch-executor', parentId: 'c1', status: { running: true } },
-  ])), MAIN, NOW)
-  const chip = chips.visible[0]
-  assert.equal(chip?.statusLabel, '运行中')
-  assert.equal(chip?.tone, 'running')
-  assert.equal(chip?.runningSubagentCount, 1)
-  assert.equal(chip?.failedSubagentCount, 0)
-  assert.equal(chip?.statusDetail, '运行中（1 个子任务在跑）')
-})
-
-test('父会话与子会话都空闲：整体空闲且计数为 0', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, children: ['sub-1'] }),
-    { id: 'sub-1', preset: 'orch-executor', parentId: 'c1', status: {} },
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.statusLabel, '空闲')
-  assert.equal(chips.visible[0]?.runningSubagentCount, 0)
-})
-
-test('子会话状态缺失时回退父会话状态，不抛错', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, children: ['sub-missing'] }),
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.statusLabel, '空闲')
-  assert.equal(chips.visible[0]?.runningSubagentCount, 0)
-})
-
-test('父会话运行中：整体运行中，无运行中子会话时不加子任务后缀', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, status: { running: true }, children: ['sub-1'] }),
-    { id: 'sub-1', preset: 'orch-executor', parentId: 'c1', status: {} },
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.statusLabel, '运行中')
-  assert.equal(chips.visible[0]?.runningSubagentCount, 0)
-  assert.equal(chips.visible[0]?.statusDetail, '运行中')
-})
-
-test('父会话失败 + 子会话运行中：running 优先整体显示运行中', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, status: { completionFailed: true }, children: ['sub-1'] }),
-    { id: 'sub-1', preset: 'orch-executor', parentId: 'c1', status: { running: true } },
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.statusLabel, '运行中')
-  assert.equal(chips.visible[0]?.runningSubagentCount, 1)
-})
-
-test('父会话失败 + 子会话空闲：整体仍为失败', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, status: { completionFailed: true }, children: ['sub-1'] }),
-    { id: 'sub-1', preset: 'orch-executor', parentId: 'c1', status: {} },
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.statusLabel, '失败')
-  assert.equal(chips.visible[0]?.failedSubagentCount, 0)
-})
-
-test('子会话失败 + 父会话空闲：整体空闲，失败子任务单独标注', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000, children: ['sub-1'] }),
-    { id: 'sub-1', preset: 'orch-executor', parentId: 'c1', status: { completionFailed: true } },
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.statusLabel, '空闲')
-  assert.equal(chips.visible[0]?.failedSubagentCount, 1)
-  assert.match(chips.visible[0]?.statusDetail ?? '', /子任务失败/)
-})
-
-test('缺 subagentCatalog 时按 0 处理且不抛错', () => {
-  const chips = selectCoordinatorChips(build(withMain([
-    coordinator('c1', { lastPromptAt: NOW - 1_000 }),
-  ])), MAIN, NOW)
-  assert.equal(chips.visible[0]?.runningSubagentCount, 0)
-  assert.equal(chips.visible[0]?.failedSubagentCount, 0)
-  assert.equal(chips.visible[0]?.statusLabel, '空闲')
+test('父子聚合：父状态、子任务计数与状态详情按约定合成', () => {
+  type ChildStatus = SessionStatusLike | undefined
+  const cases: ReadonlyArray<{
+    label: string
+    parentStatus?: SessionStatusLike
+    children?: readonly ChildStatus[]
+    expected: { statusLabel: string; runningSubagentCount: number; failedSubagentCount: number; tone?: CoordinatorChip['tone']; statusDetail?: string }
+  }> = [
+    { label: '父会话空闲 + 一个子会话运行中：整体运行中并计数', children: [{ running: true }],
+      expected: { statusLabel: '运行中', runningSubagentCount: 1, failedSubagentCount: 0, tone: 'running', statusDetail: '运行中（1 个子任务在跑）' } },
+    { label: '父会话与子会话都空闲：整体空闲且计数为 0', children: [{}],
+      expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
+    { label: '子会话状态缺失时回退父会话状态，不抛错', children: [undefined],
+      expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
+    { label: '父会话运行中：整体运行中，无运行中子会话时不加子任务后缀', parentStatus: { running: true }, children: [{}],
+      expected: { statusLabel: '运行中', runningSubagentCount: 0, failedSubagentCount: 0, statusDetail: '运行中' } },
+    { label: '父会话失败 + 子会话运行中：running 优先整体显示运行中', parentStatus: { completionFailed: true }, children: [{ running: true }],
+      expected: { statusLabel: '运行中', runningSubagentCount: 1, failedSubagentCount: 0 } },
+    { label: '父会话失败 + 子会话空闲：整体仍为失败', parentStatus: { completionFailed: true }, children: [{}],
+      expected: { statusLabel: '失败', runningSubagentCount: 0, failedSubagentCount: 0 } },
+    { label: '子会话失败 + 父会话空闲：整体空闲，失败子任务单独标注', children: [{ completionFailed: true }],
+      expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 1, statusDetail: '空闲（1 个子任务失败）' } },
+    { label: '缺 subagentCatalog 时按 0 处理且不抛错',
+      expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
+  ]
+  for (const { label, parentStatus, children, expected } of cases) {
+    const childIds = children?.map((_, index) => `sub-${index + 1}`) ?? []
+    const chips = selectCoordinatorChips(build(withMain([
+      coordinator('c1', {
+        lastPromptAt: NOW - 1_000,
+        ...(parentStatus !== undefined ? { status: parentStatus } : {}),
+        ...(children !== undefined ? { children: childIds } : {}),
+      }),
+      ...(children ?? []).map((status, index) => ({
+        id: childIds[index] ?? '',
+        preset: 'orch-executor',
+        parentId: 'c1',
+        ...(status !== undefined ? { status } : {}),
+      })),
+    ])), MAIN, NOW)
+    const chip = chips.visible[0]
+    assert.deepEqual(chip === undefined ? undefined : {
+      statusLabel: chip.statusLabel,
+      runningSubagentCount: chip.runningSubagentCount,
+      failedSubagentCount: chip.failedSubagentCount,
+      ...(expected.tone !== undefined ? { tone: chip.tone } : {}),
+      ...(expected.statusDetail !== undefined ? { statusDetail: chip.statusDetail } : {}),
+    }, expected, label)
+  }
 })
 
 test('字段缺失按约定降级且不抛错', () => {

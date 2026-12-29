@@ -595,10 +595,9 @@ export function buildSentinelPacket(input: BuildSentinelPacketInput): BuiltSenti
   }
 }
 
-// 数据包里的引用编号集合；提醒与报告都只复述已校验的发现项。
+// 数据包里的引用编号集合；提醒只复述已校验的发现项。
 export interface SentinelNoticeContext {
   finding: SentinelFinding
-  reportRelativePath: string
 }
 
 const riskOf = (finding: SentinelFinding): string => {
@@ -611,51 +610,12 @@ const riskOf = (finding: SentinelFinding): string => {
 }
 
 export function renderSentinelNotice(context: SentinelNoticeContext): { text: string; summary: string } {
-  const { finding, reportRelativePath } = context
+  const { finding } = context
   const conclusion = clipText(normalizeText(finding.summary), 80)
   const evidence = finding.evidence.join('、')
+  const suggestion = normalizeText(finding.suggestion)
   const confidence = finding.confidence.toFixed(2)
   const risk = riskOf(finding)
-  const text = `[系统·哨兵审视｜建议非命令] 结论：${conclusion}；改动：无（只读提醒）；验证：${evidence}（置信度 ${confidence}，基于日志证据非实跑证明）；风险：${risk}。可自行核对后忽略；不替代用户决定。详情：${reportRelativePath}`
+  const text = `[系统·哨兵审视｜建议非命令] 结论：${conclusion}；改动：无（只读提醒）；验证：${evidence}（置信度 ${confidence}，基于日志证据非实跑证明）；风险：${risk}。建议：${suggestion}。可自行核对后忽略；不替代用户决定。`
   return { text, summary: `哨兵审视发现 ${finding.category}/${finding.severity}：${conclusion}` }
-}
-
-export interface SentinelReportContext {
-  targetSessionId: string
-  binding: SentinelBindingRef
-  goalRevision: string
-  finding: SentinelFinding
-  generatedAt: number
-}
-
-export function renderSentinelReport(context: SentinelReportContext): string {
-  const { finding, binding } = context
-  return [
-    '# 哨兵审视报告（只读提醒，非命令）',
-    '',
-    `- 生成时间：${new Date(context.generatedAt).toISOString()}`,
-    `- 目标会话：${context.targetSessionId}`,
-    `- 来源会话：${binding.sourceSessionId}`,
-    `- 关联：${binding.bindingId}`,
-    `- 目标版本：${context.goalRevision}`,
-    '',
-    '## 结论',
-    '',
-    finding.summary,
-    '',
-    `- 类别：${finding.category}`,
-    `- 严重度：${finding.severity}`,
-    `- 置信度：${finding.confidence}`,
-    `- 证据引用：${finding.evidence.join('、')}`,
-    '',
-    '## 建议（待核对）',
-    '',
-    finding.suggestion,
-    '',
-    '## 风险边界',
-    '',
-    riskOf(finding),
-    '本报告只分析会话日志证据，不是实际运行证明，也不会修改任务状态、代码或证据；请自行核对后决定是否采纳。',
-    '',
-  ].join('\n')
 }

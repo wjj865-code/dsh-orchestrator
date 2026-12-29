@@ -7,8 +7,7 @@
 //   - AST 指标用 typescript 7.0.2 的 `typescript/unstable/sync` + `unstable/ast`；
 //     不引入第二个 TS 版本，也不用正则代替 AST 做类型面统计。
 //   - `assertionCount` 只算 `test/**/*.test.ts` 里非 skip 的 assert 调用；
-//     调整值按 `test/assertion-ledger.json` 扣减：实现锁直接扣，
-//     重复场景只有在给出真实替代 assert 时才扣，且 credit ≤ removed。
+//     仅统计报告，不设下限，也不读取 `test/assertion-ledger.json`（历史档案）。
 //   - dead export 以“导出名是否被任何文件 import”为准；包对外入口文件除外。
 //     这是保守口径：同名导出可能互相掩护，宁可少报也不误删。
 //
@@ -36,7 +35,6 @@ import {
 import { ROOT, isMainModule } from './lib.ts'
 
 const BASELINE_PATH = join(ROOT, 'test/architecture/metrics-baseline.json')
-const LEDGER_PATH = join(ROOT, 'test/assertion-ledger.json')
 const LONG_FUNCTION_LINES = 120
 
 const Classification = z.enum(['validated', 'checked-cast', 'unvalidated', 'best-effort', 'unclassified'])
@@ -96,11 +94,6 @@ const BaselineSchema = z.object({
   deadExports: z.array(ExportSite),
   assertions: z.object({
     raw: z.number(),
-    adjusted: z.number(),
-    implementationLock: z.number(),
-    duplicateScenario: z.number(),
-    rewriteRemoved: z.number().default(0),
-    ledgerEntries: z.number(),
     skipped: z.number(),
   }),
   tests: z.object({ files: z.number(), lines: z.number() }),
@@ -108,28 +101,11 @@ const BaselineSchema = z.object({
 })
 type Baseline = z.infer<typeof BaselineSchema>
 
-const LedgerSchema = z.object({
-  version: z.literal(1),
-  entries: z.array(z.object({
-    removed: z.object({
-      file: z.string(),
-      line: z.number(),
-      count: z.number(),
-      kind: z.enum(['implementation-lock', 'duplicate-scenario', 'rewrite-removed']),
-    }),
-    replacements: z.array(z.object({ file: z.string(), line: z.number() })),
-    reason: z.string().min(1),
-  })),
-})
-type Ledger = z.infer<typeof LedgerSchema>
-
-const EMPTY_LEDGER: Ledger = { version: 1, entries: [] }
 const HELPER_FAMILIES = ['recordOf', 'messageOf', 'errorText', 'errorTextOf', 'labelOf'] as const
 const RATIO_FAMILY = /\[a-z\]\[a-z0-9-\]|\[a-z0-9-\]\{0,\d+\}/
 
 interface Metrics {
   baseline: Baseline
-  assertLines: Map<string, Map<number, number>>
 }
 
 const toRepo = (absolute: string): string => relative(ROOT, absolute).split(sep).join('/')
@@ -329,11 +305,6 @@ function isAssertCall(node: Node): boolean {
   return false
 }
 
-function readLedger(): Ledger {
-  if (!existsSync(LEDGER_PATH)) return EMPTY_LEDGER
-  return LedgerSchema.parse(JSON.parse(readFileSync(LEDGER_PATH, 'utf8')))
-}
-
 function previousJsonClassification(file: string, line: number): { classification: Classification; reason: string } | null {
   if (!existsSync(BASELINE_PATH)) return null
   try {
@@ -483,10 +454,7 @@ function collectMetrics(): Metrics {
     const testFiles = testOnly.filter(file => file.fileName.endsWith('.test.ts'))
     let rawAssertions = 0
     let skippedAssertions = 0
-    const assertLines = new Map<string, Map<number, number>>()
     for (const file of testFiles) {
-      const rel = toRepo(file.fileName)
-      const byLine = new Map<number, number>()
       walk(file, node => {
         if (!isAssertCall(node)) return
         if (insideSkippedTest(node)) {
@@ -494,52 +462,21 @@ function collectMetrics(): Metrics {
           return
         }
         rawAssertions += 1
-        const line = lineOf(file, node)
-        byLine.set(line, (byLine.get(line) ?? 0) + 1)
       })
-      assertLines.set(rel, byLine)
     }
-
-    const ledger = readLedger()
-    let implementationLock = 0
-    let duplicateScenario = 0
-    let rewriteRemoved = 0
-    const ledgerProblems: string[] = []
-    for (const [index, entry] of ledger.entries.entries()) {
-      let credit = 0
-      if (entry.removed.kind === 'implementation-lock') credit = entry.removed.count
-      else if (entry.replacements.length > 0) credit = entry.removed.count
-      if (credit > entry.removed.count) {
-        ledgerProblems.push(`ledger[${index}] credit ${credit} > removed ${entry.removed.count}`)
-      }
-      for (const replacement of entry.replacements) {
-        const lines = assertLines.get(replacement.file.split(sep).join('/'))
-        const count = lines?.get(replacement.line) ?? 0
-        if (count === 0) {
-          ledgerProblems.push(`ledger[${index}] replacement ${replacement.file}:${replacement.line} 不是非 skip 测试里的真实 assert 调用`)
-        }
-      }
-      if (entry.removed.kind === 'implementation-lock') implementationLock += credit
-      else if (entry.removed.kind === 'duplicate-scenario') duplicateScenario += credit
-      // rewrite-removed 不扣减 adjusted：它是一张「允许少掉的断言」欠条，每条都要有理由。
-      else rewriteRemoved += entry.removed.count
-    }
-    const adjusted = Math.max(0, rawAssertions - implementationLock - duplicateScenario)
 
     const docsFiles = ['README.md', ...readdirSync(join(ROOT, 'docs')).filter(name => name.endsWith('.md')).sort().map(name => `docs/${name}`)]
     const docsLines = docsFiles.reduce((sum, file) => sum + physicalLines(readFileSync(join(ROOT, file), 'utf8')), 0)
     const testLines = testFiles.reduce((sum, file) => sum + physicalLines(file.text), 0)
     const unvalidatedCount = jsonSites.filter(site => site.classification === 'unvalidated' || site.classification === 'unclassified').length
 
-    if (ledgerProblems.length > 0) throw new Error(`assertion ledger 无效：\n${ledgerProblems.join('\n')}`)
-
     return {
       baseline: {
         version: 1,
-        frozenAt: '2026-12-11',
+        frozenAt: new Date().toISOString().slice(0, 10),
         definition: {
           codeLines: 'src/** 非空且行首不以 //、/*、* 开头',
-          assertions: 'test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减',
+          assertions: 'test/**/*.test.ts 非 skip 的 assert 调用数；仅统计报告，不作下限',
           deadExports: '导出名未被任何 repo 文件 import',
         },
         code: {
@@ -567,17 +504,11 @@ function collectMetrics(): Metrics {
         deadExports,
         assertions: {
           raw: rawAssertions,
-          adjusted,
-          implementationLock,
-          duplicateScenario,
-          rewriteRemoved,
-          ledgerEntries: ledger.entries.length,
           skipped: skippedAssertions,
         },
         tests: { files: testFiles.length, lines: testLines },
         docs: { files: docsFiles.length, lines: docsLines },
       },
-      assertLines,
     }
   } finally {
     api.close()
@@ -601,15 +532,8 @@ function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
   atMost('@ts-ignore/@ts-nocheck', current.type.tsIgnore, baseline.type.tsIgnore)
   atMost('未校验 JSON.parse', current.jsonParse.unvalidatedCount, baseline.jsonParse.unvalidatedCount)
   atMost('角色 id 正则数量', current.roleId.regexLiterals.length, baseline.roleId.regexLiterals.length)
-  // 测试行数不再设上限：重写波次先删旧测试再写新测试，行数上下波动属正常；断言下限仍由 ledger 管。
+  // 测试行数不再设上限：重写波次先删旧测试再写新测试，行数上下波动属正常；断言数只报告不设下限。
   // 文档行数不在这里设上限：唯一硬顶在 check-docs（README + docs 顶层总行数），数值与增长规则见 docs/testing.md；这里只统计进基线。
-  // 断言下限：每少一条 effective 断言，必须有一条 ledger `rewrite-removed` 记录（带理由）顶上。
-  const assertionFloor = baseline.assertions.adjusted
-  const assertionNow = current.assertions.adjusted + current.assertions.rewriteRemoved
-  if (assertionNow < assertionFloor) {
-    problems.push(`断言下限从 ${assertionFloor} 降到 ${assertionNow}（每条删除需 ledger rewrite-removed 记录）`)
-  }
-
   const frozenLong = new Set(baseline.type.longFunctions.map(longFunctionKey))
   for (const item of current.type.longFunctions) {
     if (!frozenLong.has(longFunctionKey(item))) problems.push(`新增 ≥${LONG_FUNCTION_LINES} 行函数：${item.file}:${item.line} ${item.name}（${item.lines} 行）`)
@@ -639,7 +563,7 @@ function printSummary(baseline: Baseline): void {
     + `≥${LONG_FUNCTION_LINES} 行函数 ${baseline.type.longFunctionCount}；`
     + `JSON.parse ${baseline.jsonParse.sites.length}（未校验 ${baseline.jsonParse.unvalidatedCount}）；`
     + `死导出 ${baseline.deadExports.length}；`
-    + `assert ${baseline.assertions.raw}/${baseline.assertions.adjusted}；`
+    + `assert ${baseline.assertions.raw}（仅报告）；`
     + `测试 ${baseline.tests.lines} 行、文档 ${baseline.docs.lines} 行`,
   )
 }

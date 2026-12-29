@@ -170,10 +170,6 @@ const SENTINEL_GROUPS: readonly GroupMeta<SentinelFields>[] = [
         kind: 'decimal', key: 'progressCooldownMinutes', label: '催办冷却基数', unit: '分钟',
         hint: '同一无汇报间隔内的冷却基数，后续等待逐次加倍；成功对外汇报才清零。',
       },
-      {
-        kind: 'switch', key: 'progressSourceNotice', label: '向源主会话发送知情提示',
-        hint: '默认关闭；仅在催办成功入箱后，向仍绑定且在线的源主会话追加只读知情提示，不代表协调者已汇报。',
-      },
     ],
   },
 ]
