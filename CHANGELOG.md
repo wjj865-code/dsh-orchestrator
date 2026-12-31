@@ -1,5 +1,12 @@
 # Changelog
 
+## 未发布
+
+- **破坏性变更：executor 写任务门禁改为官方团队任务 advisory 方向**。`orch-executor` 调用非豁免写工具前，`tools/pre-execute` 只通过公开 `subagents.rootOf → root.session → sessionProjections.getProjections(['agentTeam'])` 投影确认调用者本人存在 `status='in_progress'` 的官方任务；不按 `write_scopes` 路径拦截、不要求 `orch_mode active`/Team enabled、允许执行者自建/claim、空或畸形 `write_scopes` 也合格；投影缺失、抛错、`failure` 或 `tasks` 非数组时 fail-closed（`ORCH_TASK_REQUIRED`），`team_task_*` 与只读/控制类工具豁免。任务 `complete`/`release`/改派/删除后下一次写调用即被拒且工具体不执行。
+- **移除写域后检与自授权拒绝**：删除 `writableScopesOf`/`scopeAllows`、路径白名单、outside-scope/readonly-repo-state 违规及受管非 Lead `claim`/`write_scopes` edit 的 `ORCH_TEAM_WRITE_SCOPE_DENIED`。写域后检实现复杂、ROI 低，属于设计失误，不符合插件轻量化核心设计，故改用官方团队任务的写域 advisory 与最小写任务门禁，不另造第二套授权或路径锁。
+- **保留的边界**：受保护分支/证据 stale/复验、`ORCH_WRITE_VIOLATION`/`ORCH_POSTCHECK_UNAVAILABLE`、根锁与快照、worktree 导航/全局 ignore、程序工具守卫、当前有效 preset 判定（#73）、验收者必审维度（#70）、直接 Git 快照（#71）与 DSH 0.4 兼容（#78/#61）继续生效；`orch_mode` 受管 status 不再返回 `writeScopes`/`writablePaths`/`readOnly`/`teamAvailable`，`start` 另要求公开投影可用、`enabled=true` 且无遗留 `in_progress`。文档、技能、persona、probe 与测试同步；不改变 `package.json`/版本/锁文件，不发版。
+- **验证**：最终树 `pnpm install --frozen-lockfile` exit 0；`pnpm test` exit 0（pretest 全链 + 384 pass / 0 fail / 0 skipped）；`pnpm run probe` exit 0（`hostVersion 0.4.0-rc.2`、`errors: []`，真实公开 `agentTeam` 投影预检 `ok:true`、无任务写 `ORCH_TASK_REQUIRED` 且不落盘、advisory 任意路径写入成功且证据 stale/complete 拒绝、release/complete 后拒写、自 claim 恢复、受管 status 新契约）；可选 `pnpm run probe -- --ptc-root --skip-build` exit 0；`pnpm run check:version` exit 0（仍为 3.1.0）；`node scripts/check-metrics.ts --update` 生成基线（src 26 文件 / 代码 4580 行、文档 1236 行）。
+
 ## 3.1.0（2026-12-31）—— 支持 DSH 0.4.0 RC 系列，改进复用与补投
 
 - **宿主兼容**：安装和激活不再只放行 `0.4.0-rc.1`，而是覆盖整个 `0.4.0` RC 系列。旧版兼容范围不变，`0.4.0` 正式版暂未纳入。

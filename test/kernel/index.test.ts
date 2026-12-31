@@ -65,14 +65,22 @@ class MinimalSystemPrompt extends Service {
   context(_definition: unknown): () => void { return () => {} }
 }
 
-class AgentTeamsStub extends Service {
+class SubagentsStub extends Service {
   fixture: ReturnType<typeof fakeTeam>
   constructor(ctx: Context, fixture: ReturnType<typeof fakeTeam>) {
-    super(ctx, 'agentTeams')
+    super(ctx, 'subagents')
     this.fixture = fixture
   }
-  isEnabled(caller: unknown): boolean { return this.fixture.agentTeams.isEnabled(caller) }
-  listTasks(caller: unknown): unknown { return this.fixture.agentTeams.listTasks(caller) }
+  rootOf(caller: object): object { return this.fixture.subagents.rootOf(caller) }
+}
+
+class SessionProjectionsStub extends Service {
+  fixture: ReturnType<typeof fakeTeam>
+  constructor(ctx: Context, fixture: ReturnType<typeof fakeTeam>) {
+    super(ctx, 'sessionProjections')
+    this.fixture = fixture
+  }
+  getProjections(subject: unknown, keys?: unknown): unknown { return this.fixture.sessionProjections.getProjections(subject, keys) }
 }
 
 const INDEX_ENTRY = pathToFileURL(fileURLToPath(new URL('../../src/index.ts', import.meta.url))).href
@@ -102,7 +110,9 @@ const resultTextOf = (result: ToolExecutionResult): string =>
 const loadKernel = async (repo: string, config: Record<string, unknown>) => {
   const app = new Context()
   new MinimalSystemPrompt(app)
-  new AgentTeamsStub(app, fakeTeam({ tasks: [teamTask('executor-1', ['src'])] }))
+  const team = fakeTeam({ tasks: [teamTask('executor-1', ['src'])] })
+  new SubagentsStub(app, team)
+  new SessionProjectionsStub(app, team)
   const tools = new ToolsService(app)
   const loaderFiber = app.plugin(Loader, { baseUrl: PACKAGE_URL })
   await loaderFiber
@@ -154,7 +164,7 @@ const loadKernel = async (repo: string, config: Record<string, unknown>) => {
   return { app, tools, id, entry, fiber, warnings, executeWrite, close }
 }
 
-test('入口契约：根只注册 orch_mode、workspace_active_branches、状态卡、写域后检两个 Hook 与看门狗，不再持有哨兵/心跳运行时', () => {
+test('入口契约：根只注册 orch_mode、workspace_active_branches、状态卡、写任务门禁/写后守卫三个 Hook 与看门狗，不再持有哨兵/心跳运行时', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
   const f = setup()
@@ -163,6 +173,7 @@ test('入口契约：根只注册 orch_mode、workspace_active_branches、状态
   assert.deepEqual(f.prompts, ['orchestrator:v1-status'])
   assert.equal(f.handlers.has('tools/execute'), true)
   assert.equal(f.handlers.has('tools/post-execute'), true)
+  assert.equal(f.handlers.has('tools/pre-execute'), true)
   assert.equal(f.handlers.has('tools/result'), false)
   assert.equal(f.handlers.has('subagent/start'), true)
   assert.equal(f.handlers.has('subagent/end'), true)
@@ -289,7 +300,7 @@ test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期�
   assert.deepEqual(f.warnings, [])
 })
 
-test('orch_mode：start → phase → 有效写域即时取自官方任务 → 未验证结单拒绝 → 验证后结单通过；违规历史保留并提示', async () => {
+test('orch_mode：start → phase → 受管 status 只读阶段/身份/违规摘要 → 未验证结单拒绝 → 验证后结单通过；违规历史保留并提示', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]
@@ -302,9 +313,13 @@ test('orch_mode：start → phase → 有效写域即时取自官方任务 → �
   assert.equal(readStateAt(stateFileForRoot(f.repo)).phase, 'execute')
   f.team.control.tasks = [teamTask('orch-executor-1', ['src']), teamTask('orch-verifier-1', [])]
   const executor = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
-  assert.deepEqual(executor.writablePaths, ['src'])
-  assert.equal(executor.readOnly, false)
-  assert.equal(executor.teamAvailable, true)
+  assert.equal(executor.active, true)
+  assert.equal(executor.preset, 'orch-executor')
+  assert.equal(executor.agentId, 'orch-executor-1')
+  assert.equal('writeScopes' in executor, false)
+  assert.equal('writablePaths' in executor, false)
+  assert.equal('readOnly' in executor, false)
+  assert.equal('teamAvailable' in executor, false)
   assert.match(await call(tool, f.repo, { action: 'complete' }), /拒绝结单/)
   writeStateAt(stateFileForRoot(f.repo), {
     ...readStateAt(stateFileForRoot(f.repo)),
@@ -343,24 +358,28 @@ test('orch_mode：start 清空上一次的证据，但保留违规历史且不�
   assert.equal('writeScopes' in state, false)
 })
 
-test('orch_mode：start 要求官方 Team 可用；disabled、异常、未返回数组或服务缺失都 fail-closed 拒绝且不写状态', async () => {
-  const modes = ['disabled', 'enabled-throws', 'list-throws', 'not-array', 'missing'] as const
+test('orch_mode：start 要求官方 Team 投影可用且 enabled=true；disabled、投影异常、failure、缺视图/服务或 tasks 非数组都 fail-closed 拒绝且不写状态', async () => {
+  const modes = ['disabled', 'root-throws', 'projections-throw', 'snapshot-error', 'failure', 'tasks-not-array', 'missing-view', 'missing-subagents', 'missing-projections'] as const
   for (const mode of modes) {
     const f = setup()
     if (mode === 'disabled') f.team.control.enabled = false
-    if (mode === 'enabled-throws') f.team.control.throwEnabled = true
-    if (mode === 'list-throws') f.team.control.throwList = true
-    if (mode === 'not-array') f.team.agentTeams.listTasks = (() => null) as unknown as typeof f.team.agentTeams.listTasks
-    if (mode === 'missing') f.ctx.get = () => undefined
+    if (mode === 'root-throws') f.team.control.throwRootOf = true
+    if (mode === 'projections-throw') f.team.control.throwGetProjections = true
+    if (mode === 'snapshot-error') f.team.control.snapshotError = new Error('fold failed')
+    if (mode === 'failure') f.team.control.failure = 'corrupt team record'
+    if (mode === 'tasks-not-array') f.team.control.tasksNotArray = true
+    if (mode === 'missing-view') f.team.control.missingView = true
+    if (mode === 'missing-subagents') f.team.control.missingSubagents = true
+    if (mode === 'missing-projections') f.team.control.missingProjections = true
     apply(asContext(f.ctx))
     const message = await call(f.tools[0], f.repo, { action: 'start' })
-    assert.match(message, /官方 Team 不可用/, mode)
+    assert.match(message, mode === 'disabled' ? /官方 Team 未启用/ : /官方 Team 不可用/, mode)
     assert.match(message, /未开启编排/, mode)
     assert.equal(existsSync(stateFileForRoot(f.repo)), false, `${mode} 不写状态`)
   }
 })
 
-test('orch_mode：本 Team 有遗留 in_progress 任务时拒绝 start 且保留原状态；仅 completed/pending 时允许开启，遗留任务不自动授权', async () => {
+test('orch_mode：本 Team 有遗留 in_progress 任务时拒绝 start 且保留原状态；仅 completed/pending 时允许开启，受管 status 不再派生写域', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]
@@ -383,8 +402,11 @@ test('orch_mode：本 Team 有遗留 in_progress 任务时拒绝 start 且保留
   assert.deepEqual(state.evidence, [])
   assert.deepEqual(state.violations, violations)
   const status = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
-  assert.deepEqual(status.writablePaths, [])
-  assert.equal(status.readOnly, true)
+  assert.equal(status.active, true)
+  assert.equal(status.preset, 'orch-executor')
+  assert.equal('writablePaths' in status, false)
+  assert.equal('readOnly' in status, false)
+  assert.equal('teamAvailable' in status, false)
   assert.equal(JSON.stringify(f.team.control.tasks), teamBefore, 'start/status 不改写官方任务板')
 })
 
@@ -400,7 +422,7 @@ test('orch_mode：公开 schema 删除 scope 与 writeScopes；旧 scope 调用�
   assert.equal(existsSync(stateFileForRoot(f.repo)), false)
 })
 
-test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受管子代理只能 status 看官方派生的写域与近期违规', async () => {
+test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受管子代理只能 status 看阶段、身份与近期违规', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]
@@ -424,15 +446,15 @@ test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受
     assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), before, `${preset} 不能改状态`)
   }
   const executor = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
-  assert.deepEqual(executor.writablePaths, ['src'])
-  assert.equal(executor.readOnly, false)
-  assert.equal(executor.writeScopes === undefined || JSON.stringify(executor.writeScopes) === '["src"]', true)
   assert.equal((executor.violations as { total: number }).total, 1)
+  assert.equal(executor.preset, 'orch-executor')
+  for (const removed of ['writeScopes', 'writablePaths', 'readOnly', 'teamAvailable']) assert.equal(removed in executor, false, removed)
   const verifier = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-verifier')) as Record<string, unknown>
-  assert.deepEqual(verifier.writablePaths, ['docs'])
+  assert.equal(verifier.preset, 'orch-verifier')
+  assert.equal('writablePaths' in verifier, false)
   const explorer = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-explorer')) as Record<string, unknown>
-  assert.deepEqual(explorer.writablePaths, [])
-  assert.equal(explorer.readOnly, true)
+  assert.equal(explorer.preset, 'orch-explorer')
+  assert.equal('readOnly' in explorer, false)
   assert.equal(JSON.stringify(f.team.control.tasks), teamBefore, 'status 不写、不缓存、不重排官方任务')
 })
 
@@ -590,11 +612,11 @@ test('orch_mode：相对 core.excludesfile 按目标 worktree 根解析，宿主
   })
 })
 
-test('缺少事件服务时降级：仍注册工具并 warn 后检与看门狗未注册', () => {
+test('缺少事件服务时降级：仍注册工具并 warn 写任务门禁/写后守卫与看门狗未注册', () => {
   const f = setup()
   const { on: _on, ...rest } = f.ctx
   apply(asContext({ ...rest, tools: { register: f.ctx.tools.register } }))
   assert.equal(f.tools.length, 2)
-  assert.ok(f.warnings.some(message => /写域后检未注册/.test(message)))
+  assert.ok(f.warnings.some(message => /写任务门禁与写后守卫未注册/.test(message)))
   assert.ok(f.warnings.some(message => /空闲看门狗未注册/.test(message)))
 })
