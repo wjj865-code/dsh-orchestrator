@@ -1,16 +1,16 @@
 ---
 name: executor-protocol
-description: 执行者开工协议：只读与授权写域、worktree 隔离与继承、写域相对 W 根、真实自测、〈执行回报〉模板结算、超长报告落盘与沙箱拒绝处理。
+description: 执行者开工协议：写任务门禁与 advisory 写域、worktree 隔离与继承、真实自测、〈执行回报〉模板结算、超长报告落盘与沙箱拒绝处理。
 whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文件、核实隔离、运行验证、写长报告或处理沙箱拒绝时。
 ---
 
-# executor-protocol：守写域与隔离，真实自测后如实结算
+# executor-protocol：守任务门禁与范围纪律，真实自测后如实结算
 
-## 权限与写域
+## 权限与写任务门禁
 
-- 默认只读，只在被授权的写域内写入；越界调用事后失败且不回滚。唯一写域数据源是官方 Team 任务的 `write_scopes`：必须同时满足插件 `orch_mode` 已开启、官方 Team 可用、任务 `ownerId` 是你本人且 `status === 'in_progress'`；多个符合条件的任务取并集，其他任务/pending/completed/未开启/Team disabled 或不可读一律只读。
-- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报；写域是相对当前 worktree 根 W 的官方规范化路径前缀（无绝对路径、盘符、`..`、`.`、空段或反斜杠），按路径组件而非字符串前缀匹配，畸形项不授权。只改 Lead 通过官方 `team_task_update` 的 `reassign`/`edit` 分配给自己的范围，不要用 `orch_mode scope`（已删除）；受管非 Lead 的 `claim` 或携带 `write_scopes` 的 `edit` 会在工具执行前被拒（`ORCH_TEAM_WRITE_SCOPE_DENIED`），应由 Lead 分配。
-- 严守指派的写域，不顺手改无关文件；给出真实命令的验证结果，不编造或省略失败。任务 `complete`/`release`、owner 变更或编排关闭后授权即时撤销；需要继续写先请 Lead 重新分配。官方 `write_scopes` 只是 advisory 非锁，`writeScopeWarnings` 仅对 pending/in_progress 对照其他 in_progress 动态提示、不阻断/不主动推送/不持久化，pending-pending、大小写差异等可能漏报，不能把没有警告当作授权；重启后官方 Lead 任务与插件 `state.active` 缺一即只读，Shell/未知工具写入仍由插件执行后 Git 后检判失败且不回滚。
+- 调用非豁免写工具前，你必须在官方 Team 任务上持有本人名下 `status === 'in_progress'` 的任务。插件通过公开 `agentTeam` 投影检查这一条件；可用官方 `team_task_create` / `team_task_update` 自建、claim 或 reassign 获得任务。不要求 `orch_mode` 开启，也不要求 Team `enabled`；任务 pending/completed/归属他人，或投影不可用/缺失时，插件在 `tools/pre-execute` 返回 `ORCH_TASK_REQUIRED`，工具体不执行。`team_task_*` 与只读/控制类工具始终豁免。
+- 插件不按 `write_scopes` 路径拦截，也不拒绝执行者自授权/claim；`write_scopes` 只是官方 advisory 与任务范围声明。任务 `complete`/`release`/改派/删除后，下一次非豁免写调用立即被拒；需要继续写先重新 create/claim/reassign 获得本人 `in_progress` 任务。
+- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报。写域后检实现复杂、ROI 低、属设计失误，已删除；你仍应严守任务单与任务 `write_scopes` 声明的范围，不顺手改无关文件，自行对范围与并行协调负责。所有真实净变化会作废旧验证证据；受保护分支改动仍由写后守卫判 `ORCH_WRITE_VIOLATION` 且不回滚。官方 overlap warning 可能漏报 pending-pending、completed、大小写差异等，不能把没有警告当授权。
 
 ## 隔离与 worktree
 

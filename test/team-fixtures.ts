@@ -1,4 +1,4 @@
-// 官方 Team 只读视图的测试替身：返回与官方相同的分离任务视图，不模拟写盘。
+// 官方 Team 公开投影测试替身：只实现生产读取链使用的 subagents.rootOf 与 sessionProjections.getProjections，不模拟写盘。
 export interface FakeTeamTask {
   readonly id: string
   readonly status: string
@@ -11,40 +11,54 @@ export const teamTask = (ownerId: string, paths: readonly string[], status = 'in
   id, status, ownerId, writeScopes: [...paths], writeScopeWarnings: [],
 })
 
-export const fakeTeam = (options: { enabled?: boolean; tasks?: FakeTeamTask[] } = {}) => {
+export const fakeTeam = (options: { enabled?: boolean; tasks?: FakeTeamTask[]; failure?: unknown } = {}) => {
   const control = {
     enabled: options.enabled ?? true,
     tasks: [...(options.tasks ?? [])],
-    throwEnabled: false,
-    throwList: false,
-    calls: { enabled: 0, list: 0 },
-  }
-  const agentTeams = {
-    isEnabled(_caller: unknown): boolean {
-      control.calls.enabled++
-      if (control.throwEnabled) throw new Error('team mode unavailable')
-      return control.enabled
-    },
-    listTasks(_caller: unknown): FakeTeamTask[] {
-      control.calls.list++
-      if (control.throwList) throw new Error('task board unavailable')
-      return control.tasks.map(task => ({ ...task, writeScopes: Array.isArray(task.writeScopes) ? [...task.writeScopes] : task.writeScopes, writeScopeWarnings: [...task.writeScopeWarnings] }))
-    },
+    failure: options.failure,
+    throwRootOf: false,
+    throwGetProjections: false,
+    missingSubagents: false,
+    missingProjections: false,
+    missingView: false,
+    tasksNotArray: false,
+    snapshotError: undefined as unknown,
+    calls: { rootOf: 0, projections: 0 },
+    lastSubject: undefined as unknown,
   }
   const roots = new WeakMap<object, object>()
   const subagents = {
     rootOf(caller: object): object {
-      const root = roots.get(caller)
-      if (root === undefined) throw new Error('agent has no live root')
-      return root
+      control.calls.rootOf++
+      if (control.throwRootOf) throw new Error('agent has no live root')
+      return roots.get(caller) ?? caller
+    },
+  }
+  const sessionProjections = {
+    getProjections(subject: unknown, keys?: unknown): unknown {
+      control.calls.projections++
+      control.lastSubject = subject
+      if (control.throwGetProjections) throw new Error('projection registry offline')
+      if (Array.isArray(keys) && !keys.includes('agentTeam')) return { values: {}, meta: {} }
+      if (control.missingView) return { values: {}, meta: {} }
+      const tasks = control.tasksNotArray
+        ? { not: 'an array' }
+        : control.tasks.map(task => ({
+          ...task, writeScopes: Array.isArray(task.writeScopes) ? [...task.writeScopes] : task.writeScopes, writeScopeWarnings: [...task.writeScopeWarnings],
+        }))
+      const view = { enabled: control.enabled, tasks, ...control.failure === undefined ? {} : { failure: control.failure } }
+      const snapshot: Record<string, unknown> = { values: { agentTeam: view }, meta: { agentTeam: { stateVersion: 7 } } }
+      if (control.snapshotError !== undefined) snapshot.error = control.snapshotError
+      return snapshot
     },
   }
   return {
     control,
-    agentTeams,
     subagents,
+    sessionProjections,
     services: {
-      get: (name: string): unknown => name === 'agentTeams' ? agentTeams : name === 'subagents' ? subagents : undefined,
+      get: (name: string): unknown => name === 'subagents' && !control.missingSubagents ? subagents
+        : name === 'sessionProjections' && !control.missingProjections ? sessionProjections : undefined,
     },
     setRoot(caller: object, root: object = caller): void { roots.set(caller, root) },
   }
