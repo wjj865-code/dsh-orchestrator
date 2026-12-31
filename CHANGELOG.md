@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- **新功能：自适应子代理模型路由（提示层，方案 A）**。静态 `presetModels` 优先，已配置角色仍必须按对应值；未配置静态路由的受管角色默认继承，也可由协调者（默认模型）在 `orch-execute` 技能中自评简单/中等/复杂任务，经 `list_subagent_models` 按无参→`provider`→`provider`+`model` 查询后，从列表实际返回的标识自选便宜/均衡/强模型与低/中/高思考强度，查不到或不确定时继承默认。协调者运行时路由指引同步允许未列出的预设省略三参数继承或按技能自选。动态自选被宿主拒绝（如 `MODEL_ROUTE_NOT_ALLOWED`、未授权或不可用）时，规程要求模型从列表内可用路由改选或回退继承默认，不卡死、不谎称成功；静态已配置角色被拒须如实报告。插件不强制、不自动改选或回退，不记录或学习模型速度、质量、稳定性或成本表现；issue #77 仅部分覆盖并保持 OPEN（本 PR 只 `Refs #77`）。
+- **新功能：自适应子代理模型路由（提示层，方案 A）**。静态 `presetModels` 优先，已配置角色仍必须按对应值；未配置静态路由的受管角色默认继承，也可由协调者（默认模型）在 `orch-execute` 技能中自评简单/中等/复杂任务，经 `list_subagent_models` 按无参→`provider`→`provider`+`model` 查询后，从实时返回的所有已授权 provider 中自选便宜/均衡/强模型与相应思考强度（当前实机示例含 `deepseek-account` 与 `magpie` 及其 `magpie/auto/...` routing group，以实时返回为准，不限 `deepseek-account`）。模型列表展示为 `<provider>/<modelId>`（如 `magpie/auto/minimax-m4`、`deepseek-account/deepseek-flash`），传给 `subagent` 时 `provider` 填裸名（如 `magpie`）、`model` 去掉 `<provider>/` 前缀后填 `modelId`（如 `auto/minimax-m4`），否则会拼成 `magpie/magpie/...` 双前缀并被 `MODEL_ROUTE_NOT_ALLOWED` 拒绝；`reasoning_effort` 只取该模型实时返回的枚举（如当前 `auto/minimax-m4` 返回 `low/medium/high/xhigh/max`，`auto/deepseek-v4.1-flash` 仅 `low/high/max`，均为当前示例），目标档位缺失时选返回中最接近的相邻档（可参考 `default` 标注），无合适档或不确定就省略该参数继承模型默认，仍不确定整条路由则继承默认。协调者运行时路由指引同步允许未列出的预设省略三参数继承或按技能自选。动态自选被宿主拒绝（如 `MODEL_ROUTE_NOT_ALLOWED`、未授权或不可用）时，规程要求模型从列表内可用路由改选或回退继承默认，不卡死、不谎称成功；静态已配置角色被拒须如实报告。插件不强制、不自动改选或回退，不记录或学习模型速度、质量、稳定性或成本表现；issue #77 仅部分覆盖并保持 OPEN（本 PR 只 `Refs #77`）。
 - **同步文档**：README、CONFIG、LIMITATIONS、ROADMAP、ARCHITECTURE、TOOLS 与 CHANGELOG 口径一致；不新增配置键、路由逻辑、工具、客户端、依赖或测试，`package.json` 版本仍为 3.2.0，正式发布另行处理。
 
 ## 3.2.0（2027-01-01）—— 按预设指定模型（可选），执行者写任务门禁调整
