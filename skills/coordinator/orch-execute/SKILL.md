@@ -36,7 +36,11 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（挂载层默认只读；保留平台 Shell，写入不被写任务门禁或路径后检拦截，但真实改动使证据失效，受保护分支改动仍会判失败且不回滚）。
    - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + 官方 worktree 工具；常规继承协调者的 worktree，无需再 enter/exit；直派任务可用自己的工具自行切换）。
    - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（挂载层默认只读，只读文件与跑只读验证命令；保留平台 Shell，写任务门禁不检查只读角色，真实改动使证据失效，受保护分支改动仍会判失败且不回滚，详见 `orch-verify`）。
-   - 如需按复杂度选模型，先用 `list_subagent_models` 查看可用模型，再在 `subagent` 中传入 `provider` + `model`（`reasoning_effort` 可选，且依赖前两者）。
+   - **按任务难度选择子代理模型（仅未配置静态路由时）**：`presetModels` 已为某角色配置完整静态路由时该角色优先，必须按运行时「预设模型路由」给出的 `provider`/`model`（该行列出了 `reasoning_effort` 的同时传）派发，不参与自动选型；`orch-assistant` 与 `orch-coordinator` 始终跟随部署默认。仅为未配置静态路由的受管角色/子任务，在每次新建 `subagent` 前由协调者（自身保持默认模型）自评难度并选型；`send_message` 续派沿用既有会话模型，不重新选型。
+     - **三档映射**：简单任务→便宜模型 + 低思考强度；中等任务→均衡模型 + 中思考强度；复杂任务→强模型 + 高思考强度。只用 `list_subagent_models` 当前返回的 provider、model 与 effort 标识，不硬编码模型名或思考强度值，不臆造价格、能力或额度；目录信息不足以判断成本/能力或档位时按不确定处理，继承默认。
+     - **发现顺序**：先 `list_subagent_models` 不带参数查看可用 provider；再仅传 `provider` 查询该提供商的模型；最后传 `provider` + `model` 查询可用思考强度。只从当前列表返回且适合该档位的候选中选；传参给 `subagent` 时 `provider` 与 `model` 必须成对，`reasoning_effort` 可选且依赖前两者，用列表实际返回的 effort 标识。查不到、没有合适候选或不确定时，省略 `provider`、`model`、`reasoning_effort`，继承默认。
+     - **拒绝与回退**：动态自选路由被宿主拒绝（如 `MODEL_ROUTE_NOT_ALLOWED`、未授权或不可用）时，按错误信息从 `list_subagent_models` 当前允许的候选里改选可用路由，或省略三个参数回退继承默认后再试，不卡死、不反复盲试同一被拒路由。若仍失败或子代理未按所选模型启动，必须如实报告限制与实际选择，不得谎称已按指定模型成功。静态已配置角色仍须使用给定值；其被拒时如实报告，不擅自改选。
+     - **理由记录**：每次难度选型用一句话简短记录档位、选择与原因（如「中等任务：均衡模型，列表直选」或「列表无合适候选，继承默认」），可写在任务单、回报或交付汇报；不另建配置文件，也不记录或学习模型速度、质量、稳定性、成本表现。
    - **每次新建角色子代理都必须在 `subagent` 顶层参数显式传 `agent_preset`**：探索 `orch-explorer`、计划 `orch-planner`、执行 `orch-executor`、验收 `orch-verifier`；不得只靠 `name` / `description` / `prompt` 或默认值。
    - 优先逐个直接调用，不要把子代理塞进可能丢可选字段的包装或并行调用；若并行，逐个确认每次调用都带正确的 `agent_preset`。
    - 派发后、授权写文件前核对子代理实际 preset 或工具面（可让其用 `orch_mode status` 自报），不能凭工具返回名称或通知标题判定；若已错派为只读，立即停止，`send_message` 不能改角色，须换新名称新建并显式传正确 `agent_preset`。

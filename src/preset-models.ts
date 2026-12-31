@@ -82,7 +82,7 @@ export const renderPresetModelGuide = (models: PresetModelsConfig | undefined): 
     '## 预设模型路由',
     '调用 subagent 派发下列预设时，必须按对应值传 provider、model；该行列出了 reasoning_effort 的同时传该参数（工具参数为 snake_case，未列出的省略 reasoning_effort）：',
     ...lines,
-    '- 未列出的预设保持继承：调用 subagent 时省略 provider、model、reasoning_effort。',
+    '- 未列出的预设没有静态路由：调用 subagent 时省略 provider、model、reasoning_effort 继承默认，或按 orch-execute 技能自评任务难度，经 list_subagent_models 自选可用路由（provider 与 model 成对，reasoning_effort 可选）；查不到、没有合适候选或不确定时就继承默认。',
     '- 宿主可能因授权或模型可用性拒绝所选路由；若 subagent 报错或未按指定模型启动，必须如实报告，不得声称已按指定模型成功。',
   ].join('\n')
 }
