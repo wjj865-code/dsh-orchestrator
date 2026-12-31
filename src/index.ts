@@ -10,6 +10,7 @@ import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, evidenceGate, isManagedPreset, presetOf,
 } from './guards.ts'
 import { registerPrompt } from './prompt.ts'
+import { normalizePresetModels } from './preset-models.ts'
 import { installQuestionForward } from './question-forward.ts'
 import {
   defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
@@ -29,6 +30,8 @@ export const kernelConfigSchema = z.object({
   idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000),
   idleWatchdogIntervalMinutes: z.number().positive().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000),
   maxActiveTaskSessions: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_ACTIVE_TASK_SESSIONS),
+  // 宽松解析：单条坏配置只降级为继承，不触发整份内核配置回落。
+  presetModels: z.unknown().default({}).transform(normalizePresetModels),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
 
@@ -39,6 +42,11 @@ export const Config = Schema.object({
   idleWatchdogMinutes: Schema.number().default(DEFAULT_WATCHDOG_TIMEOUT_MS / 60_000).volatile(),
   idleWatchdogIntervalMinutes: Schema.number().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000).volatile(),
   maxActiveTaskSessions: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_ACTIVE_TASK_SESSIONS).volatile(),
+  presetModels: Schema.dict(Schema.object({
+    provider: Schema.string(),
+    model: Schema.string(),
+    reasoningEffort: Schema.string(),
+  })).default({}).volatile(),
 }).loose()
 
 const toolArgsSchema = z.object({
@@ -175,7 +183,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
     installQuestionForward(ctx)
     createWriteGuard(ctx, { protectDefaultBranch: () => getConfig().protectDefaultBranch })
   }
-  registerPrompt(ctx)
+  registerPrompt(ctx, () => getConfig().presetModels)
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
   } else {

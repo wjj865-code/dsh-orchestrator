@@ -1,24 +1,24 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-29",
+  "frozenAt": "2026-12-31",
   "definition": {
     "codeLines": "src/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用数；仅统计报告，不作下限",
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 26,
-    "totalLines": 5221,
-    "codeLines": 4576,
-    "commentLines": 182,
-    "blankLines": 463,
-    "astStatements": 3987
+    "files": 27,
+    "totalLines": 5333,
+    "codeLines": 4665,
+    "commentLines": 194,
+    "blankLines": 474,
+    "astStatements": 4066
   },
   "type": {
     "asExpressions": 49,
-    "asConst": 11,
-    "questionTokens": 324,
-    "conditionalExpressions": 220,
+    "asConst": 13,
+    "questionTokens": 339,
+    "conditionalExpressions": 229,
     "catchClauses": 101,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -27,14 +27,14 @@
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 162,
-        "lines": 547
+        "line": 165,
+        "lines": 549
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 386,
-        "lines": 275
+        "line": 389,
+        "lines": 277
       }
     ]
   },
@@ -229,17 +229,17 @@
     {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS",
-      "line": 25,
+      "line": 26,
       "kind": "value"
     }
   ],
   "assertions": {
-    "raw": 2639,
+    "raw": 2836,
     "skipped": 0
   },
   "tests": {
-    "files": 37,
-    "lines": 11045
+    "files": 40,
+    "lines": 11838
   },
   "docs": {
     "files": 11,

@@ -10,6 +10,8 @@ import type { GuardAgent } from './guards.ts'
 import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState } from './state.ts'
 import { selectMessageTemplate } from './communication.ts'
+import { renderPresetModelGuide } from './preset-models.ts'
+import type { PresetModelsConfig } from './preset-models.ts'
 import { invoke, writableScopesOf } from './team.ts'
 
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, ...MANAGED_PRESETS])
@@ -46,7 +48,7 @@ export function renderStatusCard(ctx: Context, state: OrchState, preset: string 
 export const PROMPT_NAME = 'orchestrator:v1-status'
 export const PROMPT_ORDER = 134
 
-export function registerPrompt(ctx: Context): void {
+export function registerPrompt(ctx: Context, getPresetModels?: () => PresetModelsConfig | undefined): void {
   const systemPrompt = ctx.systemPrompt
   if (systemPrompt === undefined) {
     invoke(ctx.logger, 'warn', 'orchestrator: systemPrompt 不可用，状态卡未注册')
@@ -61,7 +63,12 @@ export function registerPrompt(ctx: Context): void {
       if (preset === undefined) return ''
       const cwd = workingDirectoryOf(ctx, agent) ?? cwdOf(agent)
       const state = readStateAt(stateFileForRoot(findStateRoot(cwd)))
-      return renderStatusCard(ctx, state, preset, agent)
+      const card = renderStatusCard(ctx, state, preset, agent)
+      if (preset !== COORDINATOR_PRESET) return card
+      // 每步重读最新模型配置；仅协调者拿到派发路由指引，无配置时不改变既有 prompt。
+      const guide = renderPresetModelGuide(getPresetModels?.())
+      if (guide === '') return card
+      return card === '' ? guide : `${card}\n\n${guide}`
     },
   })
 }

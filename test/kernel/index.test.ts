@@ -58,11 +58,17 @@ const call = async (tool: HostTool, repo: string, args: Record<string, unknown>,
 
 const violations: OrchState['violations'] = [{ time: 1, agent: 'orch-executor（e-1）', paths: ['src/a.ts'], reason: 'outside-scope' }]
 
+interface PromptContextEntry {
+  name: string
+  text?: (input: { agent?: unknown }) => string
+}
+
 class MinimalSystemPrompt extends Service {
+  readonly contexts: PromptContextEntry[] = []
   constructor(ctx: Context) { super(ctx, 'systemPrompt') }
   tools(_provider: unknown): () => void { return () => {} }
   section(_definition: unknown): () => void { return () => {} }
-  context(_definition: unknown): () => void { return () => {} }
+  context(definition: PromptContextEntry): () => void { this.contexts.push(definition); return () => {} }
 }
 
 class AgentTeamsStub extends Service {
@@ -101,7 +107,7 @@ const resultTextOf = (result: ToolExecutionResult): string =>
 /** 真实 Cordis + ToolsService + Loader：Loader 的 create/update 是唯一配置入口，守卫通过真实工具派发观察。 */
 const loadKernel = async (repo: string, config: Record<string, unknown>) => {
   const app = new Context()
-  new MinimalSystemPrompt(app)
+  const promptService = new MinimalSystemPrompt(app)
   new AgentTeamsStub(app, fakeTeam({ tasks: [teamTask('executor-1', ['src'])] }))
   const tools = new ToolsService(app)
   const loaderFiber = app.plugin(Loader, { baseUrl: PACKAGE_URL })
@@ -151,7 +157,7 @@ const loadKernel = async (repo: string, config: Record<string, unknown>) => {
     await loaderFiber.dispose()
     await app.fiber.dispose()
   }
-  return { app, tools, id, entry, fiber, warnings, executeWrite, close }
+  return { app, tools, id, entry, fiber, warnings, executeWrite, close, prompts: promptService }
 }
 
 test('入口契约：根只注册 orch_mode、workspace_active_branches、状态卡、写域后检两个 Hook 与看门狗，不再持有哨兵/心跳运行时', () => {
@@ -173,12 +179,13 @@ test('入口契约：根只注册 orch_mode、workspace_active_branches、状态
 
 test('kernelConfigSchema：根只保留主分支保护、看门狗三键与派发并发上限，默认值不变，非法配置回落默认并 warn', () => {
   const defaults = kernelConfigSchema.parse({})
-  assert.deepEqual(Object.keys(defaults).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch'])
+  assert.deepEqual(Object.keys(defaults).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'presetModels', 'protectDefaultBranch'])
   assert.equal(defaults.protectDefaultBranch, true)
   assert.equal(defaults.idleWatchdog, true)
   assert.equal(defaults.idleWatchdogMinutes, 15)
   assert.equal(defaults.idleWatchdogIntervalMinutes, 5)
   assert.equal(defaults.maxActiveTaskSessions, 4)
+  assert.deepEqual(defaults.presetModels, {})
   assert.equal(kernelConfigSchema.parse({ protectDefaultBranch: false, idleWatchdog: false }).idleWatchdog, false)
   const f = setup()
   apply(asContext(f.ctx), { protectDefaultBranch: 'yes' })
@@ -202,12 +209,70 @@ test('并行任务会话上限：根 Config 与 kernelConfigSchema 默认 4，�
     assert.equal(kernelConfigSchema.safeParse({ maxActiveTaskSessions: bad }).success, false, `应拒绝 ${String(bad)}`)
   }
   const dict = Config.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
-  assert.deepEqual(Object.keys(dict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch'])
+  assert.deepEqual(Object.keys(dict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'presetModels', 'protectDefaultBranch'])
   assert.equal(dict.maxActiveTaskSessions?.meta?.default, 4)
   assert.equal(dict.maxActiveTaskSessions?.meta?.volatile, true)
+  assert.equal(dict.presetModels?.meta?.volatile, true)
+  assert.deepEqual(dict.presetModels?.meta?.default, {})
   const f = setup()
   apply(asContext(f.ctx), { maxActiveTaskSessions: 0 })
   assert.equal(f.warnings.some(message => message.includes('内核配置非法')), true)
+})
+
+test('根配置 presetModels：坏条目只降级自身为继承，不让整份内核配置回落或告警', () => {
+  const f = setup()
+  apply(asContext(f.ctx), {
+    protectDefaultBranch: false,
+    presetModels: {
+      'orch-executor': { provider: ' acme ', model: ' large ', reasoningEffort: ' high ' },
+      'orch-planner': { provider: 42, model: null },
+      'standard': { provider: 'x', model: 'y' },
+    },
+  })
+  assert.deepEqual(f.warnings, [], '单条 presetModels 坏数据不得触发内核配置非法告警')
+  const parsed = kernelConfigSchema.parse({
+    protectDefaultBranch: false,
+    presetModels: { 'orch-executor': { provider: 'acme', model: 'large' }, 'orch-explorer': 'broken', 'orch-planner': { provider: 1 } },
+  })
+  assert.equal(parsed.protectDefaultBranch, false)
+  assert.deepEqual(parsed.presetModels, { 'orch-executor': { provider: 'acme', model: 'large' } })
+  const nonObject = kernelConfigSchema.parse({ protectDefaultBranch: false, presetModels: ['bad'] })
+  assert.equal(nonObject.protectDefaultBranch, false)
+  assert.deepEqual(nonObject.presetModels, {})
+})
+
+test('真实 Loader：presetModels 热更新不重挂 Fiber，协调者 prompt 下一步即读新路由', async () => {
+  const { root, repo } = makeMainRepo()
+  try {
+    const host = await loadKernel(repo, {
+      presetModels: { 'orch-executor': { provider: 'prov-old', model: 'model-old', reasoningEffort: 'high' } },
+    })
+    try {
+      const entry = host.prompts.contexts.find(item => item.name === 'orchestrator:v1-status')
+      assert.ok(entry?.text !== undefined)
+      const coordinator = { id: 'c-1', session: { id: 'c-1', header: { agentPreset: 'orch-coordinator', cwd: repo } } }
+      const first = entry.text({ agent: coordinator })
+      for (const value of ['orch-executor', 'prov-old', 'model-old', 'high']) assert.ok(first.includes(value), `初始路由指引缺少 ${value}`)
+
+      const activeFiber = host.entry.fiber
+      assert.ok(activeFiber !== undefined)
+      const activeState = activeFiber.state
+      await host.app.loader.update(host.id, {
+        config: { presetModels: { 'orch-planner': { provider: 'prov-new', model: 'model-new' } } },
+      })
+
+      assert.equal(host.app.loader.resolve(host.id).fiber, activeFiber, '热更新不得重挂 Fiber')
+      assert.equal(activeFiber.state, activeState, '热更新后同一 Fiber 仍为原 ACTIVE 状态')
+      const second = entry.text({ agent: coordinator })
+      for (const value of ['orch-planner', 'prov-new', 'model-new']) assert.ok(second.includes(value), `热更新后路由指引缺少 ${value}`)
+      assert.equal(second.includes('prov-old'), false, '旧路由配置不得残留')
+      assert.equal(host.warnings().some(message => message.includes('内核配置非法')), false)
+    } finally {
+      await host.close()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('真实 Loader：默认配置保护 main 分支，正小数与未知配置键被接受', async () => {

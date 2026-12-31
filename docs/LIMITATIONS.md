@@ -45,6 +45,7 @@
 - `start` 会清空旧证据与 `lastWriteAt`，并要求官方 Team 可用且无遗留 in_progress 任务；`complete` 置 `active=false`、`phase=deliver`；`cancel` 重置其余插件状态；三者都保留 `violations` 历史（`state.violations` 与 `.dsh-orch/violations.jsonl` 追加，上限 50，超过丢最旧）。三者都不维护写域。没有历史状态回放或自动清理审计。
 - 每个检出根一个编排状态：同一 W 内的并行子代理共享 `active` 与证据（不按任务再分）；不同 W 各自独立。写域由官方 Team 任务归属即时决定，可按任务并存但相邻/重叠任务会影响同一仓库；没有按任务的插件状态隔离。
 - 没有自动合并：worktree 里的改动不在用户工作树，是否合并、何时合并由人和协调者决定。官方 worktree 插件不提供合并工具。
+- 预设模型只是静态角色偏好：`presetModels` 仅在协调者系统提示中给出非强制的 `subagent` 路由建议（模型可能不遵守，宿主按 `allowedModels`/授权校验并可能拒绝，插件不能强制、不自动改选或回退），哨兵由插件直传 `agentOptions`、被拒时本次启动失败并按既有退避；`orch-assistant`/`orch-coordinator` 在 DSH 0.4.0-rc.2 顶层会话无法按预设指定模型；不含按任务难度自动选模型或按模型表现学习（#77/#7/#8）。
 
 ## 官方插件依赖
 

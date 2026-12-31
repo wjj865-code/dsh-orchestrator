@@ -3,6 +3,8 @@
 import Schema from '@deepseek-ai/schemastery'
 import { z, type ZodType } from 'zod'
 import type { Context, LoaderEntry } from './context.ts'
+import { SENTINEL_PRESET } from './guards.ts'
+import { presetModelsFromRawConfig, resolvePresetRoute } from './preset-models.ts'
 import { PROGRESS_HEARTBEAT_DEFAULTS } from './progress-watch.ts'
 import { createSentinel, type SentinelRuntime } from './sentinel.ts'
 import { SENTINEL_DEFAULTS } from './sentinel-policy.ts'
@@ -77,6 +79,8 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
         progressHeartbeatMs: () => config.progressHeartbeatMinutes * 60_000,
         progressStallMs: () => config.progressStallMinutes * 60_000,
         progressCooldownMs: () => config.progressCooldownMinutes * 60_000,
+        // 根 orchestrator 行的 presetModels 每次启动前重读；热改后下一次哨兵启动即生效。
+        modelRoute: () => resolvePresetRoute(presetModelsFromRawConfig(legacyEntry(ctx)?.options.config), SENTINEL_PRESET),
       })
     } catch (error) {
       warn(`sentinel: 哨兵运行时初始化失败，已降级关闭：${error instanceof Error ? error.message : String(error)}`)
