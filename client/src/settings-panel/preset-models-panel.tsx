@@ -316,7 +316,7 @@ export function PresetModelsForm({ form, loadCatalog }: PresetModelsFormProps) {
       {snapshot.status === 'ready' && !snapshot.writable
         ? <p className="orch-settings-state">宿主当前为只读模式，预设模型设置不可修改。</p>
         : null}
-      <footer className="orch-settings-card orch-settings-foot" aria-label="预设模型设置操作">
+      <footer className="orch-settings-card orch-settings-foot orch-settings-presetFoot" aria-label="预设模型设置操作">
         <span
           className={statusFailed ? 'orch-settings-notice is-error' : 'orch-settings-notice'}
           role="status"

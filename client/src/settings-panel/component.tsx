@@ -54,16 +54,18 @@ const CSS = `
 .orch-settings-preset{display:flex;flex-direction:column;gap:10px;padding-top:16px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
 .orch-settings-presetId{margin-left:6px;color:var(--dsw-alias-label-tertiary,#8a8f99);font-size:12px;font-weight:400;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .orch-settings-locked{flex:0 0 auto;max-width:210px;color:var(--dsw-alias-label-tertiary,#8a8f99);font-size:12px;line-height:18px;text-align:right}
-.orch-settings-link{flex:0 0 auto;padding:0;border:0;background:none;color:var(--dsw-alias-state-business-primary,#4d6bfe);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.orch-settings-link{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 8px;border:0;background:none;color:var(--dsw-alias-state-business-primary,#3b55d9);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
 .orch-settings-link:hover:not(:disabled){text-decoration:underline}
 .orch-settings-link:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:2px;border-radius:4px}
 .orch-settings-link:disabled{opacity:.45;cursor:not-allowed}
-.orch-settings-presetGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:12px}
-.orch-settings-presetField{display:flex;flex-direction:column;gap:4px;min-width:0}
+.orch-settings-presetGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.orch-settings-presetField{display:flex;flex-direction:column;gap:6px;min-width:0}
 .orch-settings-presetLabel{color:var(--dsw-alias-label-secondary,#55585f);font-size:12px;line-height:18px}
-.orch-settings-input.orch-settings-presetInput{width:100%;min-width:0}
+.orch-settings-input.orch-settings-presetInput{box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:44px}
 .orch-settings-presetError{text-align:left}
-@media (max-width:560px){.orch-settings-presetGrid{grid-template-columns:1fr}.orch-settings-row{flex-wrap:wrap;gap:8px}.orch-settings-locked{text-align:left;max-width:none}}
+.orch-settings-presetFoot .orch-settings-reset,.orch-settings-presetFoot .orch-settings-save{height:44px}
+.orch-settings-presetFoot .orch-settings-save{background:var(--dsw-alias-state-business-primary,#3b55d9)}
+@media (max-width:560px){.orch-settings-row{flex-wrap:wrap;gap:8px}.orch-settings-locked{text-align:left;max-width:none}}
 @media (prefers-reduced-motion:reduce){.orch-settings *{transition:none}}
 `
 

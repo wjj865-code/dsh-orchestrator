@@ -11,7 +11,7 @@
 | 顺序 | 里程碑（建议版本） | 主题 | 状态 | 前置 / 说明 |
 |---|---|---|---|---|
 | 1 | M1（1.9.0） | 轻量 worktree 隔离 + `workspace_active_branches` 通用工具 | ✅ 已完成（2026-12-16） | 标准 §2.3；通用工具 + 删除派发期 worktree 逻辑均已落地 |
-| 2 | M2（1.10.x） | 智能编排设置「预设模型」：按内置预设配置首选模型/思考强度 | ✅ 已完成（3.2.0）；未发布补充 | 五个预设静态配置生效（协调者提示非强制 + 哨兵直传），assistant/coordinator 跟随默认；未发布加入协调者提示层按难度自选规程（静态优先、插件不强制/不自动回退），插件硬选型与性能学习仍后续，#77 仅部分覆盖 |
+| 2 | M2（1.10.x） | 智能编排设置「预设模型」：按内置预设配置首选模型/思考强度 | ✅ 已完成（3.2.0；3.2.1 修复设置页字段重叠）；未发布补充 | 五个预设静态配置生效（协调者提示非强制 + 哨兵直传），assistant/coordinator 跟随默认；未发布加入协调者提示层按难度自选规程（静态优先、插件不强制/不自动回退），插件硬选型与性能学习仍后续，#77 仅部分覆盖 |
 | 3 | M3（1.11.x） | 会话「任务关系图」tab | 📋 后续 | 基于 `conversation.view` slot 与当前会话 `agentTeam` 投影；展示逻辑参考旧任务组关系图 |
 | 4 | M4（待定） | 按领域整理工程目录结构 | 📋 已排期 | 无前置，不依赖 M2/M3；仅调整目录/导入与同步文档，不改运行时行为 |
 | 5 | M5（待定） | 重启恢复：主助理自动收到「继续未完成的任务」提示 | 📋 已排期 | 独立于 M2–M4；默认开启，仅对确有未完成待核对派发的主助理受控唤醒，可在设置关闭；官方恢复闸门与宿主能力待真机验证 |
@@ -41,7 +41,7 @@
 - **写任务门禁与写后守卫**：写域后检/路径白名单/自授权拒绝实现复杂、ROI 低、属设计失误，不符合插件轻量化核心设计，已改为官方团队任务写域 advisory + 最小写任务门禁：`tools/pre-execute` 只对当前有效 executor 的非豁免工具读取公开 `agentTeam` 投影，要求本人有 `in_progress` 官方任务（不读 `write_scopes`、不查路径、不要求 active/enabled、允许自建/claim，投影不可用 fail-closed；`team_task_*` 豁免）；受保护分支改动与写后守卫不可用仍由前后 Git 快照发现，`tools/post-execute` 判失败但不回滚，违规条目只记录 `protected-branch` 并入 `state.violations` 与 `violations.jsonl`；任意路径真实净变化使旧证据失效；`.dsh-orch` 与 `.gitignore` 命中豁免。主分支保护始终生效（只看 `protectDefaultBranch`，默认 true，显式 false 才放行，不要求编排开启）。`state.requireWorktreeOnParallel` 是废弃持久化兼容位；`state.writeScopes` 已删除，旧 state 残留读取忽略。拒绝文案与报错使用 `ORCH_TASK_REQUIRED` / `ORCH_WRITE_VIOLATION` / `ORCH_POSTCHECK_UNAVAILABLE`。
 - **已定结论**：D1② 始终保护；D2 指令约定无锁；D3 minor 直接移除 `worktree_branch` / `base_branch` / `worktree` 返回（strict schema 拒绝旧字段，`isolation` 取代，CHANGELOG 写明兼容影响）；D4 `workspace_path` 兼容路径 / 当前会话有效 cwd，`workspace_id` 经 `ctx.get` 可选；D5 `tool-worktree` 挂在协调者与执行者（两者可进入/切换自己的 worktree），助理 / 只读角色不挂（保留服务行）。
 - **验收**：任务消息含 base 与 `enter_worktree` 前置/中置指令（协调者先进入一次，常规子代理继承同一 W；直派 executor 仍经官方工具进入指定 base）；受管子代理写任务门禁/写后守卫与主分支保护按当前契约由单测与 probe 验证；不再调用 `ctx.worktrees` 做冲突检测/预建；persona / 技能 / 文档 / CHANGELOG / TOOLS / ARCHITECTURE / LIMITATIONS 已同步；历史 M1 数字仅作当时记录，当前结果以最终门禁输出为准。
-## M2 · 智能编排设置「预设模型」（已完成，3.2.0）
+## M2 · 智能编排设置「预设模型」（已完成，3.2.0；3.2.1 修复设置页字段重叠）
 目标：为内置预设配置首选供应商、模型与思考强度，降低每次手选模型的负担。**已落地**：根 `orchestrator` 行新增 volatile `presetModels`（record，键为七个 `orch-*` 预设全名，值 `{ provider?, model?, reasoningEffort? }`）；设置页「智能编排 → 预设模型」五个预设可编辑（探索者/规划者/执行者/验收者/哨兵），`orch-assistant`/`orch-coordinator` 锁定跟随默认（DSH 0.4.0-rc.2 顶层会话不支持按预设指定模型）。字段/继承、目录降级与示例见[配置参考](CONFIG.md#预设模型)。
 - **生效方式（非强制）**：协调者每步按根配置重算并追加路由指引：静态已配置角色必须按对应值，未配置或未成对则继承默认；未配置静态路由的角色也可按 `orch-execute` 提示层规程，由协调者（默认模型）自评难度并经 `list_subagent_models` 自选便宜/均衡/强模型与相应思考强度，查不到或不确定则继承默认。宿主按 `allowedModels`/授权校验并可能拒绝；静态已配置角色被拒须如实报告，动态自选被拒可由模型按技能改选列表内可用路由或回退继承默认，但插件不能强制、不自动改选或回退，模型也可能不遵守。哨兵由插件每次启动前重读根配置并直传 `agentOptions`（camelCase），继承时不传；被拒时本次启动失败并走既有退避。原计划中的 `subagent-model-selection-settings` 候选过滤与独立 runtime context entry 未采用，以本节为准。
 - **未覆盖（后续）**：#77 的核心诉求现由静态角色偏好（优先）与 `orch-execute` 提示层的难度自选规程（仅未配置角色，插件不强制/不自动回退）**部分覆盖**，仍保持 OPEN、本 PR 只 `Refs #77`；插件内置的自动难度选型与硬回退、按 `(provider, model)` 记录速度/质量/稳定性并反馈选型（#7/#8）未实现；`assistant_create_coordinator` 创建时钉住模型（原 M2.2）与 assistant 自身按偏好选择也未实现。
