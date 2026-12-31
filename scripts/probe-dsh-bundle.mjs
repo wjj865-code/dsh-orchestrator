@@ -299,7 +299,7 @@ export function apply(ctx) {
           const rootFields = Object.keys(rootForm?.value ?? {}).sort()
           const sentinelFields = Object.keys(sentinelForm?.value ?? {}).sort()
           report.checks.settingsForms = { root: rootFields, sentinel: sentinelFields }
-          const expectedRoot = ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch']
+          const expectedRoot = ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'presetModels', 'protectDefaultBranch']
           if (JSON.stringify(rootFields) !== JSON.stringify(expectedRoot)) report.errors.push('orchestrator settings form fields mismatch: ' + JSON.stringify(rootFields))
           if (sentinelFields.length !== 13 || !sentinelFields.includes('sentinel') || !sentinelFields.includes('sentinelIntervalMinutes') || !sentinelFields.includes('progressHeartbeat') || sentinelFields.includes('progressSourceNotice')) report.errors.push('sentinel settings form fields mismatch: ' + JSON.stringify(sentinelFields))
           if (sentinelFields.some(field => field.startsWith('idleWatchdog'))) report.errors.push('sentinel settings form leaked watchdog fields: ' + JSON.stringify(sentinelFields))

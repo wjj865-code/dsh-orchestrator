@@ -5,6 +5,8 @@ import type { ConfigForm } from '../types.ts'
 import { DEFAULT_SENTINEL_FIELDS, DEFAULT_WATCHDOG_FIELDS } from './defaults.ts'
 import { isConflict, messageOf, SENTINEL_MODEL, WATCHDOG_MODEL } from './model.ts'
 import type { DraftErrors, DraftOf, FieldValue, FormModel, SentinelFields, WatchdogFields } from './model.ts'
+import { PresetModelsForm } from './preset-models-panel.tsx'
+import type { CatalogState } from './preset-models.ts'
 
 const CSS = `
 .orch-settings{display:flex;flex-direction:column;gap:16px;padding:24px 28px 32px;max-width:720px;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}
@@ -47,6 +49,21 @@ const CSS = `
 .orch-settings-save:active:not(:disabled){filter:brightness(.9)}
 .orch-settings-reset:focus-visible,.orch-settings-save:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:2px}
 .orch-settings-reset:disabled,.orch-settings-save:disabled{opacity:.45;cursor:not-allowed}
+.orch-settings-catalog{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8a8f99)}
+.orch-settings-catalog.is-error{color:var(--dsw-alias-state-error-primary,#ec1313)}
+.orch-settings-preset{display:flex;flex-direction:column;gap:10px;padding-top:16px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1))}
+.orch-settings-presetId{margin-left:6px;color:var(--dsw-alias-label-tertiary,#8a8f99);font-size:12px;font-weight:400;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.orch-settings-locked{flex:0 0 auto;max-width:210px;color:var(--dsw-alias-label-tertiary,#8a8f99);font-size:12px;line-height:18px;text-align:right}
+.orch-settings-link{flex:0 0 auto;padding:0;border:0;background:none;color:var(--dsw-alias-state-business-primary,#4d6bfe);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.orch-settings-link:hover:not(:disabled){text-decoration:underline}
+.orch-settings-link:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:2px;border-radius:4px}
+.orch-settings-link:disabled{opacity:.45;cursor:not-allowed}
+.orch-settings-presetGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:12px}
+.orch-settings-presetField{display:flex;flex-direction:column;gap:4px;min-width:0}
+.orch-settings-presetLabel{color:var(--dsw-alias-label-secondary,#55585f);font-size:12px;line-height:18px}
+.orch-settings-input.orch-settings-presetInput{width:100%;min-width:0}
+.orch-settings-presetError{text-align:left}
+@media (max-width:560px){.orch-settings-presetGrid{grid-template-columns:1fr}.orch-settings-row{flex-wrap:wrap;gap:8px}.orch-settings-locked{text-align:left;max-width:none}}
 @media (prefers-reduced-motion:reduce){.orch-settings *{transition:none}}
 `
 
@@ -396,7 +413,12 @@ function SettingsForm<F extends Record<string, FieldValue>>({
   )
 }
 
-export function OrchestratorSettings({ watchdogForm, sentinelForm }: { readonly watchdogForm: ConfigForm<unknown>; readonly sentinelForm: ConfigForm<unknown> }) {
+export function OrchestratorSettings({ watchdogForm, sentinelForm, presetForm, loadCatalog }: {
+  readonly watchdogForm: ConfigForm<unknown>
+  readonly sentinelForm: ConfigForm<unknown>
+  readonly presetForm?: ConfigForm<unknown>
+  readonly loadCatalog?: () => Promise<CatalogState>
+}) {
   return (
     <div className="orch-settings">
       <style>{CSS}</style>
@@ -418,6 +440,7 @@ export function OrchestratorSettings({ watchdogForm, sentinelForm }: { readonly 
         unavailableText="当前宿主没有暴露哨兵与心跳设置。启用或更新插件并重载后再试。"
         emptyText="暂无可编辑的哨兵与心跳配置。"
       />
+      <PresetModelsForm form={presetForm ?? watchdogForm} loadCatalog={loadCatalog} />
     </div>
   )
 }

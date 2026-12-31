@@ -64,7 +64,8 @@ test('默认值与各自服务端 Config schema、运行时默认值一致：根
   assert.equal((all as readonly string[]).includes('progressSourceNotice'), false, '退役键不可编辑')
   assert.equal((all as readonly string[]).includes('protectDefaultBranch'), false)
 
-  assert.deepEqual(Object.keys(watchdogDict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch'])
+  // presetModels 是根行的另一配置组（单独的客户端用例覆盖），这里只锁看门狗/派发并发与保护开关。
+  assert.deepEqual(Object.keys(watchdogDict).sort().filter(key => key !== 'presetModels'), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'protectDefaultBranch'])
   assert.deepEqual(Object.keys(sentinelDict).sort(), [...SENTINEL_MODEL.editableKeys].sort())
   assert.equal('sentinel' in watchdogDict, false, '根 Config 不再声明哨兵/心跳键')
   assert.equal('idleWatchdog' in sentinelDict, false, '哨兵行不持有看门狗键')

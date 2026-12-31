@@ -7,18 +7,18 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 26,
-    "totalLines": 5238,
-    "codeLines": 4580,
-    "commentLines": 193,
-    "blankLines": 465,
-    "astStatements": 4004
+    "files": 27,
+    "totalLines": 5350,
+    "codeLines": 4669,
+    "commentLines": 205,
+    "blankLines": 476,
+    "astStatements": 4083
   },
   "type": {
     "asExpressions": 49,
-    "asConst": 11,
-    "questionTokens": 318,
-    "conditionalExpressions": 215,
+    "asConst": 13,
+    "questionTokens": 333,
+    "conditionalExpressions": 224,
     "catchClauses": 102,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -27,14 +27,14 @@
       {
         "file": "src/sentinel.ts",
         "name": "createSentinel",
-        "line": 162,
-        "lines": 547
+        "line": 165,
+        "lines": 549
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 386,
-        "lines": 275
+        "line": 389,
+        "lines": 277
       }
     ]
   },
@@ -229,20 +229,20 @@
     {
       "file": "src/sentinel.ts",
       "name": "DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS",
-      "line": 25,
+      "line": 26,
       "kind": "value"
     }
   ],
   "assertions": {
-    "raw": 2615,
+    "raw": 2812,
     "skipped": 0
   },
   "tests": {
-    "files": 36,
-    "lines": 10795
+    "files": 39,
+    "lines": 11587
   },
   "docs": {
     "files": 11,
-    "lines": 1236
+    "lines": 1246
   }
 }

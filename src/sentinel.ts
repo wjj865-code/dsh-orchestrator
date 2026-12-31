@@ -7,6 +7,7 @@ import { agentById, effectivePresetOf } from './agents.ts'
 import type { Context } from './context.ts'
 import { workingDirectoryOf } from './context.ts'
 import { COORDINATOR_PRESET, cwdOf, type GuardAgent } from './guards.ts'
+import type { PresetModelRoute } from './preset-models.ts'
 import {
   evaluateProgressHeartbeat, extractProgressSignals, heartbeatNoticeCommitted, renderHeartbeatNotice,
   type HeartbeatReminder, type ProgressSignals,
@@ -47,6 +48,8 @@ export interface SentinelOptions {
   newMessageId?: () => string
   env?: NodeJS.ProcessEnv
   home?: string
+  /** 每次启动哨兵前读取最新路由；返回 undefined 表示继承父会话模型。 */
+  modelRoute?: () => PresetModelRoute | undefined
 }
 
 export interface SentinelRuntime {
@@ -487,6 +490,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       }, current.timeoutMs())
       cur.timeoutTimer = timeout
 
+      const modelRoute = options.modelRoute?.()
       const spec: Record<string, unknown> = {
         provider: 'spawn',
         agentPreset: SENTINEL_PRESET,
@@ -495,6 +499,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
         prompt: [{ type: 'text', text: packet.text }],
         delivery: 'caller',
         signal: cur.controller.signal,
+        ...modelRoute === undefined ? {} : { agentOptions: { ...modelRoute } },
       }
       const startPromise = Promise.resolve().then(() => subagentService.startActivation(spec))
       let started: { kind: 'value'; value: SubagentActivationLike } | { kind: 'aborted' }

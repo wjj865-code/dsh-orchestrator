@@ -180,7 +180,7 @@ sequenceDiagram
 | `worktree/cleanup` | emit | `{ sessionId, path, cleanup }` | 否 | 观察归档清理；无 start/enter 事件 |
 | `workspace/session-activity` / `session-archived` / `session-stop` / `session-unarchiving` | waterfall / parallel | `SessionActivityRequest` | 可协作停止/跟随 | 归档生命周期；worktree 清理由它驱动 |
 | `system-prompt/assemble` | waterfall | `(assembly, context, next)` | 可整份替换 | 不要用来改工具或加文本；用 `systemPrompt.context`/`section` |
-| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 5 键（看门狗/派发并发热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 13 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
+| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 6 键（看门狗/派发并发/预设模型热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 13 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
 
 > 事件模式：`emit` 只通知；`serial` 依次 await；`parallel` 并行 await；`waterfall` 可拦截/改写，不拥有决定时必须 `return next()`。完整列表以 `cordis_inspect` 的 `Event.listEvents` 为准。`tools/pre-execute` 不能改 `exec.arguments`；`tools.guard` 不能异步；没有 subagent 专属的可否决开始事件（`subagent/start` 只读），但 `agent/created`（含子代理创建）抛错可让创建失败；worktree 没有开始/进入事件。
 > serial 事件要谨慎：`agent/created` 抛错会让 Agent 创建失败，`agent/turn-stopping` / `agent/created` 返回非空值会跳过后续监听器；`tools/change` 监听器抛错会回滚触发它的注册/限制；`session/created` 的同步抛错可 veto 创建（异步拒绝不行），且此时 Agent 尚未注册、不能 append。订阅者不要做无界或阻塞的工作。

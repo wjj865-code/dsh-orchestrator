@@ -1,6 +1,6 @@
 # 配置参考
 
-改法：设置页「智能编排」分看门狗、独立哨兵、进度心跳、派发并发四组，共 17 个可编辑字段，但按插件归属渲染为两张独立表单：根 `id: orchestrator` 管看门狗 3 键与派发并发 `maxActiveTaskSessions`（共 4 键），独立轻量插件 `id: orch-sentinel-runtime`（入口 `@wjj865-code/dsh-orchestrator/sentinel`）管哨兵 9 键与心跳 4 键（共 13 键）；两表各自保存、恢复默认，不合并提交。唯一不可编辑的是 `protectDefaultBranch`，仍手改当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。哨兵默认关闭（`sentinel=false`），默认开启（`progressHeartbeat=true`）的是纯本地进度心跳催办，只提醒协调者、不调用模型；派发并发默认上限 4（`maxActiveTaskSessions=4`）。旧 profile 写在 `orchestrator` 行的哨兵/心跳覆盖继续兼容：新行未显式写出的键回退读取旧 `orchestrator.config`，新行显式键优先；宿主提供 `configEditor` 时启动后自动把旧键迁到新行并清理旧行同名键（先写新行、后清旧行，失败只 warn 并继续兼容读取；无 `configEditor` 只兼容读取、不写盘）。新行手改示例：`- id: orch-sentinel-runtime`、`name: '@wjj865-code/dsh-orchestrator/sentinel'`、`config: { sentinel: true }` 与 `id: orchestrator` 行并列。
+改法：设置页「智能编排」分看门狗、独立哨兵、进度心跳、派发并发四组共 17 个可编辑字段，另设「预设模型」组（见[预设模型](#预设模型)）；按插件行与保存面渲染为三张表单：根 `id: orchestrator` 的看门狗/并发表单管看门狗 3 键与派发并发 `maxActiveTaskSessions`（共 4 键），同根行的「预设模型」表单只读写 `presetModels` 1 键，独立轻量插件 `id: orch-sentinel-runtime`（入口 `@wjj865-code/dsh-orchestrator/sentinel`）管哨兵 9 键与心跳 4 键（共 13 键）；三表各自保存、恢复默认，不合并提交。唯一不可编辑的是 `protectDefaultBranch`，仍手改当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。哨兵默认关闭（`sentinel=false`），默认开启（`progressHeartbeat=true`）的是纯本地进度心跳催办，只提醒协调者、不调用模型；派发并发默认上限 4（`maxActiveTaskSessions=4`）。旧 profile 写在 `orchestrator` 行的哨兵/心跳覆盖继续兼容：新行未显式写出的键回退读取旧 `orchestrator.config`，新行显式键优先；宿主提供 `configEditor` 时启动后自动把旧键迁到新行并清理旧行同名键（先写新行、后清旧行，失败只 warn 并继续兼容读取；无 `configEditor` 只兼容读取、不写盘）。新行手改示例：`- id: orch-sentinel-runtime`、`name: '@wjj865-code/dsh-orchestrator/sentinel'`、`config: { sentinel: true }` 与 `id: orchestrator` 行并列。
 
 ## 配置
 | 字段 | 默认 | 说明 |
@@ -23,16 +23,25 @@
 | `progressStallMinutes` | `20` | 无确认进展满该分钟数时催一次说明卡点；不判定卡死或死锁 |
 | `progressCooldownMinutes` | `15` | 同一无汇报间隔的冷却基数：第 1 次后等 15 分钟、第 2 次后等 30 分钟，最多 3 次；成功对外汇报才清零 |
 | `maxActiveTaskSessions` | `4` | 派发并发上限（正整数）：`assistant_create_coordinator` 新建或唤醒空闲/冷复用前，宿主内除当前主会话外所有 `status='running'` 的顶层普通会话（含手动打开的与 `side`/`rewind`，不含 `origin='subagent'`）加上本插件启动窗口内的暂占名额达上限即拒绝；只拒绝新增，不排队、不取消已有任务，向已运行会话续派不受限；每次派发热读，非法整份配置回落默认 |
+| `presetModels` | `{}` | 按预设指定首选路由：键为七个宿主预设全名 `orch-assistant` / `orch-coordinator` / `orch-explorer` / `orch-planner` / `orch-executor` / `orch-verifier` / `orch-sentinel`，值为 `{ provider?, model?, reasoningEffort? }`（字符串去首尾空白，空串/缺省=继承）。只有 `provider` 与 `model` 同时非空才产生路由，`reasoningEffort` 为空表示模型默认；字段类型错误的条目、未知键与旧短名键被忽略，`presetModels` 非对象按 `{}` 处理、不触发整份配置回落或告警。只有五个预设可生效，见[预设模型](#预设模型) |
 
-字段规格按插件行各有一个消费面：根 `src/index.ts` 的 `Config`/`kernelConfigSchema` 含 `protectDefaultBranch`、看门狗 3 键与 `maxActiveTaskSessions`（`Config` 5 键全 volatile）；独立哨兵插件 `src/sentinel-plugin.ts` 的 `Config`（schemastery，13 键全部 volatile）/`sentinelConfigSchema`（zod，由既有默认值生成）含哨兵 9 键与心跳 4 键，由自己的 `apply` 解析并驱动运行时。默认值仍从 `DEFAULT_WATCHDOG_*`、`SENTINEL_DEFAULTS`、`PROGRESS_HEARTBEAT_DEFAULTS` 与 `DEFAULT_MAX_ACTIVE_TASK_SESSIONS` 派生。退避与冷却序列、提醒次数上限、置信度阈值等内部固定常量不是配置键。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。哨兵/心跳配置经热更新生效；关闭 `sentinel` 会取消在飞审视，关闭 `progressHeartbeat` 立即停止新增心跳催办；并行上限每次派发经根 getter 热读，调高或恢复默认后下一次派发即可用，调低只阻止新增/唤醒，不取消或抢占已有 running。
+字段规格按插件行各有一个消费面：根 `src/index.ts` 的 `Config`/`kernelConfigSchema` 含 `protectDefaultBranch`、看门狗 3 键、`maxActiveTaskSessions` 与 `presetModels`（`Config` 6 键全 volatile；`kernelConfigSchema` 对 `presetModels` 单独宽松归一化，坏条目只降级为继承，不触发整份配置回落）；独立哨兵插件 `src/sentinel-plugin.ts` 的 `Config`（schemastery，13 键全部 volatile）/`sentinelConfigSchema`（zod，由既有默认值生成）含哨兵 9 键与心跳 4 键，由自己的 `apply` 解析并驱动运行时。默认值仍从 `DEFAULT_WATCHDOG_*`、`SENTINEL_DEFAULTS`、`PROGRESS_HEARTBEAT_DEFAULTS` 与 `DEFAULT_MAX_ACTIVE_TASK_SESSIONS` 派生。退避与冷却序列、提醒次数上限、置信度阈值等内部固定常量不是配置键。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。哨兵/心跳配置经热更新生效；关闭 `sentinel` 会取消在飞审视，关闭 `progressHeartbeat` 立即停止新增心跳催办；并行上限每次派发经根 getter 热读，调高或恢复默认后下一次派发即可用，调低只阻止新增/唤醒，不取消或抢占已有 running。
+
+## 预设模型
+- **入口与七预设**：DSH 设置页「智能编排 → 预设模型」逐行列出主会话助手 `orch-assistant`、协调者 `orch-coordinator`、探索者 `orch-explorer`、规划者 `orch-planner`、执行者 `orch-executor`、验收者 `orch-verifier`、哨兵 `orch-sentinel`。探索者/规划者/执行者/验收者/哨兵五行各有「提供商 / 模型 / 思考强度」手填输入（带宿主模型目录建议），留空或点「跟随默认」即继承（页面另有「全部跟随默认」）；主会话助手与协调者两行锁定只读「跟随默认（宿主暂不支持按预设指定）」。配置存于根 `id: orchestrator` 行的 `presetModels`（不是 `orch-sentinel-runtime` 行）。
+- **字段与继承**：`provider` 与 `model` 必须成对，只填一项或只填思考强度时设置页字段级报错并阻止保存（运行时也不产生路由、按继承处理）；`reasoningEffort` 为空=模型默认。设置页只读写五个可编辑预设：清空某预设保存时整条 `unset ['presetModels', 预设]`，只清思考强度发 `unset ['presetModels', 预设, 'reasoningEffort']`，assistant/coordinator 永不写入；字段 trim，坏条目、未知预设与旧短名键忽略，不拖累其它配置。
+- **生效时机**：`presetModels` 是根行 volatile 键（默认 `{}`），设置页保存或宿主热更新后无需重启宿主：协调者指引在同一 `orchestrator:v1-status` 运行时上下文每步按最新根配置重算，下一步生效；哨兵每次 `startActivation` 前重读根行配置，下一次哨兵启动生效；未配置的预设保持跟随默认。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启。
+- **协调者派发（非强制）**：探索者/规划者/执行者/验收者由协调者经官方 `subagent` 派发。插件只在协调者的 `orchestrator:v1-status` 上下文（状态卡之后；无配置时提示词不变）追加「预设模型路由」段，按固定顺序列出已配置且成对的条目，要求调用 `subagent` 时传 `provider`、`model`、`reasoning_effort`（工具参数为 snake_case；`reasoningEffort` 为空则省略该参数；未列出的预设省略三者以继承默认）。模型可能不遵守；宿主按 `allowedModels`、授权与模型可用性校验，可能拒绝所选路由，插件不能强制，也不自动改选或回退；指引要求被拒或未按指定模型启动时如实报告，不得声称已按指定模型成功。
+- **哨兵直传与顶层限制**：`orch-sentinel` 由插件直接启动，每次把解析出的路由作为 `agentOptions`（camelCase：`provider`、`model`、可选 `reasoningEffort`；继承时不传该键）传给 `subagents.startActivation`；未授权或不支持的模型/思考强度会使本次哨兵启动失败并走既有失败记录与退避，不静默成功。`orch-assistant` 与 `orch-coordinator` 在 DSH `0.4.0-rc.2` 的顶层会话不支持按预设指定模型，核心永不为其产生路由，始终跟随部署默认。
+- **模型目录降级与 #77 边界**：设置页经可选宿主模型目录接口给出「提供商 → 模型 → 思考强度」联动建议，仍可手填任意值；接口缺失、读取失败或响应畸形时提示仍可手动填写，部分提供商失败时其余目录可用，均不阻断保存。保存不校验目录或授权列表，实际可用性由派发/启动时宿主校验。本功能是按角色预设的静态首选路由：动态按任务难度自动选模型、按可用模型自主决策、被拒后自动改选，以及记录/学习各模型速度、质量、稳定性等表现（#7/#8）都不在本 PR；issue #77 保持 OPEN（本 PR 只可 `Refs #77`），顶层会话按预设指定模型（原 M2.2 设想）与 assistant 自身按偏好选择亦未实现。
 
 ## 保存与生效
 
 | 要点 | 说明 |
 |---|---|
-| 保存位置、校验与提交 | 设置页经宿主 config editor 写入当前 profile 的 `cordis.patch.yml` 用户层，不是插件目录。根表单只读写 `orchestrator` 行的 4 键（看门狗与派发并发），哨兵表单只读写 `orch-sentinel-runtime` 行的 13 键；两张表单各自校验快照/revision、各自提交。分钟等数值字段须为有限正数，每小时审视/提醒上限、`sentinelContextChars` 与 `maxActiveTaskSessions` 四个整数字段须为正整数；只提交与当前快照不同的字段，不改其它键。「恢复默认」先暂存为编辑草稿，保存时只对本表所属行用 `unset` 让字段回落 schema 默认值，而不是把当前默认值写死；其它键手改仍可继续使用 |
-| 生效方式 | 两张表单的字段都声明为 volatile：各自保存或宿主触发热更新时 loader 直接更新对应行运行中的配置引用，根看门狗/派发并发与独立哨兵/心跳各自热读；哨兵新行在事件服务不可用时 warn 降级不创建运行时。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
-| 作用范围 | 只影响本插件的写任务门禁、程序工具守卫、受保护分支写后守卫、看门狗、哨兵、进度心跳与助理派发准入；不改变官方预设的可见工具面或宿主沙箱。受限预设直接调用 `run_code`/`cua_run_code` 会被执行层拒绝，但模型仍可能看见 `cua_run_code` 的 schema（见[已知限制](LIMITATIONS.md#后检不是沙箱)）。模型调用只在 `sentinel=true` 时发生，心跳只读本地日志；并行上限不是安全或成本硬隔离，只约束助理这一工具入口所在宿主进程 |
+| 保存位置、校验与提交 | 设置页经宿主 config editor 写入当前 profile 的 `cordis.patch.yml` 用户层，不是插件目录。根行看门狗/并发表单只读写 `orchestrator` 行的 4 键，同根行的预设模型表单只读写 `presetModels` 1 键（按五个可编辑预设 path set/unset，不写 assistant/coordinator），哨兵表单只读写 `orch-sentinel-runtime` 行的 13 键；三张表单各自校验快照/revision、各自提交。分钟等数值字段须为有限正数，每小时审视/提醒上限、`sentinelContextChars` 与 `maxActiveTaskSessions` 四个整数字段须为正整数；预设模型校验 provider/model 成对与孤立思考强度，只提交与当前快照不同的字段，不改其它键。「恢复默认」先暂存为编辑草稿，保存时只对本表所属行用 `unset` 让字段回落 schema 默认值，而不是把当前默认值写死；其它键手改仍可继续使用 |
+| 生效方式 | 三张表单的字段都声明为 volatile：各自保存或宿主触发热更新时 loader 直接更新对应行运行中的配置引用，根看门狗/派发并发、presetModels（协调者下一步、哨兵下一次启动）与独立哨兵/心跳各自热读；哨兵新行在事件服务不可用时 warn 降级不创建运行时。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
+| 作用范围 | 只影响本插件的写任务门禁、程序工具守卫、受保护分支写后守卫、看门狗、哨兵（含模型路由透传）、进度心跳、助理派发准入与协调者提示中的预设模型路由指引；不改变官方预设的可见工具面或宿主沙箱。受限预设直接调用 `run_code`/`cua_run_code` 会被执行层拒绝，但模型仍可能看见 `cua_run_code` 的 schema（见[已知限制](LIMITATIONS.md#后检不是沙箱)）。模型调用只在 `sentinel=true` 时发生，心跳只读本地日志；并行上限不是安全或成本硬隔离，只约束助理这一工具入口所在宿主进程 |
 
 示例：
 
@@ -41,6 +50,10 @@
   name: '@wjj865-code/dsh-orchestrator'
   config:
     protectDefaultBranch: false
+    presetModels:
+      orch-explorer: { provider: deepseek, model: deepseek-chat }
+      orch-verifier: { provider: deepseek, model: deepseek-reasoner, reasoningEffort: high }
+      orch-sentinel: { provider: deepseek, model: deepseek-chat }
 ```
 
 ## 状态文件
