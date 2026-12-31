@@ -7,7 +7,6 @@ import { selectMessageTemplate, type MessageTemplateId } from '../../src/communi
 import type { GuardAgent } from '../../src/guards.ts'
 import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
-import { fakeTeam, teamTask } from '../team-fixtures.ts'
 
 const active = () => ({
   ...defaultState(1), active: true, phase: 'execute' as const,
@@ -31,63 +30,48 @@ const evidenceCounts = (value: string | undefined): [number, number] | undefined
   return match === null ? undefined : [Number(match[1]), Number(match[2])]
 }
 
-const scopePaths = (value: string | undefined): string[] =>
-  (value ?? '').split(/[、,，\s]+/).filter(Boolean).sort()
-
-const callerOf = (preset: string, id = `${preset}-1`, cwd?: string) => ({
-  id, session: { id, header: { agentPreset: preset, ...cwd === undefined ? {} : { cwd } } },
-})
-const ctxWith = (team: ReturnType<typeof fakeTeam>) => asContext({ get: team.services.get })
-
 test('状态卡：未开启编排或未知角色不注入', () => {
-  const ctx = ctxWith(fakeTeam())
-  assert.equal(renderStatusCard(ctx, defaultState(1), 'orch-coordinator', callerOf('orch-coordinator')), '')
-  assert.equal(renderStatusCard(ctx, active(), undefined, callerOf('orch-executor')), '')
-  assert.equal(renderStatusCard(ctx, active(), 'standard', callerOf('standard')), '')
-  assert.equal(renderStatusCard(ctx, active(), 'orch-unknown', callerOf('orch-unknown')), '')
+  assert.equal(renderStatusCard(defaultState(1), 'orch-coordinator'), '')
+  assert.equal(renderStatusCard(active(), undefined), '')
+  assert.equal(renderStatusCard(active(), 'standard'), '')
+  assert.equal(renderStatusCard(active(), 'orch-unknown'), '')
 })
 
-test('状态卡：呈现阶段、官方 Team 写域来源与互异证据数；受管角色带越界不回滚提示，协调者不带', () => {
-  const ctx = ctxWith(fakeTeam({ tasks: [teamTask('orch-executor-1', ['src']), teamTask('orch-verifier-1', ['docs'])] }))
-  const card = renderStatusCard(ctx, active(), 'orch-coordinator', callerOf('orch-coordinator'))
+test('状态卡：呈现阶段与互异证据数；仅 executor 带静态写任务门禁提示，所有角色都不再派生有效写域', () => {
+  const card = renderStatusCard(active(), 'orch-coordinator')
   const coordinator = fieldsOf(card)
   assert.equal(coordinator.get('阶段'), 'execute')
-  assert.match(coordinator.get('写域') ?? '', /官方 Team/)
   assert.deepEqual(evidenceCounts(coordinator.get('验证证据')), [2, 3])
   assert.equal(coordinator.has('有效写域'), false)
-  assert.doesNotMatch(card, /越界[^。\n]*不会回滚/)
+  assert.equal(coordinator.has('写入门禁'), false)
+  assert.doesNotMatch(card, /有效写域|越界|写域后检/)
 
-  const executor = renderStatusCard(ctx, active(), 'orch-executor', callerOf('orch-executor', 'orch-executor-1'))
+  const executor = renderStatusCard(active(), 'orch-executor')
   const executorFields = fieldsOf(executor)
   assert.equal(executorFields.get('阶段'), 'execute')
-  assert.deepEqual(scopePaths(executorFields.get('有效写域')), ['src'])
-  assert.match(executor, /越界[^。\n]*不会回滚/)
+  assert.equal(executorFields.has('有效写域'), false)
+  const gate = executorFields.get('写入门禁') ?? ''
+  assert.match(gate, /本人 in_progress 官方任务/)
+  assert.match(gate, /write_scopes 仅 advisory/)
+  assert.match(gate, /不按路径拦截/)
+  assert.match(gate, /受保护分支与证据写后守卫/)
 
-  const verifier = renderStatusCard(ctx, active(), 'orch-verifier', callerOf('orch-verifier', 'orch-verifier-1'))
-  assert.deepEqual(scopePaths(fieldsOf(verifier).get('有效写域')), ['docs'])
-  assert.match(verifier, /越界[^。\n]*不会回滚/)
-
-  const planner = renderStatusCard(ctx, active(), 'orch-planner', callerOf('orch-planner'))
+  for (const preset of ['orch-verifier', 'orch-planner', 'orch-explorer']) {
+    const other = fieldsOf(renderStatusCard(active(), preset))
+    assert.equal(other.has('有效写域'), false, preset)
+    assert.equal(other.has('写入门禁'), false, preset)
+  }
+  const planner = renderStatusCard(active(), 'orch-planner')
   assert.equal(fieldsOf(planner).get('阶段'), 'execute')
-  assert.match(fieldsOf(planner).get('有效写域') ?? '', /只读/)
-
-  const explorer = renderStatusCard(ctx, active(), 'orch-explorer', callerOf('orch-explorer'))
-  assert.match(fieldsOf(explorer).get('有效写域') ?? '', /只读/)
-  assert.match(explorer, /越界[^。\n]*不会回滚/)
 })
 
-test('状态卡：有效写域只按官方 task ownerId 与 in_progress 即时派生；未开启编排不注入', () => {
-  const team = fakeTeam({ tasks: [
-    teamTask('e-1', ['src'], 'in_progress', 'task-1'), teamTask('e-1', ['docs'], 'in_progress', 'task-2'),
-    teamTask('e-1', ['ignored'], 'completed', 'task-3'), teamTask('e-2', ['other'], 'in_progress', 'task-4'),
-  ] })
+test('状态卡：写任务提示是静态规则，不读取 Team 投影或派生有效写域；未开启编排不注入', () => {
   const state = active()
-  const e1 = callerOf('orch-executor', 'e-1')
-  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(ctxWith(team), state, 'orch-executor', e1)).get('有效写域')), ['docs', 'src'])
-  assert.match(fieldsOf(renderStatusCard(ctxWith(team), state, 'orch-executor', callerOf('orch-executor', 'e-3'))).get('有效写域') ?? '', /只读/)
-  team.control.tasks = [teamTask('e-2', ['other'], 'in_progress', 'task-4')]
-  assert.deepEqual(scopePaths(fieldsOf(renderStatusCard(ctxWith(team), state, 'orch-executor', callerOf('orch-executor', 'e-2'))).get('有效写域')), ['other'])
-  assert.equal(renderStatusCard(ctxWith(team), { ...state, active: false }, 'orch-executor', callerOf('orch-executor', 'e-2')), '')
+  const card = renderStatusCard(state, 'orch-executor')
+  assert.equal(card.includes('有效写域'), false)
+  assert.equal(card.includes('只读（无授权）'), false)
+  assert.match(fieldsOf(card).get('写入门禁') ?? '', /write_scopes 仅 advisory/)
+  assert.equal(renderStatusCard({ ...state, active: false }, 'orch-executor'), '')
 })
 
 test('状态卡：五个编排角色按模板目录显示当前回报模板，ROLE_HINT 保留角色默认与流程例外', () => {
@@ -101,7 +85,7 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
   for (const [preset, expectedId] of roles) {
     const template = selectMessageTemplate({ preset })
     assert.equal(template.id, expectedId)
-    const cardFields = fieldsOf(renderStatusCard(ctxWith(fakeTeam()), active(), preset, callerOf(preset)))
+    const cardFields = fieldsOf(renderStatusCard(active(), preset))
     const line = cardFields.get('当前回报模板') ?? ''
     assert.ok(line.includes(template.name), `${preset} 状态卡应显示默认模板名 ${template.name}：${line}`)
     assert.ok(line.startsWith(`${template.name}（任务 / `), `${preset} 状态卡模板首个字段应为可省略任务：${line}`)
@@ -113,7 +97,7 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
       last = at
     }
   }
-  const hintOf = (preset: string): string => fieldsOf(renderStatusCard(ctxWith(fakeTeam()), active(), preset, callerOf(preset))).get('本角色护栏') ?? ''
+  const hintOf = (preset: string): string => fieldsOf(renderStatusCard(active(), preset)).get('本角色护栏') ?? ''
   const coordinatorHint = hintOf('orch-coordinator')
   for (const name of [
     selectMessageTemplate({ preset: 'orch-coordinator' }).name,
@@ -127,8 +111,7 @@ test('状态卡：五个编排角色按模板目录显示当前回报模板，RO
 })
 
 test('状态卡：验收者运行时护栏必审 change-size 与 project-standards，其他预设不含', () => {
-  const ctx = ctxWith(fakeTeam())
-  const verifierCard = renderStatusCard(ctx, active(), 'orch-verifier', callerOf('orch-verifier'))
+  const verifierCard = renderStatusCard(active(), 'orch-verifier')
   const hint = fieldsOf(verifierCard).get('本角色护栏') ?? ''
   assert.ok(hint.length > 0, '验收者状态卡应实际渲染本角色护栏')
   const dimensionOf = (id: string): string => {
@@ -151,7 +134,7 @@ test('状态卡：验收者运行时护栏必审 change-size 与 project-standar
   assert.match(standards, /偏离/, 'project-standards 应指出偏离')
   assert.match(standards, /未覆盖/, 'project-standards 应指出未覆盖')
   for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-assistant', 'orch-sentinel', 'standard']) {
-    const card = renderStatusCard(ctx, active(), preset, callerOf(preset))
+    const card = renderStatusCard(active(), preset)
     assert.equal(card.includes('change-size'), false, `${preset} 不应带验收者审查维度 change-size`)
     assert.equal(card.includes('project-standards'), false, `${preset} 不应带验收者审查维度 project-standards`)
   }
@@ -192,7 +175,7 @@ test('registerPrompt：logger 存在但缺 warn 或 warn 抛错时安全吞错�
   assert.doesNotThrow(() => registerPrompt(asContext({ logger: { warn() { throw new Error('logger offline') } } })))
 })
 
-test('registerPrompt：阶段按宿主 workingDirectory 投影读当前 worktree 状态，有效写域由官方 Team 即时读取', () => {
+test('registerPrompt：阶段按宿主 workingDirectory 投影读当前 worktree 状态，状态卡不读取 Team 或派生有效写域', () => {
   const main = join(tempDir('orch-prompt-proj-'), 'main')
   mkdirSync(join(main, '.git'), { recursive: true })
   const wt = join(main, '.agents', 'worktrees', 'wt-a')
@@ -203,23 +186,25 @@ test('registerPrompt：阶段按宿主 workingDirectory 投影读当前 worktree
   const entries: Array<{ text: (ctx: { agent?: GuardAgent }) => string }> = []
   const agent = { id: 'e-1', session: { id: 'e-1', header: { agentPreset: 'orch-executor', cwd: main } } }
   let projected: string | undefined
-  const team = fakeTeam({ tasks: [teamTask('e-1', ['main-src'])] })
+  let teamReads = 0
   registerPrompt(asContext({
     get: (name: string) => {
       if (name === 'workingDirectory') return { get: (session: object) => session === agent.session ? projected : undefined }
-      return team.services.get(name)
+      if (name === 'subagents' || name === 'sessionProjections') teamReads++
+      return undefined
     },
     systemPrompt: { context: (entry: { text: (ctx: { agent?: GuardAgent }) => string }) => { entries.push(entry); return () => {} } },
   }))
   projected = wt
   const projectedFields = fieldsOf(entries[0].text({ agent }))
   assert.equal(projectedFields.get('阶段'), 'verify')
-  assert.deepEqual(scopePaths(projectedFields.get('有效写域')), ['main-src'])
+  assert.equal(projectedFields.has('有效写域'), false)
+  assert.match(projectedFields.get('写入门禁') ?? '', /write_scopes 仅 advisory/)
   projected = undefined
-  team.control.tasks = [teamTask('e-1', ['main-src'], 'completed')]
   const fallbackFields = fieldsOf(entries[0].text({ agent }))
   assert.equal(fallbackFields.get('阶段'), 'execute')
-  assert.match(fallbackFields.get('有效写域') ?? '', /只读/)
+  assert.equal(fallbackFields.has('有效写域'), false)
+  assert.equal(teamReads, 0, '状态卡不读取 subagents/sessionProjections 服务')
 })
 
 test('registerPrompt：状态卡按当前有效 preset 选护栏，不随创建头', () => {
@@ -237,7 +222,7 @@ test('registerPrompt：状态卡按当前有效 preset 选护栏，不随创建�
   presets.set('card-1', 'orch-coordinator')
   const coordinator = entries[0]!.text({ agent: { session: { id: 'card-1', header: { agentPreset: 'standard', cwd: repo } } } })
   assert.match(coordinator, /禁止写文件\/Shell/)
-  assert.doesNotMatch(coordinator, /越界[^。\n]*不会回滚/)
+  assert.doesNotMatch(coordinator, /有效写域|写入门禁|越界/)
   presets.set('card-2', 'standard')
   assert.equal(entries[0]!.text({ agent: { session: { id: 'card-2', header: { agentPreset: 'orch-coordinator', cwd: repo } } } }), '')
 })

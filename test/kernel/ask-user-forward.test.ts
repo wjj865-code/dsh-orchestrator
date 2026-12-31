@@ -893,7 +893,7 @@ test('旧成功边不被失败重试抹掉；新助理 reuse 成功后最新边�
   }
 })
 
-test('内核把转发装在写域守卫外层：受管执行者在非 Git 目录提问不被后检拒绝，且 pending 期间同根其它受管工具照常完成', async () => {
+test('内核把转发写在写任务门禁与写后守卫外层：受管执行者在非 Git 目录提问照常完成，且 pending 期间同根其它受管工具照常完成', async () => {
   {
     const source = 'assistant-kernel-17a'
     const target = 'executor-kernel-17a'
@@ -930,7 +930,7 @@ test('内核把转发装在写域守卫外层：受管执行者在非 Git 目录
     git(['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init'])
 
     const source = 'assistant-kernel-17b'
-    const target = 'executor-kernel-17b'
+    const target = 'explorer-kernel-17b'
     appendBinding(source, target)
     const steered: unknown[] = []
     const h = await createHarness({ install: false, live: { [source]: liveSteerAgent(source, 'orch-assistant', steered) } })
@@ -944,12 +944,12 @@ test('内核把转发装在写域守卫外层：受管执行者在非 Git 目录
         output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
         async execute(): Promise<string> { probeCalls += 1; return 'probe-ok' },
       })
-      const executor = sessionAgent(target, 'orch-executor', { cwd: repo })
-      const pending = runTool(h.tools, executor, 'ask_user_question', { questions: [{ id: 'q', question: '受管执行者挂起时不应占根锁' }] }, 'kernel-ask-lock')
+      const explorer = sessionAgent(target, 'orch-explorer', { cwd: repo })
+      const pending = runTool(h.tools, explorer, 'ask_user_question', { questions: [{ id: 'q', question: '受管探索者挂起时不应占根锁' }] }, 'kernel-ask-lock')
       await waitFor(() => steered.length === 1, '主会话收到通知')
       assert.equal(h.askCalls.count, 0)
       const probe = await Promise.race([
-        runTool(h.tools, executor, 'probe_managed_work', {}, 'probe-work-1'),
+        runTool(h.tools, explorer, 'probe_managed_work', {}, 'probe-work-1'),
         sleep(1500).then(() => { throw new Error('另一受管工具被挂起中的提问阻塞：转发等待仍占着根锁') }),
       ])
       assert.equal(probe.isError, false, resultText(probe))

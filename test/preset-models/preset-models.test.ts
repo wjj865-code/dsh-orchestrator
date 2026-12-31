@@ -69,8 +69,7 @@ test('根配置：presetModels 默认空对象且是 volatile 键；合法条目
 test('协调者指引：无配置或只有空/不完整/不支持预设时不改变既有 prompt', () => {
   const repo = repoWithState()
   const agent = coordinatorOf(repo)
-  const ctx = asContext({})
-  const base = renderStatusCard(ctx, activeState(), 'orch-coordinator', agent)
+  const base = renderStatusCard(activeState(), 'orch-coordinator')
   assert.ok(base.length > 0)
   const none = registerText(undefined)
   assert.equal(none(agent), base, '未提供模型配置读取时保持原状')
@@ -102,7 +101,7 @@ test('协调者指引：仅列已配置且 provider/model 成对的受管预设�
     'orch-sentinel': { provider: 'prov-sentinel', model: 'model-sentinel' },
   }
   const text = registerText(() => models)(agent)
-  const base = renderStatusCard(asContext({}), activeState(), 'orch-coordinator', agent)
+  const base = renderStatusCard(activeState(), 'orch-coordinator')
   assert.notEqual(text, base, '已配置受管预设时必须追加路由指引')
   assert.ok(text.startsWith(base), '既有状态卡保持不变，只在后附加路由指引')
   const guide = text.slice(base.length)
@@ -129,7 +128,7 @@ test('协调者指引：只对协调者注入，不污染其它预设；每步�
   let models: PresetModelsConfig = {}
   const textOf = registerText(() => models)
   const coordinator = coordinatorOf(repo)
-  const base = renderStatusCard(asContext({}), activeState(), 'orch-coordinator', coordinator)
+  const base = renderStatusCard(activeState(), 'orch-coordinator')
   assert.equal(textOf(coordinator), base)
 
   models = { 'orch-executor': { provider: 'dyn-prov-1', model: 'dyn-model-1', reasoningEffort: 'high' } }
