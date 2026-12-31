@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.1（2027-01-01）—— 修复设置页「预设模型」字段重叠并改为纵向分行
+
+- **修复界面重叠与溢出**：设置页「智能编排 → 预设模型」原先把提供商、模型、思考强度强制排成三列且仅视口 ≤560px 才换列，输入框未设 `box-sizing`，导致相邻输入重叠约 6px、末列超出网格约 18px（桌面实际内容宽 559px、网格 453px 时三列仅约 134/161/134px，长值难以辨认）。现改为无条件单列纵向分行：每个预设的提供商、模型、思考强度各占一行；字段行距 16px、标签与控件间距 6px，与同页其它设置组一致；输入宽 100%、`box-sizing:border-box`、`max-width:100%`、`min-width:0`，长值在输入框内滚动、不撑破外层；输入与预设底部「全部跟随默认/保存」按钮、行内「跟随默认」链接可点高度均为 44px，保留可见 `label`、`:focus-visible` 焦点环与文字对比度（回退色 `#3b55d9`，宿主 token 存在时跟随宿主主题）。不改配置键、校验、继承、目录降级、宿主接口或其它设置组，无新增依赖。
+- **验证**：发布定稿树实测 `pnpm install --frozen-lockfile` exit 0；`pnpm run build:client` exit 0；`pnpm run prepublishOnly` exit 0（含 pretest 全链与 `pnpm test` 403 pass / 0 fail / 0 skipped；`check:version` 3.2.1 一致；`check:docs` 总行数 1247 / 预算 1250）；`pnpm run check:version` exit 0；`pnpm run probe` exit 0（隔离真实桌面 PASS）；`pnpm run probe:layout` exit 0（无头 Chrome 渲染真实组件：实测桌面内容宽 559/487/455/387 → 网格 453/381/349/281px，输入同宽 × 44px、单列纵向独立、输入两两不相交、宿主/卡片/底栏横向溢出 0，长值与焦点/对比度断言通过）。另经隔离 web-test 实机验证（设置内容宽 559/预设卡 503/网格 453、15 个输入 453×44 单列不交叠、溢出 0；desktop 未动）。来源 PR #82（合并提交 `9548f9429e9df1d00025ff97d455ebab92047317`）。本条目准备 v3.2.1 发布，实际 npm 发布与 GitHub Release 由 tag 触发的 release workflow 执行。
+
 ## 3.2.0（2027-01-01）—— 按预设指定模型（可选），执行者写任务门禁调整
 
 - **新功能：按预设指定模型（可选）**。设置页「智能编排 → 预设模型」可给探索者、规划者、执行者、验收者、哨兵指定首选的提供商、模型与思考强度，留空跟随默认；配置保存在根 `orchestrator` 行的 volatile 键 `presetModels`（默认 `{}`），`provider`/`model` 需成对才生效，`reasoningEffort` 为空用模型默认，保存后协调者下一步、哨兵下一次启动生效。协调者经官方 `subagent` 派发时收到非强制路由指引（宿主可能拒绝未授权模型、模型也可能不遵守），哨兵启动直传 `agentOptions`、失败走既有退避；主会话助手与协调者会话在 DSH `0.4.0-rc.2` 顶层会话不支持按预设指定模型，保持跟随默认并在设置页锁定。本功能覆盖静态角色→模型偏好与显式继承及设置入口，不覆盖按任务难度自动选型、按可用模型自行决策或性能学习（[#77](https://github.com/wjj865-code/dsh-orchestrator/issues/77) 保持 OPEN，#7/#8 后续）。
