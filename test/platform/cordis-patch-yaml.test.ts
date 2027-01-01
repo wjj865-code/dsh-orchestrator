@@ -334,9 +334,43 @@ test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill
   assert.equal(listOf(childOf(rootTools, 'config') as YamlRow, 'deny').includes('skill'), false, '窄 deny 不得遮挡 skill 工具')
 })
 
-test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；助理只增官方技能栈与回传工具，deny 原样保留', () => {
+test('协调者按需技能挂载 skills/coordinator 与 skills/planner，orch-model-routing 声明 name/description/whenToUse', () => {
+  const plugins = presetPlugins('orch-coordinator-preset')
+  const filesystem = pluginById(plugins, 'skill-filesystem')
+  assert.ok(filesystem !== undefined, '协调者缺 skill-filesystem')
+  assert.equal(childOf(filesystem, 'name')?.text, "name: '@deepseek-ai/dsh-skill-filesystem'", '协调者 skill-filesystem 插件名不符')
+  const config = childOf(filesystem, 'config')
+  const customDirs = config === undefined ? undefined : childOf(config, 'customSkillDirs')
+  assert.ok(customDirs !== undefined, '协调者 skill-filesystem 缺 customSkillDirs')
+  assert.equal(customDirs.children.length, 2, '协调者追加 coordinator 与 planner 两个技能根')
+  const baseUrl = new URL('../../cordis.patch.yml', import.meta.url).href
+  const packageRoot = dirname(fileURLToPath(new URL('../../package.json', import.meta.url)))
+  const resolved = customDirs.children.map(entry => {
+    assert.ok(entry.text.startsWith('- !!js '), 'customSkillDirs 条目应为 !!js 相对包根解析表达式')
+    return evaluate({ process, baseUrl }, entry.text.slice('- !!js '.length).trim()) as unknown
+  })
+  assert.deepEqual(resolved, [join(packageRoot, 'skills', 'coordinator'), join(packageRoot, 'skills', 'planner')], '协调者技能根必须解析到随包 skills/coordinator 与 skills/planner')
+  const skillFile = readFileSync(new URL('../../skills/coordinator/orch-model-routing/SKILL.md', import.meta.url), 'utf8')
+  assert.match(skillFile, /^name:\s*orch-model-routing\s*$/m, 'orch-model-routing 技能必须声明 name')
+  assert.match(skillFile, /^description:\s*\S/m, 'orch-model-routing 技能必须声明 description')
+  assert.match(skillFile, /^whenToUse:\s*\S/m, 'orch-model-routing 技能必须声明 whenToUse')
+})
+
+test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保留；协调者增挂只读文件工具；助理只增官方技能栈与回传工具，deny 原样保留', () => {
   const coordinator = presetPlugins('orch-coordinator-preset')
   assert.equal(pluginById(coordinator, 'tool-worktree')?.children.some(node => node.text === "name: '@deepseek-ai/dsh-experimental-tool-worktree'"), true, '协调者挂且只挂一条 tool-worktree')
+  const coordinatorFs = pluginById(coordinator, 'tool-fs')
+  assert.ok(coordinatorFs !== undefined, '协调者缺只读 tool-fs')
+  assert.equal(childOf(coordinatorFs, 'name')?.text, "name: '@deepseek-ai/dsh-tool-fs'", '协调者 tool-fs 插件名不符')
+  assert.equal(configValue(coordinatorFs, 'read'), 'true', '协调者 tool-fs.read')
+  for (const key of ['write', 'edit', 'applyPatch']) assert.equal(configValue(coordinatorFs, key), 'false', `协调者 tool-fs.${key}`)
+  const coordinatorSearch = pluginById(coordinator, 'tool-fs-search')
+  assert.ok(coordinatorSearch !== undefined, '协调者缺 tool-fs-search')
+  assert.equal(childOf(coordinatorSearch, 'name')?.text, "name: '@deepseek-ai/dsh-tool-fs-search'", '协调者 tool-fs-search 插件名不符')
+  assert.equal(configValue(coordinatorSearch, 'sampleOverCapGlobResults'), 'false', '协调者 tool-fs-search 不采样超限 glob 结果')
+  for (const id of ['tool-bash', 'tool-pwsh', 'tool-jobs']) {
+    assert.equal(pluginById(coordinator, id), undefined, `协调者不应挂 ${id}`)
+  }
   const coordinatorTools = pluginById(coordinator, 'preset-tools')
   assert.ok(coordinatorTools !== undefined, '协调者缺 preset-tools')
   assert.deepEqual(listOf(childOf(coordinatorTools, 'config') as YamlRow, 'deny'), [
@@ -367,12 +401,6 @@ test('协调者与执行者各挂官方 worktree 导航工具且原有 deny 保�
     'user_terminal_list', 'user_terminal_read', 'cua_run_code', 'wait_agent', 'orch_mode',
     'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
   ])
-  for (const preset of ['orch-coordinator-preset', 'orch-assistant-preset']) {
-    const plugins = presetPlugins(preset)
-    for (const id of ['tool-fs', 'tool-bash', 'tool-pwsh', 'tool-jobs']) {
-      assert.equal(pluginById(plugins, id), undefined, `${preset} 不应挂 ${id}`)
-    }
-  }
   assert.equal(pluginById(presetPlugins('orch-assistant-preset'), 'tool-worktree'), undefined, '助理不挂 worktree 工具')
 })
 

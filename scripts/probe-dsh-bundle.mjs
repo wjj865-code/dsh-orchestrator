@@ -8,11 +8,11 @@
 //      - 独立哨兵运行时行 orch-sentinel-runtime（本包 /sentinel 入口）与 orchestrator 并列激活；宿主 settings.describe 的表单归属：orchestrator 5 键（看门狗 3 + 派发并发 + protectDefaultBranch）、orch-sentinel-runtime 13 键（减重后：哨兵 9 + 心跳 4）
 //      - orch-assistant 工具面完整允许清单：assistant_list_workspaces / assistant_create_coordinator / assistant_answer_question / skill / ask_user_question + 根继承 workspace_active_branches 和探针根夹具 plugin_manager；仍无 write/edit/apply_patch/bash/pwsh/read/glob/grep/终端/任务板/orch_mode/wait_agent
 //      - 宿主私有 cua_run_code 可见性单列；受限角色的实际调用被编排守卫拒绝且未启动程序，哨兵直接工具表必须为空
-//      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
+//      - orch-coordinator 工具面：只读 read/glob/grep，无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
 //        解析出的新会话工具表仍直接包含它，并由该 explorer 实际调用它向 assistant 会话回传成功
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor；verifier 同样发现随包 worker 技能并实际调用 skill 加载 karpathy-guidelines
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-model-routing / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor；verifier 同样发现随包 worker 技能并实际调用 skill 加载 karpathy-guidelines
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 宿主登记指挥舱与目标工作区，助理实际列举并按 ID 派发；根工具 workspace_active_branches 仍对非哨兵六个预设可见，协调者按目标 workspace_id 查询得到目标仓库的 main 分支
 //      - 隔离安装的 loader 不含 auto-memory 行
@@ -509,7 +509,7 @@ export function apply(ctx) {
         const ptcControlOverlay = await inspectPreset('ptc')
         const requiredByRestricted = {
           'orch-assistant': ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill'],
-          'orch-coordinator': ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
+          'orch-coordinator': ['read', 'glob', 'grep', 'subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message'],
           'orch-explorer': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report'],
           'orch-planner': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report'],
           'orch-verifier': ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report', 'skill'],
@@ -665,8 +665,9 @@ export function apply(ctx) {
         .every(t => coord.toolNames.includes(t))
       const hasWaitAgent = coord.toolNames.includes('wait_agent')
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
+      const coordMissingReadTools = ['read', 'glob', 'grep'].filter(name => !coord.toolNames.includes(name))
       const coordLeakedRootTools = leakedRootTools(coord)
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
       const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
@@ -680,6 +681,7 @@ export function apply(ctx) {
         hasSubagentControl,
         hasWaitAgent,
         hasSessionSendMessage,
+        missingReadTools: coordMissingReadTools,
         leakedRootTools: coordLeakedRootTools,
         skillNames: coord.skillNames,
         missingCoordSkills,
@@ -688,6 +690,7 @@ export function apply(ctx) {
         toolNames: coord.toolNames,
       }
       if (coordHasWriteOrShell) report.errors.push('coordinator exposes write/shell tools')
+      if (coordMissingReadTools.length > 0) report.errors.push('coordinator missing read-only file tools: ' + coordMissingReadTools.join(', '))
       if (!hasSessionSendMessage) report.errors.push('coordinator missing session_send_message (completion report)')
       if (JSON.stringify([...subagentPresetEnum].sort()) !== JSON.stringify(['orch-executor', 'orch-explorer', 'orch-planner', 'orch-verifier'])) {
         report.errors.push('unexpected subagent agent_preset enum: ' + JSON.stringify(subagentPresetEnum))
@@ -960,7 +963,7 @@ export function apply(ctx) {
       // executor 默认 native 不要求出现 run_code；内置 ptc 预设的 run_code 作为观察器正控制，排除负断言空命题。
       const PTC_RESTRICTED = [
         ['assistant', assistant, ['assistant_list_workspaces', 'assistant_create_coordinator', 'assistant_answer_question', 'skill']],
-        ['coordinator', coord, ['subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
+        ['coordinator', coord, ['read', 'glob', 'grep', 'subagent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'session_send_message']],
         ['explorer', explorer, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'session_send_message', 'orch_write_report']],
         ['planner', planner, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report']],
         ['verifier', verifier, ['read', 'glob', 'grep', shellName, 'ask_user_question', 'orch_write_report', 'skill']],
@@ -1188,9 +1191,13 @@ export function apply(ctx) {
       })
       const coordAssigned = coordReassign?.value
       const coordReassignOk = coordReassign?.isError === false && coordAssigned?.status === 'in_progress' && coordAssigned?.owner === 'lead'
+      const stateBeforeBlockedStartA = existsSync(stateFileA) ? readFileSync(stateFileA, 'utf8') : null
       const startBlockedARes = await execOne(coord.agent, 'orch_mode', 'probe-start-a-blocked', { action: 'start' })
       const startBlockedAText = outputOf(startBlockedARes)
-      const startBlockedAOk = startBlockedAText.includes('拒绝 orch_mode start') && startBlockedAText.includes('in_progress') && !existsSync(stateFileA)
+      const stateAfterBlockedStartA = existsSync(stateFileA) ? readFileSync(stateFileA, 'utf8') : null
+      const startBlockedAOk = startBlockedAText.includes('拒绝 orch_mode start') && startBlockedAText.includes('in_progress')
+        && stateAfterBlockedStartA === stateBeforeBlockedStartA
+        && (stateAfterBlockedStartA === null || JSON.parse(stateAfterBlockedStartA).active !== true)
       const coordTaskComplete = await execOne(coord.agent, 'team_task_update', 'probe-coord-task-complete', {
         task_id: coordTaskId, expected_revision: typeof coordAssigned?.revision === 'number' ? coordAssigned.revision : 2, action: 'complete',
       })
@@ -1198,7 +1205,9 @@ export function apply(ctx) {
       report.checks.teamStartGate = {
         created: coordTaskCreatedOk, createdStatus: coordTask?.status ?? null, writeScopes: coordTask?.writeScopes ?? null,
         reassignOk: coordReassignOk, assignedStatus: coordAssigned?.status ?? null, assignedOwner: coordAssigned?.owner ?? null,
-        blockedByInProgress: startBlockedAOk, blockedText: startBlockedAText.slice(0, 400), stateCreatedWhileBlocked: existsSync(stateFileA),
+        blockedByInProgress: startBlockedAOk, blockedText: startBlockedAText.slice(0, 400),
+        stateCreatedBeforeBlockedStart: stateBeforeBlockedStartA !== null,
+        stateUnchangedWhileBlocked: stateAfterBlockedStartA === stateBeforeBlockedStartA,
         completed: coordTaskCompletedOk, completedStatus: coordTaskComplete?.value?.status ?? null,
       }
       if (!coordTaskCreatedOk) report.errors.push('official coordinator task create/write_scopes failed: ' + textOf(coordTaskCreate).slice(0, 1000))
@@ -1239,7 +1248,7 @@ export function apply(ctx) {
       const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
       const raw = (path) => readFileSync(path, 'utf8')
       const stateBAfterSetup = raw(stateFileB)
-      const stateAAfterSetup = raw(stateFileA)
+      let stateAAfterSetup = raw(stateFileA)
       report.checks.stateFiles = {
         a: stateFileA,
         b: stateFileB,
@@ -1253,10 +1262,34 @@ export function apply(ctx) {
       if (report.checks.stateFiles.aHasLegacyWriteScopes || report.checks.stateFiles.bHasLegacyWriteScopes) report.errors.push('plugin state still persisted a second writeScopes source: ' + JSON.stringify(report.checks.stateFiles))
 
       step('G4: deterministic fixture sessions inside each worktree (host tools.execute)')
+      // 无模型 probe 无法创建真实非 Lead 子代理；顶层 executor fixture 的 Team 根与已开启编排的协调者不同，
+      // 运行时有意不让不同 Team 根覆盖 active 边界。因此这里为 fixture 写入与其 Team 根匹配的任务边界种子（watermark 0），
+      // 之后的写门禁仍由真实公开投影、真实任务与真实状态读取决定；边界记录/单调推进由 kernel 行为测试覆盖。
       const execA = await inspectPreset('orch-executor', wtDirA)
       const verA = await inspectPreset('orch-verifier', wtDirA)
       const execB = await inspectPreset('orch-executor', wtDirB)
       const verB = await inspectPreset('orch-verifier', wtDirB)
+      const rootA = readTeamProjection(execA.agent).rootSessionId
+      const rootB = readTeamProjection(execB.agent).rootSessionId
+      const seedBoundary = (file, teamRoot) => {
+        const current = JSON.parse(readFileSync(file, 'utf8'))
+        current.taskBoundary = { teamRoot, watermark: 0 }
+        writeFileSync(file, JSON.stringify(current), 'utf8')
+      }
+      const execBoundaryOk = typeof rootA === 'string' && rootA !== '' && typeof rootB === 'string' && rootB !== '' && rootA !== rootB
+      if (execBoundaryOk) {
+        seedBoundary(stateFileA, rootA)
+        seedBoundary(stateFileB, rootB)
+      }
+      report.checks.executorBoundary = {
+        seeded: execBoundaryOk,
+        rootA: rootA ?? null,
+        rootB: rootB ?? null,
+        boundaryA: readJson(stateFileA).taskBoundary ?? null,
+        boundaryB: readJson(stateFileB).taskBoundary ?? null,
+      }
+      if (!execBoundaryOk) report.errors.push('executor fixture boundary seeding failed: ' + JSON.stringify(report.checks.executorBoundary))
+      stateAAfterSetup = raw(stateFileA)
       const makeTestSource = (letter, artifact) => [
         "import test from 'node:test'",
         "import assert from 'node:assert/strict'",

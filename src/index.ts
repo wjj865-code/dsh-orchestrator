@@ -19,7 +19,7 @@ import type { OrchState } from './state.ts'
 import { parseVolatileConfig } from './volatile-config.ts'
 import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
 import { createActiveBranchesTool } from './worktree.ts'
-import { inProgressTaskIds, invoke, teamProjectionOf } from './team.ts'
+import { advanceTaskBoundary, inProgressTaskIds, invoke, teamProjectionOf } from './team.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
@@ -118,10 +118,17 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       }
       if (args.action === 'status') return summaryOf(readStateAt(target.path))
       if (args.action === 'cancel') {
-        updateStateAt(target.path, state => ({
-          ...defaultState(),
-          violations: state.violations,
-        }))
+        const projection = teamProjectionOf(ctx, exec?.agent)
+        const rootId = projection.ok ? projection.rootSessionId : undefined, tasks = projection.ok ? projection.tasks : undefined
+        updateStateAt(target.path, state => {
+          const reset = { ...defaultState(), violations: state.violations }
+          if (rootId !== undefined && tasks !== undefined) return { ...reset, taskBoundary: advanceTaskBoundary(state.taskBoundary, rootId, tasks) }
+          return state.taskBoundary === undefined ? reset : { ...reset, taskBoundary: state.taskBoundary }
+        })
+        if (rootId === undefined || tasks === undefined) {
+          const reason = projection.ok ? '无法确认 Team 根会话身份' : projection.reason
+          return `编排模式已取消，状态已重置（历史违规记录保留）。警告：官方 Team 投影不可用（${reason}），本次未推进任务边界水位，保留原边界；请恢复 Team 投影后由协调者重新执行 orch_mode({ action: "cancel" }) 或 orch_mode({ action: "start" })（或 enter_worktree/create_worktree）推进水位，期间旧任务不能授权新写入。`
+        }
         return '编排模式已取消，状态已重置（历史违规记录保留）。'
       }
       if (!isLinkedWorktreeRoot(target.root)) {
@@ -139,12 +146,16 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
           if (projection.enabled !== true) return '拒绝 orch_mode start：官方 Team 未启用（enabled 不是 true），未开启编排。'
           const leftovers = inProgressTaskIds(projection.tasks)
           if (leftovers.length > 0) return `拒绝 orch_mode start：本 Team 仍有 ${leftovers.length} 个 in_progress 遗留任务（${leftovers.join('、')}），请先由 Team Lead 通过 team_task_update complete 或 release 处理，避免旧任务在重启后被当成本人活动任务；未开启编排。`
+          const rootId = projection.rootSessionId
+          if (rootId === undefined) return '拒绝 orch_mode start：无法确认 Team 根会话身份，未开启编排。'
+          const tasks = projection.tasks
           const next = updateStateAt(target.path, state => ({
             ...state,
             active: true,
             phase: 'plan',
             evidence: [],
             lastWriteAt: undefined,
+            taskBoundary: advanceTaskBoundary(state.taskBoundary, rootId, tasks),
           }))
           return `编排模式已开启（阶段 ${next.phase}，旧证据已清空，历史违规保留 ${next.violations.length} 条）。用 team_task_create 建 DAG；执行者调用非豁免写工具前须持有本人 in_progress 官方任务，可自行 create/claim，write_scopes 仅作 advisory、不按路径拦截；受保护分支与证据写后守卫仍然生效。`
         }
@@ -158,9 +169,17 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
           const state = readStateAt(target.path)
           const gate = evidenceGate(state)
           if (!gate.ok) return `拒绝结单：${gate.reason}`
-          updateStateAt(target.path, current => ({ ...current, active: false, phase: 'deliver' }))
+          const projection = teamProjectionOf(ctx, exec?.agent)
+          const rootId = projection.ok ? projection.rootSessionId : undefined, tasks = projection.ok ? projection.tasks : undefined
+          updateStateAt(target.path, current => ({
+            ...current, active: false, phase: 'deliver',
+            ...rootId !== undefined && tasks !== undefined ? { taskBoundary: advanceTaskBoundary(current.taskBoundary, rootId, tasks) } : {},
+          }))
           const note = state.violations.length > 0 ? ` 注意：历史违规记录 ${state.violations.length} 条仍保留（不会自动清除）。` : ''
-          return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。${note}`
+          const boundaryNote = rootId === undefined || tasks === undefined
+            ? ` 警告：官方 Team 投影不可用（${projection.ok ? '无法确认 Team 根会话身份' : projection.reason}），本次未推进任务边界水位，保留原边界；请恢复 Team 投影后由协调者重新执行 orch_mode({ action: "start" }) 或 orch_mode({ action: "cancel" })（或 enter_worktree/create_worktree）推进水位，期间旧任务不能授权新写入。`
+            : ''
+          return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。${note}${boundaryNote}`
         }
       }
     },

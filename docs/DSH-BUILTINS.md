@@ -71,7 +71,7 @@ sequenceDiagram
 |---|---|---|
 | 按角色隐藏工具 | 预设挂载面 + `ctx.tools.restrict({ deny })` | 过滤继承工具（含同预设其它行注册的），不覆盖 Agent 自身注册；返回 disposer。要隐藏哨兵的全部工具，用支持 `allow` 的 native 根 |
 | 同步、单调的前置拒绝 | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件不用它（写任务门禁需读投影服务，放在 `tools/pre-execute`） |
-| 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；本插件在此对 executor 的非豁免工具做写任务门禁，无本人 `in_progress` 官方任务或投影不可用时 `deny`（`ORCH_TASK_REQUIRED`），`team_task_*` 与控制/只读工具放行 |
+| 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；本插件在此对 executor 的非豁免工具做写任务门禁，无本人 `in_progress` 官方任务、任务 id 不高于当前任务水位、边界 Team 根不一致或投影/边界不可用时 `deny`（`ORCH_TASK_REQUIRED`），`team_task_*` 与控制/只读工具放行 |
 | 只观察最终结果 | `tools/result` | emit 只读，不能阻断；本插件已不订阅（证据/失效在 `tools/execute` 后自行提交） |
 | 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把受保护分支违规/写后守卫不可用 `block` 成 `isError`（`src/guards.ts`） |
 | 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`），提问转发在写任务门禁与写后守卫之前安装并对 `ask_user_question` 按名短路（`src/question-forward.ts`） |
@@ -79,7 +79,7 @@ sequenceDiagram
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
 
-本插件实际组合：`tools/pre-execute` 对 executor 非豁免工具要求公开 `agentTeam` 投影中存在本人 `in_progress` 官方任务；`tools/execute` 包住 `next()`，before 快照失败直接返回失败结果；after 快照后提交证据/违规（只记录受保护分支），并把要 block 的反馈记在 `WeakMap<ToolExecution, Receipt>`；`tools/post-execute` 取回执返回 `{ kind: 'block', feedback, info }`。`ctx.tools.guard` 不使用。
+本插件实际组合：`tools/pre-execute` 对 executor 非豁免工具要求公开 `agentTeam` 投影中存在本人 `in_progress` 官方任务且任务 id 高于当前任务水位、边界 Team 根一致；`tools/execute` 包住 `next()`，before 快照失败直接返回失败结果；after 快照后提交证据/违规（只记录受保护分支），并把要 block 的反馈记在 `WeakMap<ToolExecution, Receipt>`；`tools/post-execute` 取回执返回 `{ kind: 'block', feedback, info }`。`ctx.tools.guard` 不使用。
 
 取工作目录用 `ctx.get('workingDirectory').get(session)`（投影），不要用 `session.header.cwd`：后者是会话创建时的原始项目，`enter_worktree` 不会改它（见下）。
 
