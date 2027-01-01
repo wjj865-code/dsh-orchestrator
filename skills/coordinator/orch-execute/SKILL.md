@@ -64,7 +64,7 @@ whenToUse: 「先计划」档批准后任务图已经就绪、准备按波次派
 
 ## 报告落点
 
-- 子代理的**结束消息就是最终报告**，默认不落盘，只留其回报模板的短字段结论与必要证据；协调者据此更新任务板与汇总。
+- 子代理的**结束消息就是最终报告**，默认不落盘，只留其回报模板的短字段结论与必要证据（**Guard the Context Window**）；协调者据此更新任务板与汇总。
 - 超过 200 字的详细版由**有写权限的 orch-executor** 在回报前主动写成 Markdown：当前 worktree 根 W 下的 `.dsh-orch/reports/<slug>.md`（slug 用 `<role>-<topic>` 形式的小写 ASCII 连字符，同 W 唯一）；结算与消息只给短字段结论 + 相对路径引用（如 `.dsh-orch/reports/executor-login-retry.md`）。该目录已 gitignore、写后快照无条件豁免 `.dsh-orch` 路径段，不进 commit/tag/tarball。
 - 只读边界与报告落点：assistant/coordinator/sentinel 不写盘，只引用已有报告或让 executor 写；explorer/planner/verifier 的源码、配置与状态仍只读、无 write/edit/apply_patch，仅可用 preset 级专用 `orch_write_report({slug,content})` 独占写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`（slug 1–64 位小写 kebab，不含角色/保留前缀与 .md；content 完整 UTF-8 Markdown、trim 非空、无 NUL、≤256KiB；返回相对 path/bytes/sha256）。工具拒绝 symlink/junction/穿越/同名且不改 state/证据/写域；正常受管快照豁免 `.dsh-orch`，报告写入不使证据 stale、不刷新 lastWriteAt、不记违规；executor 继续用常规写文件工具写 executor-*.md。planner 的完整计划草稿（plan-protocol）与 verifier 的完整独立验收报告仍是交付物例外，可超过 200 字但仍先给对应模板短摘要；不为字数删证据，也不要求非必要造文件。
 - **不要**把报告写进 `src/`、`docs/`、`reports/` 等源码树；协调者与子代理都在同一 W 内，无需二次进入或迁移报告。
