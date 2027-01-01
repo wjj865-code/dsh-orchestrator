@@ -5,7 +5,10 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { appendSentinelBinding } from '../../src/dispatch-ledger.ts'
 import { Config, apply, inject, name, sentinelConfigSchema } from '../../src/sentinel-plugin.ts'
+import { readSentinelStore, sentinelStorePath } from '../../src/sentinel-state.ts'
+import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
 
 const SENTINEL_ENTRY = pathToFileURL(fileURLToPath(new URL('../../src/sentinel-plugin.ts', import.meta.url))).href
@@ -332,4 +335,298 @@ test('迁移失败韧性：宿主 configEditor 写入抛错只 warn，不改旧�
   } finally {
     rmSync(fixture.dir, { recursive: true, force: true })
   }
+})
+
+const HOT_MIN = 60_000
+const HOT_TARGET = 'target-1'
+const HOT_SOURCE = 'assistant-1'
+const hotUser = (seq: number, time: number, text: string) => ({
+  seq, time, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } },
+})
+const hotAssistant = (seq: number, time: number, text: string, turn = 1) => ({
+  seq, time, type: 'assistant/message', data: { turn, step: 1, message: { role: 'assistant', content: [{ type: 'reasoning', text: 'hidden reasoning' }, { type: 'text', text }], source: { kind: 'model' } } },
+})
+const hotToolCall = (seq: number, time: number, callId: string) => ({
+  seq, time, type: 'tool/call', data: { turn: 1, step: 1, callId, name: 'pwsh', arguments: JSON.stringify({ command: 'pnpm test' }) },
+})
+const hotToolResult = (seq: number, time: number, callId: string) => ({
+  seq, time, type: 'tool/result', data: {
+    turn: 1, step: 1,
+    message: { role: 'tool', toolCallId: callId, isError: false, content: [{ type: 'text', text: 'ok' }], source: { kind: 'tool', callId } },
+  },
+})
+type HotResult = { output: Array<{ type: 'text'; text: string }>; stopReason: string }
+type HotMessage = { source: { kind: string }; content: Array<{ text: string }> }
+const HOT_FINDING = {
+  category: 'instruction', severity: 'high', confidence: 0.9,
+  summary: '需求要求删除又要求保留，建议先核对取舍', evidence: ['goal:S0'], suggestion: '核对原话并确认唯一目标',
+}
+const hotOk = (findings: unknown[]): HotResult => ({ output: [{ type: 'text', text: JSON.stringify({ findings }) }], stopReason: 'completed' })
+const sentinelMessages = (messages: HotMessage[]): HotMessage[] => messages.filter(message => message.source.kind === 'orchestrator-sentinel')
+const heartbeatMessages = (messages: HotMessage[]): HotMessage[] => messages.filter(message => message.source.kind === 'orchestrator-progress')
+
+interface HotConfig {
+  sentinel: VolatileRef<boolean>
+  progressHeartbeat: VolatileRef<boolean>
+  sentinelIntervalMinutes: VolatileRef<number>
+  sentinelMinAgeMinutes: VolatileRef<number>
+  sentinelRecheckMinutes: VolatileRef<number>
+  sentinelStallMinutes: VolatileRef<number>
+  sentinelDuplicateMinutes: VolatileRef<number>
+  sentinelMaxAuditsPerHour: VolatileRef<number>
+  sentinelMaxNoticesPerHour: VolatileRef<number>
+  sentinelContextChars: VolatileRef<number>
+  progressHeartbeatMinutes: VolatileRef<number>
+  progressStallMinutes: VolatileRef<number>
+  progressCooldownMinutes: VolatileRef<number>
+}
+const hotConfig = (overrides: Partial<HotConfig> = {}): HotConfig => ({
+  sentinel: volatile(true),
+  progressHeartbeat: volatile(true),
+  sentinelIntervalMinutes: volatile(0.001),
+  sentinelMinAgeMinutes: volatile(0.001),
+  sentinelRecheckMinutes: volatile(15),
+  sentinelStallMinutes: volatile(20),
+  sentinelDuplicateMinutes: volatile(60),
+  sentinelMaxAuditsPerHour: volatile(10),
+  sentinelMaxNoticesPerHour: volatile(10),
+  sentinelContextChars: volatile(6000),
+  progressHeartbeatMinutes: volatile(0.001),
+  progressStallMinutes: volatile(0.001),
+  progressCooldownMinutes: volatile(0.001),
+  ...overrides,
+})
+
+/** 插件接线夹具：真实临时 state/账本/私有状态 + 可控 startActivation，热更新只经 loader/volatile-update handler。 */
+const hotRuntime = () => {
+  const repo = tempDir('orch-sentinel-hot-repo-')
+  const home = tempDir('orch-sentinel-hot-dsh-')
+  const env = { DSH_HOME: home }
+  const t0 = Date.now() - 11 * HOT_MIN
+  writeStateAt(stateFileForRoot(repo), { ...defaultState(t0), active: true, phase: 'execute' })
+  const sourceEvents: Array<Record<string, unknown>> = [hotUser(0, t0, '修复登录，并补回归测试')]
+  const targetEvents: Array<Record<string, unknown>> = [
+    { seq: 0, time: t0, type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [] } },
+    hotUser(1, t0 + HOT_MIN, '修复登录，并补回归测试'),
+    hotAssistant(2, t0 + 2 * HOT_MIN, '先检查登录模块，计划补一组回归测试'),
+    hotToolCall(3, t0 + 2 * HOT_MIN, 'c3'),
+    hotToolResult(4, t0 + 2 * HOT_MIN, 'c3'),
+    hotAssistant(5, t0 + 3 * HOT_MIN, '登录修复已初步完成，正在核对测试输出', 2),
+  ]
+  appendSentinelBinding({ sourceSessionId: HOT_SOURCE, targetSessionId: HOT_TARGET, targetSeqAtDispatch: 1, dispatchedAt: t0, bindingId: 'binding-1' }, env)
+  let calls = 0
+  let reads = 0
+  let disposed = 0
+  const disposedAborted: boolean[] = []
+  const specs: Array<Record<string, unknown>> = []
+  const messages: HotMessage[] = []
+  const warnings: string[] = []
+  let pending: Promise<HotResult> | undefined
+  let resolvePending: ((result: HotResult) => void) | undefined
+  const liveAgent = {
+    id: HOT_TARGET,
+    session: { id: HOT_TARGET, header: { agentPreset: 'orch-executor', cwd: repo } },
+    followup(message: HotMessage) { messages.push(message) },
+  }
+  const services: Record<string, unknown> = {
+    subagents: {
+      async startActivation(spec: Record<string, unknown>) {
+        calls += 1
+        specs.push(spec)
+        return {
+          childId: 'sentinel-child',
+          result: pending ?? Promise.resolve(hotOk([])),
+          dispose: () => { disposed += 1; disposedAborted.push(Boolean((spec.signal as AbortSignal).aborted)); return Promise.resolve() },
+        }
+      },
+    },
+    sessionQuery: {
+      async readSession(sessionId: string) {
+        reads += 1
+        const events = sessionId === HOT_SOURCE ? sourceEvents : sessionId === HOT_TARGET ? targetEvents : undefined
+        if (events === undefined) throw new Error(`unknown session ${sessionId}`)
+        return { events: structuredClone(events) }
+      },
+    },
+    agents: { get: (id: string) => id === HOT_TARGET ? liveAgent : undefined },
+    agentPresets: { presetForSession: (session: { id?: string } | undefined) => session?.id === HOT_TARGET ? 'orch-coordinator' : undefined },
+    workingDirectory: { get: (session: { id?: string } | undefined) => session?.id === HOT_TARGET ? repo : undefined },
+  }
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const activeEffects = new Map<number, () => void>()
+  let effectSeq = 0
+  let onCalls = 0
+  const ctx = {
+    get: (name: string) => services[name],
+    logger: { warn: (message: string) => { warnings.push(message) } },
+    effect: (register: () => () => void) => {
+      const id = ++effectSeq
+      activeEffects.set(id, register())
+      return () => {
+        const cleanup = activeEffects.get(id)
+        if (cleanup === undefined) return
+        activeEffects.delete(id)
+        cleanup()
+      }
+    },
+    on(event: string, handler: (...args: unknown[]) => unknown) {
+      onCalls += 1
+      handlers.set(event, handler)
+      return () => {}
+    },
+    loader: { entries: () => [] },
+  }
+  const dispose = async (): Promise<void> => {
+    for (const cleanup of [...activeEffects.values()]) cleanup()
+    activeEffects.clear()
+    await sleep(15)
+  }
+  return {
+    repo, home, env, specs, messages, warnings, disposedAborted,
+    calls: () => calls, reads: () => reads, disposed: () => disposed,
+    effects: () => activeEffects.size, onCalls: () => onCalls,
+    setPending: () => { pending = new Promise<HotResult>(resolve => { resolvePending = resolve }) },
+    resolvePending: (result: HotResult) => { resolvePending?.(result) },
+    store: () => readSentinelStore(sentinelStorePath(env)),
+    apply: (raw: HotConfig) => { apply(asContext(ctx), raw) },
+    hot: () => { handlers.get('loader/volatile-update')?.() },
+    dispose,
+  }
+}
+
+const withHotEnv = async (run: (f: ReturnType<typeof hotRuntime>) => Promise<void>): Promise<void> => {
+  const f = hotRuntime()
+  const savedHome = process.env.DSH_HOME
+  process.env.DSH_HOME = f.home
+  try {
+    await run(f)
+  } finally {
+    const pending = f.dispose()
+    if (savedHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = savedHome
+    await pending
+  }
+}
+
+test('volatile 热更新：在飞仅关闭 sentinel 立即中止审视、释放 activation、丢弃迟到结果不投递且保留心跳；重开不补审不重建运行时', async () => {
+  await withHotEnv(async f => {
+    const raw = hotConfig()
+    f.setPending()
+    f.apply(raw)
+    assert.equal(await waitFor(() => f.specs.length === 1), true, `首个 tick 未启动审视：${f.warnings.join(' | ')}`)
+    const signal = f.specs[0]!.signal as AbortSignal
+    const heartbeatBefore = heartbeatMessages(f.messages).length
+    assert.ok(heartbeatBefore >= 1, '首个 tick 心跳先正常运行')
+    raw.sentinel.set(false)
+    f.hot()
+    assert.equal(signal.aborted, true, '关闭 sentinel 必须立即中止在飞审视')
+    assert.equal(f.disposed(), 1, '取消必须释放 activation')
+    assert.deepEqual(f.disposedAborted, [true], '释放时 signal 已中止')
+    assert.equal(await waitFor(() => f.store().targets[HOT_TARGET]?.lastAuditAt === undefined), true, '取消回滚本次审视资格')
+    assert.equal(f.store().targets[HOT_TARGET]?.lastError, undefined, '取消不记失败/超时')
+    assert.equal(f.store().audits.length, 1, '已持久化的全局调用计数保留')
+    assert.equal(await waitFor(() => heartbeatMessages(f.messages).length > heartbeatBefore), true, '关闭 sentinel 后心跳仍按间隔催办')
+    assert.equal(f.specs.length, 1, '关闭 sentinel 后不再新增审视')
+    f.resolvePending(hotOk([HOT_FINDING]))
+    await sleep(80)
+    assert.equal(sentinelMessages(f.messages).length, 0, '迟到结果不得投递')
+    assert.equal(f.store().targets[HOT_TARGET]?.lastAuditAt, undefined, '迟到结果不得提交审视状态')
+    assert.equal(f.store().targets[HOT_TARGET]?.failures ?? 0, 0, '迟到结果不得记失败')
+    raw.sentinel.set(true)
+    f.hot()
+    assert.equal(f.specs.length, 1, '重新开启 sentinel 不立即补审')
+    assert.equal(await waitFor(() => f.specs.length === 2), true, '重开后下一个间隔按定时触发审视')
+    assert.equal(f.effects(), 1, '仅开关 sentinel 不重建运行时、不累积运行时清理监听')
+    assert.equal(f.onCalls(), 1, '事件监听只注册一次')
+  })
+})
+
+test('volatile 热更新：仅关闭 progressHeartbeat 立即停止新增心跳催办但不取消在飞审视', async () => {
+  await withHotEnv(async f => {
+    const raw = hotConfig()
+    f.setPending()
+    f.apply(raw)
+    assert.equal(await waitFor(() => f.specs.length === 1), true, `首个 tick 未启动审视：${f.warnings.join(' | ')}`)
+    const signal = f.specs[0]!.signal as AbortSignal
+    assert.ok(heartbeatMessages(f.messages).length >= 1, '首个 tick 心跳先正常运行')
+    raw.progressHeartbeat.set(false)
+    f.hot()
+    assert.equal(signal.aborted, false, '仅关心跳不得取消在飞审视')
+    assert.equal(f.disposed(), 0, '仅关心跳不得释放 activation')
+    f.resolvePending(hotOk([HOT_FINDING]))
+    assert.equal(await waitFor(() => sentinelMessages(f.messages).length === 1), true, '在飞审视仍正常完成并投递')
+    const heartbeatAfter = heartbeatMessages(f.messages).length
+    const readsAfter = f.reads()
+    await sleep(200)
+    assert.equal(heartbeatMessages(f.messages).length, heartbeatAfter, '关闭心跳后不再新增催办')
+    assert.ok(f.reads() > readsAfter, 'sentinel 仍开启，共享定时器继续巡检')
+    assert.equal(f.specs.length, 1, '无新到期项不新增审视')
+    const target = f.store().targets[HOT_TARGET]!
+    assert.equal(target.failures, 0)
+    assert.ok(target.lastAuditAt !== undefined)
+  })
+})
+
+test('volatile 热更新：sentinelIntervalMinutes 变更清除旧 timer 按新间隔重排，无关 volatile 更新不重置 timer', async () => {
+  await withHotEnv(async f => {
+    const raw = hotConfig({
+      progressHeartbeat: volatile(false),
+      sentinelIntervalMinutes: volatile(0.002),
+      sentinelMinAgeMinutes: volatile(100000),
+      sentinelRecheckMinutes: volatile(100000),
+      sentinelStallMinutes: volatile(100000),
+    })
+    f.apply(raw)
+    assert.equal(f.reads(), 0, '启动不立即扫描')
+    raw.sentinelIntervalMinutes.set(0.02)
+    f.hot()
+    await sleep(300)
+    assert.equal(f.reads(), 0, '拉长间隔后旧 120ms timer 已清除，300ms 内不得触发')
+    raw.sentinelIntervalMinutes.set(0.001)
+    f.hot()
+    assert.equal(await waitFor(() => f.reads() > 0), true, '缩短间隔后按新 60ms 间隔即时触发')
+    assert.equal(f.calls(), 0, '未到门槛不调用模型')
+    await sleep(10)
+    const readsAfterFirstTick = f.reads()
+    for (let i = 0; i < 8; i += 1) {
+      await sleep(15)
+      raw.sentinelDuplicateMinutes.set(30 + i)
+      f.hot()
+    }
+    assert.ok(f.reads() > readsAfterFirstTick, '无关 volatile 更新不重置已排 timer，间隔到期仍触发')
+    assert.equal(f.calls(), 0)
+  })
+})
+
+test('volatile 热更新：两开关全关 stop 取消在飞并清表释放运行时，重开新 runtime 首个间隔后才审视且不累积', async () => {
+  await withHotEnv(async f => {
+    const raw = hotConfig({
+      progressHeartbeat: volatile(false),
+      sentinelIntervalMinutes: volatile(0.002),
+    })
+    f.setPending()
+    f.apply(raw)
+    assert.equal(await waitFor(() => f.specs.length === 1), true, `首个 tick 未启动审视：${f.warnings.join(' | ')}`)
+    assert.equal(f.effects(), 1, '运行中只持有一个运行时清理监听')
+    const signal = f.specs[0]!.signal as AbortSignal
+    raw.sentinel.set(false)
+    f.hot()
+    assert.equal(signal.aborted, true, '两开关全关立即取消在飞')
+    assert.equal(f.disposed(), 1)
+    assert.equal(await waitFor(() => f.effects() === 0), true, 'stop 释放旧运行时清理监听，不随重开累积')
+    assert.equal(await waitFor(() => f.store().targets[HOT_TARGET]?.lastAuditAt === undefined), true)
+    const readsStopped = f.reads()
+    await sleep(300)
+    assert.equal(f.reads(), readsStopped, '关闭后旧 timer 已清表，不再触发 tick')
+    assert.equal(f.specs.length, 1)
+    raw.sentinel.set(true)
+    f.hot()
+    assert.equal(f.effects(), 1, '重开只持有新的一个运行时清理监听')
+    assert.equal(f.reads(), readsStopped, '重开不立即扫描/补审')
+    assert.equal(f.specs.length, 1)
+    await sleep(40)
+    assert.equal(f.reads(), readsStopped, '新 runtime 首个 tick 须等完整间隔，不补审')
+    assert.equal(await waitFor(() => f.specs.length === 2), true, '一个间隔后定时触发新审视')
+    assert.equal(f.onCalls(), 1, '事件监听只注册一次')
+  })
 })

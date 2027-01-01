@@ -55,7 +55,7 @@ export interface SentinelOptions {
 export interface SentinelRuntime {
   /** 执行一次巡检；已有在飞调用时直接返回同一个完成 promise。 */
   scan: () => Promise<void>
-  /** 配置热更新后调用：关闭立即取消在飞并停表；重新启用只恢复定时，不补审。 */
+  /** 配置热更新后调用：关 sentinel 立即取消在飞审视（保留心跳），关心跳停止新增但不取消在飞；两开关全关停表；间隔变更按新值重排，重新启用只恢复定时，不补审。 */
   refresh: () => void
   stop: () => void
 }
@@ -217,6 +217,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
     cancelled: boolean
     cancelReason?: string
     timedOut: boolean
+    sentinelPhase: boolean
     promise?: Promise<void>
     activation?: SubagentActivationLike
     timeoutTimer?: ReturnType<typeof setTimeout>
@@ -224,6 +225,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
   let inFlight: InFlight | undefined
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
+  let timerIntervalMs: number | undefined
 
   const rollbackAttempt = (binding: SentinelBinding, goalRevision: string, startedAt: number, previous: { lastAuditAt?: number; lastAuditedProgressSeq?: number }): void => {
     try {
@@ -390,6 +392,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
     // 共享 tick：先跑纯本地进度心跳（不调模型），再按自己的开关决定是否进入 LLM 哨兵审视。
     if (heartbeatEnabled()) await runHeartbeatScan(cur)
     if (cur.cancelled || stopped || !enabled()) return
+    cur.sentinelPhase = true
     const startedAt = nowFn()
     const subagents = serviceOf(ctx, 'subagents') as Partial<SubagentsLike> | undefined
     const sessionQuery = serviceOf(ctx, 'sessionQuery') as Partial<SessionQueryLike> | undefined
@@ -669,7 +672,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
     if (stopped) return Promise.resolve()
     if (!active()) { cancelInFlight('disabled'); return Promise.resolve() }
     if (inFlight !== undefined) return inFlight.promise ?? Promise.resolve()
-    const cur: InFlight = { controller: new AbortController(), cancelled: false, timedOut: false }
+    const cur: InFlight = { controller: new AbortController(), cancelled: false, timedOut: false, sentinelPhase: false }
     inFlight = cur
     const promise = runScan(cur)
       .catch(error => { warn(`orchestrator sentinel: 审视/心跳巡检异常：${errorText(error)}`) })
@@ -684,30 +687,41 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
 
   const clearTimer = (): void => {
     if (timer !== undefined) { clearTimeout(timer); timer = undefined }
+    timerIntervalMs = undefined
   }
   const armTimer = (): void => {
     if (stopped || timer !== undefined || !active()) return
+    timerIntervalMs = current.intervalMs()
     timer = setTimeout(() => {
       timer = undefined
+      timerIntervalMs = undefined
       if (stopped) return
       if (!active()) { cancelInFlight('disabled'); return }
       void scan()
-    }, current.intervalMs())
+    }, timerIntervalMs)
     timer.unref?.()
   }
   const refresh = (): void => {
     if (stopped) return
     if (!active()) { cancelInFlight('disabled'); clearTimer(); return }
-    armTimer()
+    if (!enabled() && inFlight !== undefined && inFlight.sentinelPhase) cancelInFlight('disabled')
+    if (timer !== undefined && timerIntervalMs !== current.intervalMs()) clearTimer()
+    if (inFlight === undefined) armTimer()
   }
+  let disposeEffect: (() => unknown) | undefined
   const stop = (): void => {
+    if (stopped) return
     stopped = true
     clearTimer()
     cancelInFlight('stopped')
+    const dispose = disposeEffect
+    disposeEffect = undefined
+    if (dispose === undefined) return
+    void Promise.resolve().then(() => dispose()).catch(() => undefined)
   }
 
   // 启动不补审也不补发心跳：只安放 unref 定时器，首个 tick 在一个 interval 之后；关闭/卸载立即取消在飞。
   if (active()) armTimer()
-  ctx.effect?.(() => stop)
+  if (ctx.effect !== undefined) disposeEffect = ctx.effect(() => () => { if (!stopped) stop() })
   return { scan, refresh, stop }
 }

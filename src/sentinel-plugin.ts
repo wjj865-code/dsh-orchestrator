@@ -63,7 +63,7 @@ export function apply(ctx: Context, rawConfig: unknown = {}): void {
       warn('sentinel: 事件服务不可用，哨兵与进度心跳未启用（无法热更新关闭与卸载清理）')
       return
     }
-    if (runtime !== undefined) return
+    if (runtime !== undefined) { runtime.refresh(); return }
     try {
       runtime = createSentinel(ctx, {
         enabled: () => config.sentinel,
