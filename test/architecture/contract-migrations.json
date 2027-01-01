@@ -48,6 +48,10 @@
     {
       "label": "随包技能名",
       "reason": "新增 skills/worker/create-verification-skill，生成项目级 verify-<app> 验收技能并接入证据门禁与验收复跑"
+    },
+    {
+      "label": "随包技能名",
+      "reason": "新增 skills/principles/engineering-principles，共享工程原则索引与原则署名约定供四个编排角色按需加载"
     }
   ]
 }

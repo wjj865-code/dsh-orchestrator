@@ -98,10 +98,11 @@
 | 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
 | 执行者 | `skills/worker` | `executor-protocol`（写任务门禁、隔离、真实自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines`、`refactor`、`create-verification-skill`（生成项目级 `verify-<app>` 验收技能） |
 | 验收者 | `skills/worker` | `karpathy-guidelines`（按需加载，作为改动量与简化审查的参考；通用写码准则，不等于项目规范清单）；同一目录实际还含 `executor-protocol`、`refactor` 与生成器 `create-verification-skill`（负责生成项目技能，非验收技能本体）；验收者用 `skill` 加载目标仓库的 `.dsh/skills/verify-<app>` 项目技能复跑 |
+| 协调者 / 计划者 / 执行者 / 验收者 | `skills/principles` | `engineering-principles`（共享工程原则索引与原则署名约定，按需加载） |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 
-七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（额外根工具取决于实际宿主组合），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 常驻 persona 承载唯一四档表与直接做契约，其余细节在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-model-routing` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`（含验证写出未忽略产物会自我作废的证据规则）；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/worker`（复用执行者同一官方配置，不新增写文件/Shell 能力），改动量与项目规范符合度审查项既常驻 persona，也由运行时状态卡的本角色护栏输出稳定维度 `change-size` / `project-standards`（`src/prompt.ts` 的 ROLE_HINT，仅 verifier 携带），需要简化/外科手术式改动的判据时按需引用 `karpathy-guidelines`，技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
+七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（额外根工具取决于实际宿主组合），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/assistant.ts` 的工具 description 与 schema；coordinator 常驻 persona 承载唯一四档表与直接做契约，其余细节在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-model-routing` / `orch-verify`，planner 在 `plan-protocol`，executor 在 `executor-protocol`（含验证写出未忽略产物会自我作废的证据规则）；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/worker` 与 `skills/principles`（复用执行者同一官方配置，不新增写文件/Shell 能力），改动量与项目规范符合度审查项既常驻 persona，也由运行时状态卡的本角色护栏输出稳定维度 `change-size` / `project-standards`（`src/prompt.ts` 的 ROLE_HINT，仅 verifier 携带），需要简化/外科手术式改动的判据时按需引用 `karpathy-guidelines`，技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
 
 ## 旧工具
 

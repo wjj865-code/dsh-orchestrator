@@ -28,6 +28,7 @@ Use this skill when:
 3. **Version control is your friend** - Commit before and after each safe state.
 4. **Existing owner tests are the safety net** - Reuse them; add tests only for a real uncovered failure, not for a pure refactor.
 5. **One thing at a time** - Don't mix refactoring with feature changes.
+6. **Migrate Callers Then Delete Legacy APIs** - When changing an API, update every caller and delete the old API in the same change; no compatibility shim or parallel old path. Update tests to the new contract and delete tests that only protect the old implementation.
 
 ## Safe Refactoring Process
 
