@@ -423,6 +423,7 @@ const hotRuntime = () => {
   const warnings: string[] = []
   let pending: Promise<HotResult> | undefined
   let resolvePending: ((result: HotResult) => void) | undefined
+  let readHook: ((sessionId: string, call: number) => Promise<void> | void) | undefined
   const liveAgent = {
     id: HOT_TARGET,
     session: { id: HOT_TARGET, header: { agentPreset: 'orch-executor', cwd: repo } },
@@ -443,6 +444,7 @@ const hotRuntime = () => {
     sessionQuery: {
       async readSession(sessionId: string) {
         reads += 1
+        if (readHook !== undefined) await readHook(sessionId, reads)
         const events = sessionId === HOT_SOURCE ? sourceEvents : sessionId === HOT_TARGET ? targetEvents : undefined
         if (events === undefined) throw new Error(`unknown session ${sessionId}`)
         return { events: structuredClone(events) }
@@ -487,6 +489,7 @@ const hotRuntime = () => {
     effects: () => activeEffects.size, onCalls: () => onCalls,
     setPending: () => { pending = new Promise<HotResult>(resolve => { resolvePending = resolve }) },
     resolvePending: (result: HotResult) => { resolvePending?.(result) },
+    setReadHook: (hook: ((sessionId: string, call: number) => Promise<void> | void) | undefined) => { readHook = hook },
     store: () => readSentinelStore(sentinelStorePath(env)),
     apply: (raw: HotConfig) => { apply(asContext(ctx), raw) },
     hot: () => { handlers.get('loader/volatile-update')?.() },
@@ -629,4 +632,81 @@ test('volatile 热更新：两开关全关 stop 取消在飞并清表释放运�
     assert.equal(await waitFor(() => f.specs.length === 2), true, '一个间隔后定时触发新审视')
     assert.equal(f.onCalls(), 1, '事件监听只注册一次')
   })
+})
+
+test('volatile 热更新：结果已回、重核实读日志等待中关闭 sentinel 仍取消，不投递也不提交 lastAuditAt/指纹', async () => {
+  await withHotEnv(async f => {
+    const raw = hotConfig()
+    f.setPending()
+    let armGate = false
+    let gateEntered = false
+    let releaseGate!: () => void
+    const gate = new Promise<void>(resolve => { releaseGate = resolve })
+    f.setReadHook(async (sessionId) => {
+      if (armGate && sessionId === HOT_SOURCE) {
+        armGate = false
+        gateEntered = true
+        await gate
+      }
+    })
+    f.apply(raw)
+    assert.equal(await waitFor(() => f.specs.length === 1), true, `首个 tick 未启动审视：${f.warnings.join(' | ')}`)
+    const signal = f.specs[0]!.signal as AbortSignal
+    armGate = true
+    f.resolvePending(hotOk([HOT_FINDING]))
+    assert.equal(await waitFor(() => gateEntered), true, '未进入结果返回后的重核实读日志窗口')
+    raw.sentinel.set(false)
+    f.hot()
+    assert.equal(signal.aborted, true, '重核实等待中关闭 sentinel 仍立即中止')
+    assert.equal(f.disposed(), 1, '释放 activation')
+    releaseGate()
+    await sleep(80)
+    assert.equal(sentinelMessages(f.messages).length, 0, '重核实窗口关闭后不得投递迟到结果')
+    const target = f.store().targets[HOT_TARGET]!
+    assert.equal(target.lastAuditAt, undefined, '取消必须回滚 lastAuditAt')
+    assert.equal(target.lastAuditedProgressSeq, undefined, '取消不得提交已审进展水位')
+    assert.equal(target.fingerprints.length, 0, '取消不得提交指纹')
+    assert.equal(target.lastNoticeAt.length, 0, '取消不得提交提醒窗口')
+    assert.equal(target.lastError, undefined, '取消不记失败/超时')
+    assert.equal(f.store().audits.length, 1, '已持久化的全局调用计数保留')
+    assert.equal(f.specs.length, 1, '取消后不再新增审视')
+  })
+})
+
+test('volatile 热更新：预写前读日志等待中关闭 sentinel 放弃本次审视，不预写、不记小时窗口也不启动激活', async () => {
+  for (const gateName of ['source', 'target'] as const) {
+    await withHotEnv(async f => {
+      const raw = hotConfig()
+      f.setPending()
+      let sourceReads = 0
+      let targetReads = 0
+      let gateEntered = false
+      let releaseGate!: () => void
+      const gate = new Promise<void>(resolve => { releaseGate = resolve })
+      f.setReadHook(async (sessionId) => {
+        if (sessionId === HOT_SOURCE) sourceReads += 1
+        if (sessionId === HOT_TARGET) targetReads += 1
+        const atGate = gateName === 'source'
+          ? sessionId === HOT_SOURCE && sourceReads === 2
+          : sessionId === HOT_TARGET && targetReads === 2
+        if (atGate) {
+          gateEntered = true
+          await gate
+        }
+      })
+      f.apply(raw)
+      assert.equal(await waitFor(() => gateEntered), true, `${gateName} 读日志窗口未出现：${f.warnings.join(' | ')}`)
+      raw.sentinel.set(false)
+      f.hot()
+      releaseGate()
+      await sleep(80)
+      assert.equal(f.specs.length, 0, `${gateName} 等待中取消不得进入预写或启动模型审视`)
+      assert.equal(f.calls(), 0)
+      assert.equal(f.disposed(), 0, '未启动激活无需释放')
+      assert.equal(sentinelMessages(f.messages).length, 0)
+      assert.equal(f.store().targets[HOT_TARGET]?.lastAuditAt, undefined, '取消不得预写 lastAuditAt')
+      assert.equal(f.store().targets[HOT_TARGET]?.lastError, undefined)
+      assert.equal(f.store().audits.length, 0, '取消不得消耗小时审视窗口')
+    })
+  }
 })
