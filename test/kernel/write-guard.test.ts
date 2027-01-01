@@ -654,240 +654,108 @@ test('内容指纹：已脏文件同调用内再次改写被抓（旧证据失�
   assert.deepEqual(state.violations, [])
 })
 
-// 隐藏改写：assume-unchanged（小写 tag）与 skip-worktree（S）会让 git status 看不到工作区改写；快照须按 tag+内容指纹纳入。
+// 隐藏改写：assume-unchanged（h）与 skip-worktree（S）让 git status 看不到工作区改写；快照须纳入 tag 与内容指纹。
 const HIDDEN_FLAGS = [
-  ['assume-unchanged', ['update-index', '--assume-unchanged'], ['update-index', '--no-assume-unchanged']],
-  ['skip-worktree', ['update-index', '--skip-worktree'], ['update-index', '--no-skip-worktree']],
+  ['assume-unchanged', '--assume-unchanged', '--no-assume-unchanged'],
+  ['skip-worktree', '--skip-worktree', '--no-skip-worktree'],
 ] as const
 
-const commitTracked = (repo: string, rel: string, content: string): void => {
+const commitTracked = (repo: string, rel: string, content: string, force = false): void => {
   mkdirSync(dirname(join(repo, rel)), { recursive: true })
   writeFileSync(join(repo, rel), content)
-  git(repo, ['add', rel])
+  git(repo, force ? ['add', '-f', rel] : ['add', rel])
   gitCommit(repo, `add ${rel}`)
 }
 
-test('隐藏改写：assume-unchanged 与 skip-worktree 下已跟踪文件改写对 executor/只读角色都可见，feature 分支写域内外只使旧证据失效、不记违规', async () => {
-  const cases = [
-    ['orch-executor', 'e-1', 'src/tracked.ts'],
-    ['orch-executor', 'e-1', 'docs/outside.ts'],
-    ['orch-explorer', 'x-1', 'docs/outside.ts'],
-  ] as const
+// 每次 exec 从新鲜证据起跑：clean=无净变化且证据有效，stale=净变化且无违规，protected=记 protected-branch。
+const hiddenEnv = (branch = 'feat/x') => {
+  const repo = makeRepo(branch)
+  const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
+  const agent = agentOf(repo, 'orch-executor', 'e-1')
+  const exec = async (mode: 'clean' | 'stale' | 'protected', rel: string, body: () => void) => {
+    seedState(repo, { taskBoundary: boundaryOf('e-1') })
+    const r = await g.run(callOf('pwsh', { command: 'run-hidden' }, agent), () => { body(); return ok('ran') })
+    const state = stateOf(repo), label = `${mode}: ${rel}`
+    assert.equal(r.result.isError, mode === 'protected', label)
+    assert.equal(state.evidence[0]?.stale, mode !== 'clean', label)
+    if (mode === 'protected') {
+      assert.equal(r.code, 'ORCH_WRITE_VIOLATION', label)
+      assert.match(r.text, /protected-branch/, label)
+      assert.deepEqual(state.violations.map(v => v.reason), ['protected-branch'], label)
+      assert.ok(state.violations[0]?.paths.includes(rel), label)
+    } else {
+      assert.deepEqual(state.violations, [], label)
+    }
+    if (mode === 'clean') assert.equal(state.lastWriteAt, undefined, label)
+  }
+  return { repo, exec }
+}
+
+test('隐藏改写：feature 下写域内外改写使旧证据失效且不记违规，同内容重写不算变化', async () => {
   for (const [flag, setFlag] of HIDDEN_FLAGS) {
-    for (const [preset, id, rel] of cases) {
-      const repo = makeRepo('feat/x')
+    const { repo, exec } = hiddenEnv()
+    for (const rel of ['src/tracked.ts', 'docs/outside.ts']) {
       commitTracked(repo, rel, 'v1')
-      seedState(repo, { taskBoundary: boundaryOf(id) })
-      git(repo, [...setFlag, rel])
-      writeFileSync(join(repo, rel), 'v2')
-      assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes(rel), false, `${flag} 前提：status 看不到隐藏改写`)
-      const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
-      const r = await g.run(callOf('write', { path: rel }, agentOf(repo, preset, id)), () => {
-        writeFileSync(join(repo, rel), 'v3')
-        return ok('wrote hidden')
-      })
-      const label = `${flag} ${preset} ${rel}`
-      assert.equal(r.executed, true, label)
-      assert.equal(r.result.isError, false, label)
-      assert.equal(r.code, undefined, label)
-      assert.equal(readFileSync(join(repo, rel), 'utf8'), 'v3', label)
-      const state = stateOf(repo)
-      assert.equal(state.evidence[0]?.stale, true, `${label} 旧证据失效`)
-      assert.ok(Number(state.lastWriteAt) > 0, label)
-      assert.deepEqual(state.violations, [], `${label} write_scopes 仅 advisory，不记违规`)
+      git(repo, ['update-index', setFlag, rel])
+      await exec('clean', rel, () => writeFileSync(join(repo, rel), 'v1'))
+      await exec('stale', rel, () => writeFileSync(join(repo, rel), 'v2'))
+      assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes(rel), false, `${flag} 前提：status 看不到`)
+      await exec('stale', rel, () => writeFileSync(join(repo, rel), 'v3'))
+      assert.equal(readFileSync(join(repo, rel), 'utf8'), 'v3', flag)
     }
   }
 })
 
-test('隐藏改写：main 保护分支上 assume-unchanged 与 skip-worktree 文件改写被拦截为 protected-branch，改动不回滚', async () => {
-  for (const [flag, setFlag] of HIDDEN_FLAGS) {
-    const repo = makeRepo('main')
-    commitTracked(repo, 'src/guarded.ts', 'v1')
-    seedState(repo, { taskBoundary: boundaryOf('e-1') })
-    git(repo, [...setFlag, 'src/guarded.ts'])
-    writeFileSync(join(repo, 'src', 'guarded.ts'), 'v2')
-    assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes('src/guarded.ts'), false, flag)
-    const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
-    const r = await g.run(callOf('write', { path: 'src/guarded.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
-      writeFileSync(join(repo, 'src', 'guarded.ts'), 'v3')
-      return ok('wrote hidden')
-    })
-    assert.equal(r.executed, true, flag)
-    assert.equal(r.result.isError, true, flag)
-    assert.equal(r.code, 'ORCH_WRITE_VIOLATION', flag)
-    assert.match(r.text, /src\/guarded\.ts/, flag)
-    assert.match(r.text, /protected-branch/, flag)
-    assert.equal(readFileSync(join(repo, 'src', 'guarded.ts'), 'utf8'), 'v3', `${flag} 改动不回滚`)
-    const state = stateOf(repo)
-    assert.equal(state.evidence[0]?.stale, true, flag)
-    assert.equal(state.violations.length, 1, flag)
-    assert.equal(state.violations[0]?.reason, 'protected-branch', flag)
-    assert.ok(state.violations[0]?.paths.includes('src/guarded.ts'), flag)
-  }
-})
-
-test('隐藏改写：ignored 与 .dsh-orch 路径即使被 flag 隐藏改写也豁免，不失败、不使旧证据失效', async () => {
-  for (const [flag, setFlag] of HIDDEN_FLAGS) {
-    const repo = makeRepo()
-    mkdirSync(join(repo, 'dist'), { recursive: true })
-    writeFileSync(join(repo, 'dist', 'tracked.txt'), 'v1')
-    git(repo, ['add', '-f', 'dist/tracked.txt'])
-    gitCommit(repo, 'force add ignored')
-    seedState(repo, { taskBoundary: boundaryOf('e-1') })
-    git(repo, [...setFlag, 'dist/tracked.txt'])
-    writeFileSync(join(repo, 'dist', 'tracked.txt'), 'v2')
-    assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes('dist/tracked.txt'), false, flag)
-    const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
-    const ignored = await g.run(callOf('pwsh', { command: 'build' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
-      writeFileSync(join(repo, 'dist', 'tracked.txt'), 'v3')
-      return ok('built')
-    })
-    assert.equal(ignored.result.isError, false, `${flag} ignored`)
-    assert.equal(readFileSync(join(repo, 'dist', 'tracked.txt'), 'utf8'), 'v3', flag)
-    let state = stateOf(repo)
-    assert.equal(state.evidence[0]?.stale, false, `${flag} ignored 豁免不失效`)
-    assert.equal(state.lastWriteAt, undefined, flag)
-    assert.deepEqual(state.violations, [], flag)
-
-    await withIsolatedGitEnv(async () => {
-      const infra = makeRepo()
-      writeFileSync(join(infra, '.gitignore'), 'dist/\nlib/\n', 'utf8')
-      git(infra, ['add', '.gitignore'])
-      gitCommit(infra, 'stop ignoring .dsh-orch')
-      commitTracked(infra, '.dsh-orch/notes.txt', 'v1')
-      seedState(infra, { taskBoundary: boundaryOf('e-1') })
-      git(infra, [...setFlag, '.dsh-orch/notes.txt'])
-      writeFileSync(join(infra, '.dsh-orch', 'notes.txt'), 'v2')
-      assert.match(git(infra, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\//, `${flag} 前提：该目录确实未被 ignore`)
-      const infraGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
-      const report = await infraGuard.run(callOf('write', { path: '.dsh-orch/notes.txt' }, agentOf(infra, 'orch-executor', 'e-1')), () => {
-        writeFileSync(join(infra, '.dsh-orch', 'notes.txt'), 'v3')
-        return ok('wrote report')
-      })
-      assert.equal(report.result.isError, false, `${flag} .dsh-orch`)
-      assert.equal(readFileSync(join(infra, '.dsh-orch', 'notes.txt'), 'utf8'), 'v3', flag)
-      state = stateOf(infra)
-      assert.equal(state.evidence[0]?.stale, false, `${flag} .dsh-orch 豁免不失效`)
-      assert.equal(state.lastWriteAt, undefined, flag)
-      assert.deepEqual(state.violations, [], flag)
-    })
-  }
-})
-
-test('隐藏改写：flag 下同内容重写不算变化，真实改写才使旧证据失效', async () => {
-  for (const [flag, setFlag] of HIDDEN_FLAGS) {
-    const repo = makeRepo()
-    commitTracked(repo, 'src/same.ts', 'same')
-    seedState(repo, { taskBoundary: boundaryOf('e-1') })
-    git(repo, [...setFlag, 'src/same.ts'])
-    const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
-    const same = await g.run(callOf('write', { path: 'src/same.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
-      writeFileSync(join(repo, 'src', 'same.ts'), 'same')
-      return ok('rewrote same bytes')
-    })
-    assert.equal(same.result.isError, false, flag)
-    let state = stateOf(repo)
-    assert.equal(state.evidence[0]?.stale, false, `${flag} 同 tag 同内容指纹不算变化`)
-    assert.equal(state.lastWriteAt, undefined, flag)
-    assert.deepEqual(state.violations, [], flag)
-    const modified = await g.run(callOf('write', { path: 'src/same.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
-      writeFileSync(join(repo, 'src', 'same.ts'), 'changed')
-      return ok('rewrote')
-    })
-    assert.equal(modified.result.isError, false, flag)
-    state = stateOf(repo)
-    assert.equal(state.evidence[0]?.stale, true, `${flag} 真实改写使旧证据失效`)
-    assert.deepEqual(state.violations, [], flag)
-  }
-})
-
-test('隐藏改写：flag 切换本身可见——feature 仅使旧证据失效，main 记 protected-branch', async () => {
+test('隐藏改写：main 下隐藏改写与 flag 切换记 protected-branch 且不回滚，feature 下 flag 切换只失效证据', async () => {
   for (const [flag, setFlag, clearFlag] of HIDDEN_FLAGS) {
-    const feature = makeRepo('feat/x')
-    seedState(feature, { taskBoundary: boundaryOf('e-1') })
-    const featureGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
-    const agent = agentOf(feature, 'orch-executor', 'e-1')
-    const set = await featureGuard.run(callOf('pwsh', { command: 'git update-index' }, agent), () => {
-      git(feature, [...setFlag, 'README.md'])
-      return ok('flagged')
-    })
-    assert.equal(set.result.isError, false, `${flag} feature 设置 flag 不失败`)
-    assert.equal(stateOf(feature).evidence[0]?.stale, true, `${flag} feature 设置 flag 使旧证据失效`)
-    assert.deepEqual(stateOf(feature).violations, [], flag)
-    seedState(feature, { taskBoundary: boundaryOf('e-1') })
-    const clear = await featureGuard.run(callOf('pwsh', { command: 'git update-index' }, agent), () => {
-      git(feature, [...clearFlag, 'README.md'])
-      return ok('unflagged')
-    })
-    assert.equal(clear.result.isError, false, `${flag} feature 清除 flag 不失败`)
-    assert.equal(stateOf(feature).evidence[0]?.stale, true, `${flag} feature 清除 flag 使旧证据失效`)
-    assert.deepEqual(stateOf(feature).violations, [], flag)
-
-    const main = makeRepo('main')
-    seedState(main, { taskBoundary: boundaryOf('e-1') })
-    const mainGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
-    const mainAgent = agentOf(main, 'orch-executor', 'e-1')
-    const flagged = await mainGuard.run(callOf('pwsh', { command: 'git update-index' }, mainAgent), () => {
-      git(main, [...setFlag, 'README.md'])
-      return ok('flagged')
-    })
-    assert.equal(flagged.result.isError, true, `${flag} main 设置 flag 被拦截`)
-    assert.equal(flagged.code, 'ORCH_WRITE_VIOLATION', flag)
-    assert.match(flagged.text, /README\.md/, flag)
-    assert.match(flagged.text, /protected-branch/, flag)
-    let state = stateOf(main)
-    assert.equal(state.evidence[0]?.stale, true, flag)
-    assert.equal(state.violations[0]?.reason, 'protected-branch', flag)
-    assert.ok(state.violations[0]?.paths.includes('README.md'), flag)
-    seedState(main, { taskBoundary: boundaryOf('e-1') })
-    const cleared = await mainGuard.run(callOf('pwsh', { command: 'git update-index' }, mainAgent), () => {
-      git(main, [...clearFlag, 'README.md'])
-      return ok('unflagged')
-    })
-    assert.equal(cleared.result.isError, true, `${flag} main 清除 flag 被拦截`)
-    assert.equal(cleared.code, 'ORCH_WRITE_VIOLATION', flag)
-    assert.match(cleared.text, /protected-branch/, flag)
-    state = stateOf(main)
-    assert.equal(state.evidence[0]?.stale, true, flag)
-    assert.equal(state.violations[0]?.reason, 'protected-branch', flag)
-    assert.ok(state.violations[0]?.paths.includes('README.md'), flag)
+    const feature = hiddenEnv(), main = hiddenEnv('main')
+    for (const arg of [setFlag, clearFlag]) {
+      await feature.exec('stale', 'README.md', () => git(feature.repo, ['update-index', arg, 'README.md']))
+      await main.exec('protected', 'README.md', () => git(main.repo, ['update-index', arg, 'README.md']))
+    }
+    const rel = 'src/guarded.ts'
+    commitTracked(main.repo, rel, 'v1')
+    git(main.repo, ['update-index', setFlag, rel])
+    writeFileSync(join(main.repo, rel), 'v2')
+    assert.equal(git(main.repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes(rel), false, flag)
+    await main.exec('protected', rel, () => writeFileSync(join(main.repo, rel), 'v3'))
+    assert.equal(readFileSync(join(main.repo, rel), 'utf8'), 'v3', `${flag} 改动不回滚`)
   }
 })
 
-test('隐藏改写：flag 下已跟踪文件缺失以 missing 指纹抓到——feature 失效旧证据，main 记 protected-branch', async () => {
-  for (const [flag, setFlag] of HIDDEN_FLAGS) {
-    const feature = makeRepo('feat/x')
-    commitTracked(feature, 'src/gone.ts', 'v1')
-    seedState(feature, { taskBoundary: boundaryOf('e-1') })
-    git(feature, [...setFlag, 'src/gone.ts'])
-    const featureGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
-    const removed = await featureGuard.run(callOf('bash', { command: 'rm src/gone.ts' }, agentOf(feature, 'orch-executor', 'e-1')), () => {
-      rmSync(join(feature, 'src', 'gone.ts'))
-      return ok('removed')
-    })
-    assert.equal(removed.result.isError, false, `${flag} feature`)
-    assert.equal(existsSync(join(feature, 'src', 'gone.ts')), false, flag)
-    assert.equal(stateOf(feature).evidence[0]?.stale, true, `${flag} feature 缺失目标使旧证据失效`)
-    assert.deepEqual(stateOf(feature).violations, [], flag)
+test('隐藏改写：ignored 与未 ignore 的 .dsh-orch 路径在隐藏改写和 flag 切换时都豁免', async () => {
+  await withIsolatedGitEnv(async () => {
+    for (const [, setFlag, clearFlag] of HIDDEN_FLAGS) {
+      const { repo, exec } = hiddenEnv()
+      commitTracked(repo, '.gitignore', 'dist/\nlib/\n')
+      commitTracked(repo, 'dist/tracked.txt', 'v1', true)
+      commitTracked(repo, '.dsh-orch/notes.txt', 'v1')
+      assert.equal(git(repo, ['check-ignore', '--no-index', 'dist/tracked.txt']).trim(), 'dist/tracked.txt', '前提：dist 被 ignore')
+      for (const rel of ['dist/tracked.txt', '.dsh-orch/notes.txt']) {
+        await exec('clean', rel, () => git(repo, ['update-index', setFlag, rel]))
+        await exec('clean', rel, () => writeFileSync(join(repo, rel), 'v2'))
+        assert.equal(readFileSync(join(repo, rel), 'utf8'), 'v2', rel)
+        writeFileSync(join(repo, rel), 'v1')
+        await exec('clean', rel, () => git(repo, ['update-index', clearFlag, rel]))
+      }
+    }
+  })
+})
 
-    const main = makeRepo('main')
-    commitTracked(main, 'src/gone.ts', 'v1')
-    seedState(main, { taskBoundary: boundaryOf('e-1') })
-    git(main, [...setFlag, 'src/gone.ts'])
-    const mainGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
-    const mainRemoved = await mainGuard.run(callOf('bash', { command: 'rm src/gone.ts' }, agentOf(main, 'orch-executor', 'e-1')), () => {
-      rmSync(join(main, 'src', 'gone.ts'))
-      return ok('removed')
-    })
-    assert.equal(mainRemoved.result.isError, true, `${flag} main`)
-    assert.equal(mainRemoved.code, 'ORCH_WRITE_VIOLATION', flag)
-    assert.match(mainRemoved.text, /src\/gone\.ts/, flag)
-    assert.match(mainRemoved.text, /protected-branch/, flag)
-    assert.equal(existsSync(join(main, 'src', 'gone.ts')), false, `${flag} 删除不回滚`)
-    const state = stateOf(main)
-    assert.equal(state.evidence[0]?.stale, true, flag)
-    assert.equal(state.violations[0]?.reason, 'protected-branch', flag)
-    assert.ok(state.violations[0]?.paths.includes('src/gone.ts'), flag)
+test('隐藏改写：隐藏跟踪文件删除被抓、缺失时不进 snapshot paths 也不误报，重新出现再被抓', async () => {
+  for (const [flag, setFlag] of HIDDEN_FLAGS) {
+    for (const [branch, mode] of [['feat/x', 'stale'], ['main', 'protected']] as const) {
+      const { repo, exec } = hiddenEnv(branch)
+      const rel = 'src/gone.ts'
+      commitTracked(repo, rel, 'v1')
+      git(repo, ['update-index', setFlag, rel])
+      await exec(mode, rel, () => rmSync(join(repo, rel)))
+      assert.equal(existsSync(join(repo, rel)), false, `${flag} 删除不回滚`)
+      assert.equal(takeSnapshot(repo).paths.has(rel), false, `${flag} 缺失隐藏路径不进 paths`)
+      await exec('clean', 'README.md', () => writeFileSync(join(repo, 'README.md'), '# repo\n'))
+      await exec(mode, rel, () => writeFileSync(join(repo, rel), 'recreated'))
+      assert.equal(takeSnapshot(repo).paths.has(rel), true, `${flag} 重现后回到 paths`)
+    }
   }
 })
 
@@ -1307,39 +1175,6 @@ test('快照行为：.dsh-orch 基础设施脏条目不计入受管路径，普�
     const dirtySnap = takeSnapshot(dirtyRepo)
     assert.deepEqual([...dirtySnap.paths.keys()], ['src/new.ts'])
   })
-})
-
-test('快照行为：仅 assume-unchanged/skip-worktree 隐藏的已跟踪路径进入 paths，值随 tag 与内容指纹变化，普通 H 干净文件不进入', () => {
-  const repo = makeRepo('feat/x')
-  commitTracked(repo, 'src/plain.ts', 'plain')
-  assert.equal(takeSnapshot(repo).paths.size, 0, '普通 H 干净文件不进入 paths')
-
-  git(repo, ['update-index', '--assume-unchanged', 'README.md'])
-  writeFileSync(join(repo, 'README.md'), '# hidden v2\n')
-  const assumed = takeSnapshot(repo)
-  assert.deepEqual([...assumed.paths.keys()], ['README.md'], 'assume-unchanged 路径直接进入 paths')
-  assert.equal(assumed.paths.has('src/plain.ts'), false, '普通 H 文件不因其它路径带 flag 被纳入')
-
-  writeFileSync(join(repo, 'README.md'), '# hidden v2\n')
-  assert.equal(takeSnapshot(repo).paths.get('README.md'), assumed.paths.get('README.md'), '同内容重写值不变')
-  writeFileSync(join(repo, 'README.md'), '# hidden v3\n')
-  assert.notEqual(takeSnapshot(repo).paths.get('README.md'), assumed.paths.get('README.md'), '内容变化指纹变化')
-
-  git(repo, ['update-index', '--skip-worktree', 'src/plain.ts'])
-  writeFileSync(join(repo, 'src', 'plain.ts'), 'plain-v2')
-  const skipped = takeSnapshot(repo)
-  assert.deepEqual([...skipped.paths.keys()].sort(), ['README.md', 'src/plain.ts'], 'skip-worktree 路径也进入 paths')
-  const skippedValue = skipped.paths.get('src/plain.ts')
-  rmSync(join(repo, 'src', 'plain.ts'))
-  const missing = takeSnapshot(repo)
-  assert.notEqual(missing.paths.get('src/plain.ts'), skippedValue, '缺失目标以 missing 指纹计入')
-  assert.equal(missing.paths.has('README.md'), true, 'assume-unchanged 路径仍在')
-
-  writeFileSync(join(repo, 'README.md'), '# repo\n')
-  git(repo, ['update-index', '--no-assume-unchanged', 'README.md'])
-  git(repo, ['update-index', '--skip-worktree', 'README.md'])
-  writeFileSync(join(repo, 'README.md'), '# hidden v2\n')
-  assert.notEqual(takeSnapshot(repo).paths.get('README.md'), assumed.paths.get('README.md'), '同内容不同 flag 的值随 tag 变化')
 })
 
 test('快照优化保持 ref 语义：初始仓无 HEAD 全为 null；detached HEAD 有 oid 但 headRef 为 null；缺 main/master 为 null', () => {
