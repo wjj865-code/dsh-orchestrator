@@ -1271,24 +1271,32 @@ export function apply(ctx) {
       const verB = await inspectPreset('orch-verifier', wtDirB)
       const rootA = readTeamProjection(execA.agent).rootSessionId
       const rootB = readTeamProjection(execB.agent).rootSessionId
-      const seedBoundary = (file, teamRoot) => {
+      const coordBoundaryA = readJson(stateFileA).taskBoundary
+      const coordBoundaryB = readJson(stateFileB).taskBoundary
+      const coordRootA = readTeamProjection(coord.agent).rootSessionId
+      const coordRootB = readTeamProjection(coordB.agent).rootSessionId
+      const writeBoundary = (file, boundary) => {
         const current = JSON.parse(readFileSync(file, 'utf8'))
-        current.taskBoundary = { teamRoot, watermark: 0 }
+        current.taskBoundary = boundary
         writeFileSync(file, JSON.stringify(current), 'utf8')
       }
       const execBoundaryOk = typeof rootA === 'string' && rootA !== '' && typeof rootB === 'string' && rootB !== '' && rootA !== rootB
+      const coordBoundaryOk = coordBoundaryA?.teamRoot === coordRootA && coordBoundaryB?.teamRoot === coordRootB
       if (execBoundaryOk) {
-        seedBoundary(stateFileA, rootA)
-        seedBoundary(stateFileB, rootB)
+        writeBoundary(stateFileA, { teamRoot: rootA, watermark: 0 })
+        writeBoundary(stateFileB, { teamRoot: rootB, watermark: 0 })
       }
       report.checks.executorBoundary = {
-        seeded: execBoundaryOk,
+        seeded: execBoundaryOk, coordBoundaryOk,
         rootA: rootA ?? null,
         rootB: rootB ?? null,
+        coordRootA: coordRootA ?? null,
+        coordRootB: coordRootB ?? null,
         boundaryA: readJson(stateFileA).taskBoundary ?? null,
         boundaryB: readJson(stateFileB).taskBoundary ?? null,
       }
       if (!execBoundaryOk) report.errors.push('executor fixture boundary seeding failed: ' + JSON.stringify(report.checks.executorBoundary))
+      if (!coordBoundaryOk) report.errors.push('coordinator boundary capture failed: ' + JSON.stringify(report.checks.executorBoundary))
       stateAAfterSetup = raw(stateFileA)
       const makeTestSource = (letter, artifact) => [
         "import test from 'node:test'",
@@ -1480,6 +1488,7 @@ export function apply(ctx) {
       try { statusAfterTaskComplete = parseOrchStatus(await execOne(execA.agent, 'orch_mode', 'probe-status-a-task-completed', { action: 'status' })) } catch { statusAfterTaskComplete = undefined }
       const statusAfterTaskCompleteOk = statusContractOk(statusAfterTaskComplete)
       const finalReverifyA = await execOne(verA.agent, shellName, 'probe-reverify-a-final', { command: verifyACommand, description: '最终复验 W A 产物' })
+      if (coordBoundaryOk) writeBoundary(stateFileA, coordBoundaryA)
       const completeA = await execOne(coord.agent, 'orch_mode', 'probe-complete-a', { action: 'complete' })
       const completeAText = outputOf(completeA)
       const deliveredA = readJson(stateFileA)
@@ -1547,6 +1556,7 @@ export function apply(ctx) {
       if (!evidenceBAfterA || evidenceBAfterA.stale !== false || evidenceBAfterA.exitCode !== 0) report.errors.push('W B evidence no longer fresh after A lifecycle: ' + JSON.stringify(evidenceBAfterA ?? null))
 
       step('G11: B completes with its own fresh evidence in W B')
+      if (coordBoundaryOk) writeBoundary(stateFileB, coordBoundaryB)
       const completeB = await execOne(coordB.agent, 'orch_mode', 'probe-complete-b', { action: 'complete' })
       const completeBText = outputOf(completeB)
       const deliveredB = readJson(stateFileB)
