@@ -37,6 +37,7 @@ whenToUse: 判级命中协调者常驻四档表的「先计划」档时加载；
      - `write_scopes` 与 `blocked_by` 均使用官方原生字段：写域是 advisory 非锁、仅作任务范围声明，不再是插件运行时授权来源；前置只放 task id；不要把它们或 status/owner/revision 抄进任务卡 description
    - 任务板是规划与任务范围的唯一真源；插件不再有 `state.writeScopes`/`orch_mode scope`，旧 state 残留被忽略。协调者先按 `orch-execute` 用 `workspace_active_branches` 选 base 并 `enter_worktree` 一次进入唯一 W（同一任务图默认只进一次，子代理继承 W 常规无需再 enter/exit；executor 仍保留 worktree 工具可直派切换），确认公开 `agentTeam` 投影可用、Team enabled 且无遗留 in_progress 后 `orch_mode({action:"start"})`；建任务时把每个任务的相对 W 根 `write_scopes` 写在官方 `team_task_create`/`edit` 上作为 advisory，并由 Lead `reassign` 给具名执行者（执行者也可自建/claim）。受管 non-Lead 的 `claim`/edit 不再被插件拒绝；执行者调用非豁免写工具前须持有本人 `in_progress`、任务 id 高于边界水位且同 Team root（缺边界先由当前执行者所属 Team 协调者重建），任务范围超出自负协调责任。插件不按路径拦截、不拒绝自授权，主分支保护与证据 stale 不变。
    - 分阶段：每阶段可独立回滚、不共享未提交的中间状态；纯重构阶段测试零改动；修 bug 阶段先把失败复现成用例再修。
+   - 任务类型最低证据写进既有字段（不增改任务卡字段）：`execute` 卡的 `验收` 必须按类型写明——bug：复现入口/步骤加命令与关键输出（修复前失败、修复后通过）；refactor：行为锚点/等价性脚本或快照证明行为不变；perf：基线、限制因素、多次重复结果，且结果不确定不算通过。`verify` 卡的 `通过标准` 对齐同一验收口径，验收者按同一验收逐项核查，不另立标准。
    - 同一交付内、同一角色和上下文顺手就能做完的相邻改动，合并成一个任务；不要为了并行把它们拆成多个任务各派一个子代理。
    - 长计划与完整证据写进任务 `description`（v1 的落盘处），不另建计划文件。
    - 至少安排一个最终验收任务，由 `blockedBy` 依赖全部实现任务：执行者跑项目门禁并回报证据即可；高风险或报告自证不足时才由独立验收者复核。
