@@ -307,7 +307,7 @@ test('受管子代理统一文件/Shell 工具面：执行者保留写文件工�
   for (const tool of ['enter_worktree', 'create_worktree', 'exit_worktree']) assert.equal(MANAGED_ROOT_DENY.includes(tool), false, `受管 deny 不得遮挡执行者 worktree 工具 ${tool}`)
 })
 
-test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill，随包技能目录可按需加载 karpathy-guidelines 与 engineering-principles 且不改写授权', () => {
+test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill，随包技能目录可按需加载 karpathy-guidelines、engineering-principles 与 workflows 工作流技能且不改写授权', () => {
   const plugins = presetPlugins('orch-verifier-preset')
   const filesystemRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'skill-filesystem')
   const skillRows = plugins.filter(row => keyOf(row.text)?.key === 'id' && keyOf(row.text)?.value === 'tool-skill')
@@ -320,14 +320,14 @@ test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill
   assert.ok(config !== undefined, '验收者 skill-filesystem 缺 config')
   const customDirs = childOf(config, 'customSkillDirs')
   assert.ok(customDirs !== undefined, '验收者 skill-filesystem 缺 customSkillDirs')
-  assert.equal(customDirs.children.length, 2, '验收者追加随包 worker 与 principles 两个技能目录')
+  assert.equal(customDirs.children.length, 3, '验收者追加随包 worker、principles 与 workflows 三个技能目录')
   const baseUrl = new URL('../../cordis.patch.yml', import.meta.url).href
   const resolved = customDirs.children.map(entry => {
     assert.ok(entry.text.startsWith('- !!js '), 'customSkillDirs 条目应为 !!js 相对包根解析表达式')
     return evaluate({ process, baseUrl }, entry.text.slice('- !!js '.length).trim()) as unknown
   })
   const packageRoot = dirname(fileURLToPath(new URL('../../package.json', import.meta.url)))
-  assert.deepEqual(resolved, [join(packageRoot, 'skills', 'worker'), join(packageRoot, 'skills', 'principles')], 'customSkillDirs 必须按包根解析到 skills/worker 与 skills/principles（技能群目录，而不是单个技能子目录）')
+  assert.deepEqual(resolved, [join(packageRoot, 'skills', 'worker'), join(packageRoot, 'skills', 'principles'), join(packageRoot, 'skills', 'workflows')], 'customSkillDirs 必须按包根解析到 skills/worker、skills/principles 与 skills/workflows（技能群目录，而不是单个技能子目录）')
   const skillFile = readFileSync(new URL('../../skills/worker/karpathy-guidelines/SKILL.md', import.meta.url), 'utf8')
   assert.match(skillFile, /^name:\s*karpathy-guidelines\s*$/m, '随包技能目录必须提供 persona 引用的真实技能 karpathy-guidelines')
   const rootTools = pluginById(plugins, 'preset-tools')
@@ -335,7 +335,7 @@ test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill
   assert.equal(listOf(childOf(rootTools, 'config') as YamlRow, 'deny').includes('skill'), false, '窄 deny 不得遮挡 skill 工具')
 })
 
-test('协调者按需技能挂载 skills/coordinator、skills/planner 与 skills/principles，orch-model-routing 声明 name/description/whenToUse', () => {
+test('协调者按需技能挂载 skills/coordinator、skills/planner、skills/principles 与 skills/workflows，orch-model-routing 声明 name/description/whenToUse', () => {
   const plugins = presetPlugins('orch-coordinator-preset')
   const filesystem = pluginById(plugins, 'skill-filesystem')
   assert.ok(filesystem !== undefined, '协调者缺 skill-filesystem')
@@ -343,14 +343,14 @@ test('协调者按需技能挂载 skills/coordinator、skills/planner 与 skills
   const config = childOf(filesystem, 'config')
   const customDirs = config === undefined ? undefined : childOf(config, 'customSkillDirs')
   assert.ok(customDirs !== undefined, '协调者 skill-filesystem 缺 customSkillDirs')
-  assert.equal(customDirs.children.length, 3, '协调者追加 coordinator、planner 与 principles 三个技能根')
+  assert.equal(customDirs.children.length, 4, '协调者追加 coordinator、planner、principles 与 workflows 四个技能根')
   const baseUrl = new URL('../../cordis.patch.yml', import.meta.url).href
   const packageRoot = dirname(fileURLToPath(new URL('../../package.json', import.meta.url)))
   const resolved = customDirs.children.map(entry => {
     assert.ok(entry.text.startsWith('- !!js '), 'customSkillDirs 条目应为 !!js 相对包根解析表达式')
     return evaluate({ process, baseUrl }, entry.text.slice('- !!js '.length).trim()) as unknown
   })
-  assert.deepEqual(resolved, [join(packageRoot, 'skills', 'coordinator'), join(packageRoot, 'skills', 'planner'), join(packageRoot, 'skills', 'principles')], '协调者技能根必须解析到随包 skills/coordinator、skills/planner 与 skills/principles')
+  assert.deepEqual(resolved, [join(packageRoot, 'skills', 'coordinator'), join(packageRoot, 'skills', 'planner'), join(packageRoot, 'skills', 'principles'), join(packageRoot, 'skills', 'workflows')], '协调者技能根必须解析到随包 skills/coordinator、skills/planner、skills/principles 与 skills/workflows')
   const skillFile = readFileSync(new URL('../../skills/coordinator/orch-model-routing/SKILL.md', import.meta.url), 'utf8')
   assert.match(skillFile, /^name:\s*orch-model-routing\s*$/m, 'orch-model-routing 技能必须声明 name')
   assert.match(skillFile, /^description:\s*\S/m, 'orch-model-routing 技能必须声明 description')

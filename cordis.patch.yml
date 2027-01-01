@@ -171,6 +171,7 @@
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/coordinator')
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/planner')
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/principles')
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/workflows')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
               - id: compaction
@@ -370,6 +371,7 @@
                   customSkillDirs:
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/planner')
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/principles')
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/workflows')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
               - id: report-write
@@ -458,6 +460,7 @@
                   customSkillDirs:
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/worker')
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/principles')
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/workflows')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
               - id: present
@@ -540,6 +543,7 @@
                   customSkillDirs:
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/worker')
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/principles')
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/workflows')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
               - id: report-write
