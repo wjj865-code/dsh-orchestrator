@@ -8,11 +8,11 @@
   },
   "code": {
     "files": 27,
-    "totalLines": 5491,
-    "codeLines": 4793,
+    "totalLines": 5505,
+    "codeLines": 4807,
     "commentLines": 214,
     "blankLines": 484,
-    "astStatements": 4195
+    "astStatements": 4219
   },
   "type": {
     "asExpressions": 51,
@@ -28,13 +28,13 @@
         "file": "src/sentinel.ts",
         "name": "createSentinel",
         "line": 165,
-        "lines": 549
+        "lines": 563
       },
       {
         "file": "src/sentinel.ts",
         "name": "runScan",
-        "line": 389,
-        "lines": 277
+        "line": 391,
+        "lines": 278
       }
     ]
   },
@@ -234,12 +234,12 @@
     }
   ],
   "assertions": {
-    "raw": 2928,
+    "raw": 2988,
     "skipped": 0
   },
   "tests": {
     "files": 39,
-    "lines": 12064
+    "lines": 12435
   },
   "docs": {
     "files": 11,
