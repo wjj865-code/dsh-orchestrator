@@ -50,6 +50,7 @@ const ctx = {
   },
   layout: { selectPanel: () => {} },
   uiWorkspace: { openSession: sessionId => { openedSessions.push(sessionId) } },
+  configForms: { get: () => undefined },
   get: () => undefined,
   effect: callback => {
     const dispose = callback()
@@ -97,7 +98,8 @@ const html = node => {
   if (typeof node.type === 'function') return html(node.type({ ...(node.props ?? {}), children: node.children }))
   const props = node.props ?? {}
   const attrs = Object.entries(props)
-    .filter(([key, value]) => key !== 'children' && value !== undefined && value !== null && value !== false
+    .filter(([key, value]) => key !== 'children' && key !== 'key' && key !== 'ref'
+      && value !== undefined && value !== null && value !== false
       && typeof value !== 'function')
     .map(([key, value]) => {
       if (key === 'style') return ` style="${renderStyle(value)}"`
@@ -123,22 +125,26 @@ const makeState = ({ main = {}, rows = [] }) => {
   const projectionsBySession = {}
   const statuses = new Map()
   for (const item of all) {
+    const metadata = {
+      ...(item.lastPromptAt !== undefined ? { lastPromptAt: item.lastPromptAt } : {}),
+      ...(item.blank === true ? { blank: true } : {}),
+    }
     byId[item.id] = {
       ...(item.title !== undefined ? { title: item.title } : {}),
       ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
       ...(item.parentId !== undefined ? { parentId: item.parentId } : {}),
       ...(item.origin !== undefined ? { origin: item.origin } : {}),
       ...(item.running !== undefined ? { running: item.running } : {}),
-      ...(item.lastPromptAt !== undefined
-        ? { projectionValues: { sessionListMetadata: { lastPromptAt: item.lastPromptAt } } }
+      ...(Object.keys(metadata).length > 0
+        ? { projectionValues: { sessionListMetadata: metadata } }
         : {}),
     }
     projectionsBySession[item.id] = {
       values: {
         ...(item.preset !== undefined ? { agentPreset: item.preset } : {}),
         ...(item.title !== undefined ? { title: item.title } : {}),
-        ...(item.lastPromptAt !== undefined
-          ? { sessionListMetadata: { lastPromptAt: item.lastPromptAt } }
+        ...(Object.keys(metadata).length > 0
+          ? { sessionListMetadata: metadata }
           : {}),
         ...(item.children !== undefined
           ? { subagentCatalog: item.children.map(id => ({ id, createdAt: now })) }
@@ -192,10 +198,11 @@ const twoCoordinators = makeState({
 })
 const live = render({ state: twoCoordinators })
 check('主会话 + 最新轮渲染状态条', live.includes('data-orch-coordinator-status="true"'))
-check('显示会话总数', live.includes('2 个会话'))
-check('按最后活动排序并显示标题/状态/相对时间',
+check('不再渲染左侧会话总数', !live.includes('orch-coordinator-count') && !live.includes('个会话'))
+check('按活跃分组排序并显示标题/状态/相对时间',
   live.indexOf('修复登录') >= 0 && live.indexOf('修复登录') < live.indexOf('发布 1.7')
-  && live.includes('运行中') && live.includes('等待交互')
+  && live.includes('运行中') && live.includes('待你处理')
+  && !live.includes('等待交互') && !live.includes('完成未读')
   && live.includes('3 分钟前') && live.includes('2 小时前'))
 check('只渲染助理直派会话，不混入验收者', !live.includes('验收者'))
 check('每个 chip 都带完整可读提示', live.includes('title="修复登录｜运行中｜3 分钟前"')
@@ -239,8 +246,28 @@ const threeCoordinators = makeState({
   ],
 })
 const overflow = render({ state: threeCoordinators })
-check('最多两个 chip，其余折算成 +1', (overflow.match(/data-orch-session-id=/g) ?? []).length === 2
-  && overflow.includes('+1') && overflow.includes('还有 1 个会话'))
+const moreButton = overflow.match(/<button[^>]*class="orch-coordinator-more"[^>]*>/)?.[0] ?? ''
+check('最多两个 chip，其余成为 +1 按钮', (overflow.match(/data-orch-session-id=/g) ?? []).length === 2
+  && overflow.includes('+1') && moreButton !== '')
+check('+N 按钮带 aria-expanded 与 aria-controls，初始关闭不渲染 hidden 行',
+  moreButton.includes('type="button"')
+  && moreButton.includes('aria-label="查看其余 1 个会话"') && moreButton.includes('title="查看其余 1 个会话"')
+  && moreButton.includes('aria-expanded="false"') && /aria-controls="[^"]+"/.test(moreButton)
+  && !overflow.includes('class="orch-coordinator-popover"') && !overflow.includes('class="orch-coordinator-row"')
+  && !overflow.includes('data-orch-session-id="c3"') && !overflow.includes('其他会话')
+  && !overflow.includes('还有 1 个会话'))
+const popoverCss = live.match(/\.orch-coordinator-popover\{[^}]*\}/)?.[0] ?? ''
+check('浮层上弹右对齐、限宽限高可滚动并使用宿主 token',
+  popoverCss.includes('position:absolute') && popoverCss.includes('right:0')
+  && popoverCss.includes('bottom:calc(100% + 8px)')
+  && popoverCss.includes('width:min(360px,calc(100vw - 64px))')
+  && popoverCss.includes('max-height:min(360px,calc(100vh - 96px))')
+  && popoverCss.includes('overflow-y:auto')
+  && popoverCss.includes('--dsw-shadow-lv3') && popoverCss.includes('--dsw-alias-bg-layer-1'))
+check('隐藏会话行有 hover / focus-visible token 与 reduced-motion 降级',
+  live.includes('.orch-coordinator-row:hover,.orch-coordinator-row:focus-visible')
+  && live.includes('.orch-coordinator-row:focus-visible{outline:2px solid')
+  && live.includes('.orch-coordinator-chip,.orch-coordinator-more,.orch-coordinator-row{transition:none}'))
 
 check('没有会话时不渲染', render({ state: makeState({ rows: [] }) }) === '')
 check('没有助理直派会话时不渲染', render({
@@ -251,7 +278,16 @@ check('助理直派的执行者/探索者会话也渲染', (() => {
     { id: 'x1', preset: 'orch-executor', title: '执行者', lastPromptAt: now - 1_000 },
     { id: 'e1', preset: 'orch-explorer', title: '探索者', lastPromptAt: now - 2_000 },
   ] }) })
-  return dispatched.includes('执行者') && dispatched.includes('探索者') && dispatched.includes('2 个会话')
+  return dispatched.includes('执行者') && dispatched.includes('探索者')
+    && !dispatched.includes('class="orch-coordinator-more"')
+})())
+check('宿主标记 blank 的会话不渲染也不占 visible 位', (() => {
+  const blank = render({ state: makeState({ rows: [
+    coord('c-real', { title: '真实会话', lastPromptAt: now - 1_000 }),
+    coord('c-blank', { title: '空白会话', blank: true, lastPromptAt: now - 2_000 }),
+  ] }) })
+  return blank.includes('真实会话') && !blank.includes('空白会话')
+    && !blank.includes('class="orch-coordinator-more"')
 })())
 check('历史轮不渲染', render({ state: twoCoordinators, turn: { turn: 11 }, turnOrder: [10, 11, 12, 13] }) === '')
 check('子会话（当前会话带父会话）不渲染', render({
@@ -336,7 +372,7 @@ const page = `<!doctype html>
 
   <div class="section">状态矩阵（同一组件的真实输出；每行最多两条 + N）</div>
   <div class="stack">
-    <div><div class="badge">运行中 / 等待交互 / 失败 / 完成未读 / 空闲</div>
+    <div><div class="badge">运行中 / 待你处理 / 失败 / 待查看 / 空闲</div>
       ${render({ state: makeState({ rows: [
         coord('m-run', { title: '跑测试中', lastPromptAt: now - 1_000, status: { running: true } }),
         coord('m-wait', { title: '等你确认', lastPromptAt: now - 2_000, status: { pendingInteraction: { kind: 'approval' } } }),

@@ -19,6 +19,7 @@ import type { StatusPresentation } from './constants.ts'
 
 export interface SessionListMetadataLike {
   readonly lastPromptAt?: number | null
+  readonly blank?: boolean
 }
 
 export interface ProjectionValuesLike {
@@ -39,6 +40,7 @@ export interface SessionRowLike {
   readonly origin?: string
   readonly updatedAt?: number
   readonly running?: boolean
+  readonly blank?: boolean
   readonly projectionValues?: ProjectionValuesLike
 }
 
@@ -69,9 +71,8 @@ export interface CoordinatorChip {
 }
 
 export interface CoordinatorChips {
-  readonly total: number
   readonly visible: readonly CoordinatorChip[]
-  readonly overflow: number
+  readonly hidden: readonly CoordinatorChip[]
 }
 
 export interface ChatTimelineLike {
@@ -100,6 +101,11 @@ const presetOf = (sources: CoordinatorSources, id: string): string | null | unde
 
 const isSubagent = (row: SessionRowLike | undefined): boolean =>
   row?.parentId !== undefined || row?.parentSessionId !== undefined || row?.origin === 'subagent'
+
+const isBlank = (sources: CoordinatorSources, id: string): boolean =>
+  sources.projectionsBySession?.[id]?.values?.sessionListMetadata?.blank === true
+  || sources.byId?.[id]?.projectionValues?.sessionListMetadata?.blank === true
+  || sources.byId?.[id]?.blank === true
 
 const mainSessionOf = (sources: CoordinatorSources, currentSessionId: string): boolean => {
   const preset = presetOf(sources, currentSessionId)
@@ -148,6 +154,8 @@ const statusDetailOf = (
 ].join('')
 
 const compareChips = (left: CoordinatorChip, right: CoordinatorChip): number => {
+  const group = (left.tone === 'idle' ? 1 : 0) - (right.tone === 'idle' ? 1 : 0)
+  if (group !== 0) return group
   if (left.lastActivity === undefined && right.lastActivity === undefined) return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
   if (left.lastActivity === undefined) return 1
   if (right.lastActivity === undefined) return -1
@@ -155,25 +163,19 @@ const compareChips = (left: CoordinatorChip, right: CoordinatorChip): number => 
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
 }
 
-/**
- * 选出助理主会话当前可见的会话：协调者，以及助理直派的探索者/执行者。
- *
- * 状态优先级固定为 `running（含运行中子会话）> completionFailed > pendingInteraction > completionUnread > 空闲`；
- * 子会话的失败只计数不冒泡：父会话失败才整体失败；
- * 会话识别只认宿主投影里的 `agentPreset`，缺失字段一律降级而不是抛错。
- */
 export function selectCoordinatorChips(
   sources: CoordinatorSources,
   currentSessionId: string,
   now: number,
 ): CoordinatorChips {
   if (currentSessionId === '' || !mainSessionOf(sources, currentSessionId)) {
-    return { total: 0, visible: [], overflow: 0 }
+    return { visible: [], hidden: [] }
   }
   const ids = sources.ids ?? []
   const dispatched = ids
     .filter(id => id !== currentSessionId)
     .filter(id => !isSubagent(sources.byId?.[id]))
+    .filter(id => !isBlank(sources, id))
     .filter(id => ASSISTANT_SESSION_PRESETS.includes(presetOf(sources, id) ?? ''))
   const chips = dispatched.map((id): CoordinatorChip => {
     const runningSubagentCount = runningChildCount(sources, id, sources.statuses)
@@ -193,7 +195,7 @@ export function selectCoordinatorChips(
     }
   }).sort(compareChips)
   const visible = chips.slice(0, MAX_VISIBLE_COORDINATORS)
-  return { total: chips.length, visible, overflow: chips.length - visible.length }
+  return { visible, hidden: chips.slice(MAX_VISIBLE_COORDINATORS) }
 }
 
 /** 「N 分钟前」只取决于本地时间；缺失/非法时间戳显示「—」。 */

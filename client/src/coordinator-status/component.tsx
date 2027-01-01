@@ -1,11 +1,11 @@
 // 助理会话每轮回复底部的会话状态条：只读 useSessions/useSessionStatus，不接网络。
-import { useEffect, useMemo, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { FocusEvent, KeyboardEvent } from 'react'
 import { RELATIVE_TIME_REFRESH_MS } from './constants.ts'
 import type { StatusTone } from './constants.ts'
 import { isLatestTurn, selectCoordinatorChips } from './selector.ts'
 import type {
-  ChatSnapshotLike, CoordinatorSources, SessionStatusLike, TurnLocationLike,
+  ChatSnapshotLike, CoordinatorChip, CoordinatorSources, SessionStatusLike, TurnLocationLike,
 } from './selector.ts'
 
 // 状态色：沿用旧 v1 的 TONE_COLOR 语义 token（旧 styles.css:306-310 的注释口径）。
@@ -34,11 +34,9 @@ const TONE_PATHS: Record<StatusTone, readonly string[]> = {
   idle: ['M6 12h12'],
 }
 
-// 旧 v1 styles.css:311-343 的 TaskChipRow 数值原样搬入；.orch-shell 作用域外的 reduced-motion 单独保留。
 // 宿主平台只 serve 一个 JS（没有 .css 路由），所以样式跟组件一起内联下发。
 const ROW_CSS = `
-.orch-coordinator-status{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-.orch-coordinator-count{font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8a8f99)}
+.orch-coordinator-status{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .orch-coordinator-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;height:24px;padding:0 9px 0 8px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:999px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#55585f);font:inherit;font-size:12px;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease),border-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
 .orch-coordinator-chip[data-orch-open='none']{cursor:default}
 .orch-coordinator-chip:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06));border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.12))}
@@ -47,11 +45,21 @@ const ROW_CSS = `
 .orch-coordinator-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .orch-coordinator-sep{color:var(--dsw-alias-label-quaternary,#b6bac1)}
 .orch-coordinator-meta{color:var(--dsw-alias-label-tertiary,#8a8f99);font-variant-numeric:tabular-nums}
-.orch-coordinator-more{color:var(--dsw-alias-label-tertiary,#8a8f99);font-variant-numeric:tabular-nums}
+.orch-coordinator-more{display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:28px;padding:0 9px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:999px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#55585f);font:inherit;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease),border-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
+.orch-coordinator-more:hover,.orch-coordinator-more[aria-expanded='true']{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06));border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.12))}
+.orch-coordinator-more:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:1px}
+.orch-coordinator-popover{position:absolute;right:0;bottom:calc(100% + 8px);z-index:30;box-sizing:border-box;width:min(360px,calc(100vw - 64px));max-height:min(360px,calc(100vh - 96px));overflow-y:auto;padding:6px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:var(--dsw-shadow-lv3,0 0 1px 0 rgba(0,0,0,.2),0 0 4px 0 rgba(0,0,0,.02),0 12px 32px 0 rgba(0,0,0,.08));color:var(--dsw-alias-label-primary,#1f1f1f)}
+.orch-coordinator-popover-title{padding:4px 8px 6px;font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8a8f99)}
+.orch-coordinator-popover-list{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.orch-coordinator-row{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;min-width:0;min-height:30px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,#55585f);font:inherit;font-size:12px;line-height:18px;text-align:left;white-space:nowrap;cursor:pointer;transition:background-color var(--ds-transition-duration-fast,.1s) var(--ds-ease-in-out,ease)}
+.orch-coordinator-row:hover,.orch-coordinator-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.orch-coordinator-row:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4d6bfe));outline-offset:-2px}
+.orch-coordinator-row[data-orch-open='none']{cursor:default}
+.orch-coordinator-row-title{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#1f1f1f)}
 .orch-coordinator-spin{animation:orch-coordinator-rotate 1s linear infinite;transform-origin:50% 50%}
 .orch-coordinator-dashed{stroke-dasharray:3 2.4}
 @keyframes orch-coordinator-rotate{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.orch-coordinator-spin{animation:none}.orch-coordinator-chip{transition:none}}
+@media (prefers-reduced-motion:reduce){.orch-coordinator-spin{animation:none}.orch-coordinator-chip,.orch-coordinator-more,.orch-coordinator-row{transition:none}}
 `
 
 export interface CoordinatorStatusProps {
@@ -117,19 +125,64 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
     projectionsBySession: sessions?.projectionsBySession ?? {},
     statuses,
   }, sessionId, now), [sessions, statuses, sessionId, now])
-  if (chips.total === 0) return null
+  const [moreOpen, setMoreOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const moreRef = useRef<HTMLButtonElement | null>(null)
+  const hidden = chips.hidden
+  const popoverOpen = moreOpen && hidden.length > 0
+  const popoverId = `orch-coordinator-more-${sessionId.replace(/[^A-Za-z0-9_-]/g, '-') || 'session'}`
+
+  useEffect(() => {
+    if (hidden.length === 0) setMoreOpen(false)
+  }, [hidden.length])
+
+  useEffect(() => {
+    if (!popoverOpen) return undefined
+    const onPointerDown = (event: PointerEvent) => {
+      const root = rootRef.current
+      if (root !== null && event.target instanceof Node && !root.contains(event.target)) setMoreOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [popoverOpen])
+
+  if (chips.visible.length === 0) return null
   const open = typeof openSession === 'function' ? openSession : undefined
+  const tooltipOf = (chip: CoordinatorChip): string => `${chip.title}｜${chip.statusDetail}｜${chip.relative}`
+  const tryOpenChip = (id: string): boolean => {
+    if (open === undefined) return false
+    try {
+      open(id)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!popoverOpen || event.key !== 'Escape') return
+    event.stopPropagation()
+    setMoreOpen(false)
+    moreRef.current?.focus()
+  }
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (!popoverOpen) return
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) return
+    setMoreOpen(false)
+  }
   return (
     <div
+      ref={rootRef}
       className="orch-coordinator-status"
       data-orch-coordinator-status="true"
       role="group"
-      aria-label={`助理会话 ${chips.total} 个`}
+      aria-label="助理会话状态"
+      onKeyDown={handleKeyDown}
+      onBlur={handleBlur}
     >
       <style>{ROW_CSS}</style>
-      <span className="orch-coordinator-count">{chips.total} 个会话</span>
       {chips.visible.map(chip => {
-        const tooltip = `${chip.title}｜${chip.statusDetail}｜${chip.relative}`
+        const tooltip = tooltipOf(chip)
         return (
           <button
             key={chip.id}
@@ -143,11 +196,7 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
             title={tooltip}
             aria-label={tooltip}
             onClick={open === undefined ? undefined : () => {
-              try {
-                open(chip.id)
-              } catch {
-                // 宿主不认已归档/已清理的会话时保持当前页，不假装跳转。
-              }
+              if (tryOpenChip(chip.id)) setMoreOpen(false)
             }}
           >
             <ChipMark tone={chip.tone} />
@@ -159,14 +208,59 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
           </button>
         )
       })}
-      {chips.overflow > 0 ? (
-        <span
+      {hidden.length > 0 ? (
+        <button
+          ref={moreRef}
+          type="button"
           className="orch-coordinator-more"
-          title={`还有 ${chips.overflow} 个会话`}
-          aria-label={`还有 ${chips.overflow} 个会话`}
+          aria-label={popoverOpen ? `收起其余 ${hidden.length} 个会话` : `查看其余 ${hidden.length} 个会话`}
+          aria-expanded={popoverOpen ? 'true' : 'false'}
+          aria-controls={popoverId}
+          title={popoverOpen ? `收起其余 ${hidden.length} 个会话` : `查看其余 ${hidden.length} 个会话`}
+          onClick={() => setMoreOpen(value => !value)}
         >
-          +{chips.overflow}
-        </span>
+          +{hidden.length}
+        </button>
+      ) : null}
+      {popoverOpen ? (
+        <div
+          id={popoverId}
+          className="orch-coordinator-popover"
+          role="region"
+          aria-label="其他会话"
+        >
+          <div className="orch-coordinator-popover-title">其他会话</div>
+          <ul className="orch-coordinator-popover-list">
+            {hidden.map(chip => {
+              const tooltip = tooltipOf(chip)
+              return (
+                <li key={chip.id}>
+                  <button
+                    type="button"
+                    className="orch-coordinator-row"
+                    data-state={chip.tone}
+                    data-orch-session-id={chip.id}
+                    data-orch-open={open === undefined ? 'none' : 'session'}
+                    data-orch-subagent-running={chip.runningSubagentCount}
+                    data-orch-child-failed={chip.failedSubagentCount}
+                    title={tooltip}
+                    aria-label={tooltip}
+                    onClick={open === undefined ? undefined : () => {
+                      if (tryOpenChip(chip.id)) setMoreOpen(false)
+                    }}
+                  >
+                    <ChipMark tone={chip.tone} />
+                    <span className="orch-coordinator-row-title">{chip.title}</span>
+                    <span aria-hidden="true" className="orch-coordinator-sep">·</span>
+                    <span style={{ color: TONE_LABEL[chip.tone] }}>{chip.statusLabel}</span>
+                    <span aria-hidden="true" className="orch-coordinator-sep">·</span>
+                    <span className="orch-coordinator-meta">{chip.relative}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
       ) : null}
     </div>
   )
@@ -178,6 +272,7 @@ function LatestTurnGate({ turn, sessionId, openSession, useChat, useSessions, us
   if (!isLatestTurn(turn, timeline)) return null
   return (
     <ChipBody
+      key={sessionId}
       sessionId={sessionId}
       openSession={openSession}
       useSessions={useSessions}
