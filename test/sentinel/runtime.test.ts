@@ -47,6 +47,7 @@ interface FixtureOptions {
   now?: number
   deferred?: boolean
   heartbeat?: boolean
+  intervalMs?: number | (() => number)
   heartbeatMinutes?: number
   stallMinutes?: number
   cooldownMinutes?: number
@@ -77,6 +78,7 @@ const fixture = async (options: FixtureOptions = {}) => {
   let now = options.now ?? INITIAL_NOW
   let enabled = true
   let calls = 0
+  let reads = 0
   let id = 0
   let failFollowup = false
   const messages: Array<{ id: string; role: string; content: Array<{ type: string; text: string }>; source: { kind: string; form: string; summary: string } }> = []
@@ -113,6 +115,7 @@ const fixture = async (options: FixtureOptions = {}) => {
     },
     sessionQuery: {
       async readSession(sessionId: string) {
+        reads += 1
         const events = sessionId === SOURCE ? sourceEvents : sessionId === TARGET ? targetEvents : undefined
         if (events === undefined) throw new Error(`unknown session ${sessionId}`)
         return { events: structuredClone(events) }
@@ -132,7 +135,7 @@ const fixture = async (options: FixtureOptions = {}) => {
   const runtime: SentinelRuntime = createSentinel(asContext(ctx), {
     enabled: () => enabled,
     heartbeatEnabled: () => heartbeatOn,
-    intervalMs: () => 24 * 60 * MIN,
+    intervalMs: options.intervalMs ?? (() => 24 * 60 * MIN),
     minAgeMs: () => 10 * MIN,
     recheckMs: () => 15 * MIN,
     stallMs: () => 20 * MIN,
@@ -152,7 +155,7 @@ const fixture = async (options: FixtureOptions = {}) => {
   const reportsDir = join(repo, '.dsh-orch', 'reports')
   return {
     repo, home, env, runtime, binding, sourceEvents, targetEvents, liveAgent, presets, storeFile, stateFile, reportsDir,
-    messages, warnings, specs, prompt, calls: () => calls,
+    messages, warnings, specs, prompt, calls: () => calls, reads: () => reads,
     setFactory: (next: typeof factory) => { factory = next },
     setFailFollowup: (value: boolean) => { failFollowup = value },
     setEnabled: (value: boolean) => { enabled = value },
@@ -217,6 +220,28 @@ test('运行时：启动不补审；到期后真实调用独立零工具 preset�
     assert.equal(target.lastAuditedProgressSeq, 5)
     assert.deepEqual(f.store().audits, [INITIAL_NOW])
     assert.equal(existsSync(join(f.repo, '.dsh-orch', 'state.json')), true)
+  } finally { f.stop() }
+})
+
+test('运行时：refresh 按新间隔清除并重排既有 timer，无关刷新不重置；拉长与缩短即时生效', async () => {
+  let interval = 80
+  const f = await fixture({ heartbeat: true, now: T0 + 20 * MIN, intervalMs: () => interval })
+  try {
+    f.setEnabled(false)
+    interval = 600
+    f.runtime.refresh()
+    await new Promise(resolve => setTimeout(resolve, 250))
+    assert.equal(f.reads(), 0, '拉长间隔后旧 80ms timer 已清除，250ms 内不得触发')
+    interval = 60
+    f.runtime.refresh()
+    await waitFor(() => f.reads() > 0)
+    const afterFirstTick = f.reads()
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 15))
+      f.runtime.refresh()
+    }
+    assert.ok(f.reads() > afterFirstTick, '无关 volatile 刷新不重置已排 timer，更新期间仍按时触发下一次巡检')
+    assert.equal(f.calls(), 0)
   } finally { f.stop() }
 })
 
