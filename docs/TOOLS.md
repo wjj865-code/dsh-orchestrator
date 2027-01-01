@@ -96,8 +96,8 @@
 |---|---|---|
 | 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-memory`（模型仅在看得到相应 `memory_*` 工具时使用）、`orch-plan`（仅「先计划」档的规划流程，不再重复四档判据）、`orch-execute`（先计划后的波次、派发硬规则、并发与续派、〈任务单〉与回报模板路由）、`orch-model-routing`（未配置静态路由时按任务难度自选模型与思考强度，按需加载）、`orch-verify`（按需复核与交付汇报）、`plan-protocol` |
 | 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
-| 执行者 | `skills/worker` | `executor-protocol`（写任务门禁、隔离、真实自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines`、`refactor` |
-| 验收者 | `skills/worker` | `karpathy-guidelines`（按需加载，作为改动量与简化审查的参考；通用写码准则，不等于项目规范清单）；同一目录实际还含 `executor-protocol`、`refactor` |
+| 执行者 | `skills/worker` | `executor-protocol`（写任务门禁、隔离、真实自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines`、`refactor`、`create-verification-skill`（生成项目级 `verify-<app>` 验收技能） |
+| 验收者 | `skills/worker` | `karpathy-guidelines`（按需加载，作为改动量与简化审查的参考；通用写码准则，不等于项目规范清单）；同一目录实际还含 `executor-protocol`、`refactor` 与生成器 `create-verification-skill`（负责生成项目技能，非验收技能本体）；验收者用 `skill` 加载目标仓库的 `.dsh/skills/verify-<app>` 项目技能复跑 |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 

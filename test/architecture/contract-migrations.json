@@ -44,6 +44,10 @@
     {
       "label": "cordis id",
       "reason": "bundle 内新增独立运行时行 orch-sentinel-runtime，与 orchestrator 并列承载哨兵/心跳热更新；orch-sentinel 预设与空工具面仍归根包"
+    },
+    {
+      "label": "随包技能名",
+      "reason": "新增 skills/worker/create-verification-skill，生成项目级 verify-<app> 验收技能并接入证据门禁与验收复跑"
     }
   ]
 }
