@@ -31,7 +31,7 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文
 - 只为当前改动后的失败运行或用户会踩到的 bug 阻塞；基线既有问题用一行报告，不当成本次阻塞。
 - **Laziness Protocol / Subtract Before You Add**：改动规模按这两条原则执行，只覆盖当前验收必需的范围（定义见 `engineering-principles`）；改代码前按需加载 `karpathy-guidelines`。
 - **Sequence Work into Verifiable Units**：多步改动按该原则推进，并逐单元跑检查（定义见 `engineering-principles`）。
-- **Build the Lever**：重复或多处同型修改按该原则先造可重跑工具，再批量执行（定义见 `engineering-principles`）。
+- **Build the Lever**：同类改动重复多处、手工易漏改或需要可重跑证明时，才造最小可复用工具；两三处显而易见的小改直接手改，不为小任务新建脚本（定义见 `engineering-principles`）。
 - 可逆的选择直接做并继续推进，写明选了什么、为什么；仍须遵守编排的计划批准、不可逆确认与问题转交门禁，不采用「一律不问」。
 
 ## 自测与〈执行回报〉结算
