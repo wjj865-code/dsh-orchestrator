@@ -122,20 +122,24 @@ const fingerprintOf = (absolute: string): string => {
   }
 }
 
-/** `ls-files --stage -v -z` 解析：仅收集 skip-worktree（S）与 assume-unchanged（小写 tag）路径的 tag，它们的工作区改写会被 status 隐藏。 */
-const hiddenFlagsOf = (stdout: string): Map<string, string> => {
-  const flags = new Map<string, string>()
+/** `ls-files --stage -v -z` 解析：收集隐藏工作区改写的 tag（S/h/s），并还原无 tag 的 stage 输出用于索引哈希。 */
+const indexStateOf = (stdout: string): { flags: Map<string, string>; staged: string } => {
+  const flags = new Map<string, string>(), staged: string[] = []
   for (const record of stdout.split('\0')) {
     if (record === '') continue
     const tab = record.indexOf('\t'), tag = record.slice(0, 1)
     if (tab < 2 || record[1] !== ' ') throw new Error('git ls-files -v 条目格式异常')
-    if (tag === 'S' || (tag >= 'a' && tag <= 'z')) flags.set(record.slice(tab + 1), tag)
+    staged.push(record.slice(2))
+    if (tag === 'S' || tag === 'h' || tag === 's') flags.set(record.slice(tab + 1), tag)
   }
-  return flags
+  return { flags, staged: staged.length === 0 ? '' : `${staged.join('\0')}\0` }
 }
 
+/** 仅判断工作区条目是否存在；不跟随符号链接，不读取内容。 */
+const entryExists = (absolute: string): boolean => lstatSync(absolute, { throwIfNoEntry: false }) !== undefined
+
 export interface RepoSnapshot {
-  /** 计入受管的脏/未跟踪路径 → Git 状态头 + 内容指纹（已剔除 ignore 命中与插件产物）。 */
+  /** 受管路径 → Git 状态头或隐藏 flag + 内容指纹：含脏/未跟踪路径与磁盘上存在的隐藏 flag 路径（已剔除 ignore 命中与插件产物）。 */
   readonly paths: ReadonlyMap<string, string>
   readonly headRef: string | null
   readonly headOid: string | null
@@ -159,25 +163,26 @@ export const takeSnapshot = (root: string): RepoSnapshot => {
   }
   const index = git(root, ['ls-files', '--stage', '-v', '-z'])
   if (index.status !== 0) throw new Error(`git ls-files 失败：${index.stderr.trim()}`)
-  const hiddenFlags = hiddenFlagsOf(index.stdout)
-  const candidates = [...new Set([...parsed.map(item => item.path), ...hiddenFlags.keys()])]
-    .filter(path => !path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
+  const { flags: hiddenFlags, staged } = indexStateOf(index.stdout)
+  const entries = new Map<string, string>()
+  for (const item of parsed) {
+    if (!item.path.split('/').includes(INFRA_DIR)) entries.set(item.path, item.header)
+  }
+  for (const [path, flag] of hiddenFlags) {
+    if (path.split('/').includes(INFRA_DIR) || !entryExists(resolve(root, path))) continue
+    const header = entries.get(path)
+    entries.set(path, header === undefined ? flag : `${header} ${flag}`)
+  }
+  const candidates = [...entries.keys()], ignored = new Set<string>()
   if (candidates.length > 0) {
     const checked = git(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(path => `${path}\0`).join(''))
     if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
     for (const path of checked.stdout.split('\0')) ignored.add(path)
   }
   const paths = new Map<string, string>()
-  for (const item of parsed) {
-    if (ignored.has(item.path) || item.path.split('/').includes(INFRA_DIR)) continue
-    const flag = hiddenFlags.get(item.path)
-    let header = item.header
-    if (flag !== undefined) header = `${header} ${flag}`
-    paths.set(item.path, `${header} ${fingerprintOf(resolve(root, item.path))}`)
-  }
-  for (const [path, flag] of hiddenFlags) {
-    if (paths.has(path) || ignored.has(path) || path.split('/').includes(INFRA_DIR)) continue
-    paths.set(path, `${flag} ${fingerprintOf(resolve(root, path))}`)
+  for (const [path, header] of entries) {
+    if (ignored.has(path)) continue
+    paths.set(path, `${header} ${fingerprintOf(resolve(root, path))}`)
   }
   const head = git(root, ['symbolic-ref', '-q', 'HEAD'])
   if (head.status !== 0 && head.status !== 1) throw new Error(`git symbolic-ref 失败：${head.stderr.trim()}`)
@@ -186,7 +191,7 @@ export const takeSnapshot = (root: string): RepoSnapshot => {
     paths,
     headRef: head.status === 0 && head.stdout.trim() !== '' ? head.stdout.trim() : null,
     headOid: refs.headOid,
-    index: createHash('sha256').update(index.stdout).digest('hex'),
+    index: createHash('sha256').update(staged).digest('hex'),
     mainTip: refs.mainTip,
     masterTip: refs.masterTip,
   }
