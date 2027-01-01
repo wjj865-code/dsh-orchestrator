@@ -31,7 +31,7 @@ const REQUIRED_PACKED = [
   'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js', 'lib/src/report-writer.js', 'lib/src/report-write.js', 'lib/src/sentinel-plugin.js', 'lib/src/dispatch-ledger.js',
   'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
   'skills/coordinator/orch-plan/SKILL.md', 'skills/coordinator/orch-memory/SKILL.md', 'skills/planner/plan-protocol/SKILL.md',
-  'skills/worker/executor-protocol/SKILL.md', 'skills/worker/karpathy-guidelines/SKILL.md', 'skills/worker/refactor/SKILL.md',
+  'skills/worker/executor-protocol/SKILL.md', 'skills/worker/karpathy-guidelines/SKILL.md', 'skills/workflows/refactor/SKILL.md',
 ] as const
 
 const TEMP_PARENT = join(ROOT, 'node_modules')
@@ -163,8 +163,8 @@ test('安装态入口 / preset-tools 都可加载，内核只注入 tools + syst
 test('随包技能目录非空、源码子树不残留旧运行时', () => {
   const skills = readdirSync(join(unpacked.dir, 'skills'))
   assert.ok(skills.length > 0)
-  // v1 布局：skills/coordinator、skills/planner 与 skills/worker 是 skill-filesystem 的 customSkillDirs 根。
-  for (const group of ['coordinator', 'planner', 'worker']) {
+  // v1 布局：skills/coordinator、skills/planner、skills/worker、skills/principles 与 skills/workflows 都是技能组目录。
+  for (const group of ['coordinator', 'planner', 'worker', 'principles', 'workflows']) {
     const nested = readdirSync(join(unpacked.dir, 'skills', group))
     assert.ok(nested.length > 0, `技能组 ${group} 不能为空`)
     for (const child of nested) {
