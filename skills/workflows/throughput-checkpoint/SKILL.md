@@ -13,5 +13,5 @@ license: MIT
 
 - **Blocking first steps**：哪些前置必须先做，门禁先于扇出。
 - **Independent workstreams**：哪些工作流互不依赖且写域不重叠，可以并行。
-- **Shared mutable state**：并发会写的同一文件、状态或 key 是否拆分所有权或改为串行。
+- **Shared mutable state**：并发会写的同一文件、状态或 key 是否拆分所有权或改为串行（**Separate Before Serializing Shared State**）。
 - **Smallest safe decomposition**：为什么这是最小安全拆分；单 worker 更好时写明理由。
