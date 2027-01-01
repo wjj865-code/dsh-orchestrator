@@ -47,7 +47,7 @@
     },
     {
       "label": "随包技能名",
-      "reason": "新增 skills/worker/create-verification-skill，生成项目级 verify-<app> 验收技能并接入证据门禁与验收复跑"
+      "reason": "新增 create-verification-skill，生成项目级 verify-<app> 验收技能并接入证据门禁与验收复跑"
     },
     {
       "label": "随包技能名",
@@ -55,7 +55,7 @@
     },
     {
       "label": "随包技能名",
-      "reason": "重构共享原则与工作流：新增 principles 叶子技能与 workflows 工作流技能，并将 refactor/create-verification-skill 移入 workflows 组"
+      "reason": "重构共享原则与工作流：新增 principles 叶子技能与 workflows 工作流技能；refactor 自 worker 移入 workflows，create-verification-skill 最终位于 workflows"
     }
   ]
 }

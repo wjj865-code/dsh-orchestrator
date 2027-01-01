@@ -8,7 +8,7 @@ whenToUse: 被派为 orch-planner 做计划探索时；协调者要自查计划�
 
 目标：把「哪些文件要改」升级为「哪里是唯一写者、还有哪些入口没走它、哪条证据真的成立」。机制清楚了，计划才不会退化成局部补丁清单。
 
-任务工作流按需加载 workflows 组技能：`bug-fix`、`perf-issue`、`prototype`、`throughput-checkpoint`；本技能只写规划协议，不重复流程步骤。
+任务工作流按需加载 workflows 组技能：`bug-fix`、`perf-issue`、`refactor`、`prototype`（协调者派发前另加载 `throughput-checkpoint`）；本技能只写规划协议，不重复流程步骤。
 
 ## 机制分析五步
 
@@ -21,7 +21,8 @@ whenToUse: 被派为 orch-planner 做计划探索时；协调者要自查计划�
 ## 设计形态
 
 - **Foundational Thinking / Model the Domain**：计划先写清核心数据形状、每个状态/事实的唯一 owner，以及每种任务唯一受支持的做法。
-- **Exhaust the Design Space / Model the Domain**：非平凡设计给两种候选形态再选一，简单局部改动直接给一种；每种候选写清数据形状、状态归属、边界与取舍（定义见 engineering-principles）。
+- **Model the Domain**：非平凡设计给两种候选形态再选一，简单局部改动直接给一种；每种候选写清数据形状、状态归属、边界与取舍（定义见 engineering-principles）。
+- **Exhaust the Design Space**：没有先例且需要真实比较才能定的设计，按 `prototype` 工作流做 2–3 个可竞争原型后再选（定义见 `principle-exhaust-the-design-space`）。
 - **Attack the Premise / Fix Root Causes**：修复计划写清根因位置、前提与直接验证方式，并说明 guard 处理的状态是否合法。
 - **Type System Discipline / Boundary Discipline / Minimize Reader Load**：计划逐项写明不变量由哪个类型或结构承载、输入在哪条边界解析校验、哪些透传层可合并、哪个可变状态作用域可缩小（定义见 engineering-principles）。
 - **Make Operations Idempotent / Separate Before Serializing Shared State**：涉及状态变更、重试或并发写入的计划，写明幂等与残留处理方案、共享写目标的所有权拆分或单写者方案（定义见 engineering-principles）。

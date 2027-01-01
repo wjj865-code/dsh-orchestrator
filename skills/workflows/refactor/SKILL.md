@@ -28,7 +28,7 @@ Use this skill when:
 3. **Version control is your friend** - Commit before and after each safe state.
 4. **Existing owner tests are the safety net** - Reuse them; add tests only for a real uncovered failure, not for a pure refactor.
 5. **One thing at a time** - Don't mix refactoring with feature changes.
-6. **Migrate Callers Then Delete Legacy APIs** - Apply the shared rule to every changed API, including callers, tests and docs; remove tests that only protect the old implementation (definition: engineering-principles).
+6. **Migrate Callers Then Delete Legacy APIs** - Only for internal API replacement with no external backward-compatibility requirement: update callers, tests and docs in the same change and delete the old API (definition: engineering-principles). Pure behavior-preserving refactors do not change tests; remove tests only when they protect the removed old implementation and the API contract intentionally changed.
 
 ## Safe Refactoring Process
 
