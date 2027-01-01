@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.0（2027-01-01）—— 预设模型显示名与对话选择器统一
+
+- **新功能：预设模型显示名与对话选择器统一**。设置页「智能编排 → 预设模型」使用宿主模型目录的分组/模型/思考强度名称（`deepseek-account` 显示为「DeepSeek 账号」，缺名、旧 id 或自定义值回退原始 id）；模型用原生 `<select>`/`<optgroup>` 按当前 provider 分组，使用浏览器原生类型搜索、键盘与选中态，不再自建搜索/勾选面板；保留「手动填写…」input+datalist 与「从目录选择」回退、目录失败回退、继承清除、字段校验与 assistant/coordinator 锁定预设。实际保存与运行时派发仍使用原始 `provider`/`model`/`reasoningEffort` id，不改 Config schema 或服务端透传。
+- **验证与来源**：发布定稿树实测 `pnpm install --frozen-lockfile`、`pnpm run prepublishOnly`、`pnpm run check:version`（3.4.0 一致）、先 `pnpm run build:client` 后 `pnpm run probe`、`pnpm run probe:layout`（4 个宿主机内容宽 / 20 网格 / 60 输入 / 0 失败）与 `pnpm run check:docs`（1247 / 预算 1250）均 exit 0；独立验收 task-38 PASS、隔离 web-test 实机 task-39 PASS（显示名/optgroup/raw value/手填回退/1280×900 与 800×900 无溢出，web-test 已恢复，desktop 未动）。来源 PR #84（合并提交 `f04e32abd7754d98d46d3f5e17aa1717976819a6`）。本条目准备 v3.4.0 发布，实际 npm 发布与 GitHub Release 由 tag 触发的 release workflow 执行。
+
 ## 3.3.0（2027-01-01）—— 自适应子代理模型路由（提示层，方案 A）
 
 - **新功能：自适应子代理模型路由（提示层，方案 A）**。静态 `presetModels` 优先，已配置角色仍必须按对应值；未配置静态路由的受管角色默认继承，也可由协调者（默认模型）在 `orch-execute` 技能中自评简单/中等/复杂任务，经 `list_subagent_models` 按无参→`provider`→`provider`+`model` 查询后，从实时返回的所有已授权 provider 中自选便宜/均衡/强模型与相应思考强度（当前实机示例含 `deepseek-account` 与 `magpie` 及其 `magpie/auto/...` routing group，以实时返回为准，不限 `deepseek-account`）。模型列表展示为 `<provider>/<modelId>`（如 `magpie/auto/minimax-m4`、`deepseek-account/deepseek-flash`），传给 `subagent` 时 `provider` 填裸名（如 `magpie`）、`model` 去掉 `<provider>/` 前缀后填 `modelId`（如 `auto/minimax-m4`），否则会拼成 `magpie/magpie/...` 双前缀并被 `MODEL_ROUTE_NOT_ALLOWED` 拒绝；`reasoning_effort` 只取该模型实时返回的枚举（如当前 `auto/minimax-m4` 返回 `low/medium/high/xhigh/max`，`auto/deepseek-v4.1-flash` 仅 `low/high/max`，均为当前示例），目标档位缺失时选返回中最接近的相邻档（可参考 `default` 标注），无合适档或不确定就省略该参数继承模型默认，仍不确定整条路由则继承默认。协调者运行时路由指引同步允许未列出的预设省略三参数继承或按技能自选。动态自选被宿主拒绝（如 `MODEL_ROUTE_NOT_ALLOWED`、未授权或不可用）时，规程要求模型从列表内可用路由改选或回退继承默认，不卡死、不谎称成功；静态已配置角色被拒须如实报告。插件不强制、不自动改选或回退，不记录或学习模型速度、质量、稳定性或成本表现；issue #77 仅部分覆盖并保持 OPEN（本 PR 只 `Refs #77`）。
