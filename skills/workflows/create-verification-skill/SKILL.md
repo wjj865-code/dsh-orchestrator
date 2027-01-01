@@ -28,7 +28,7 @@ license: MIT
 
 ## 3. 生成项目技能与功能地图
 
-写到目标仓库根的 `.dsh/skills/verify-<app>/SKILL.md`（优先且应使用该路径，**绝不写 `.cursor/skills`**；本插件全局忽略规则包含 `.agents/`，写到 `.agents/skills` 下的技能不会进入 git）。frontmatter 含 `name: verify-<app>` 与点明应用、界面和触发场景的 `description`。正文包含六节，全部填实测值不留占位符：
+写到目标仓库根的 `.dsh/skills/verify-<app>/SKILL.md`（优先且应使用该路径，**绝不写 `.cursor/skills`**；本插件全局忽略规则包含 `.agents/`，写到 `.agents/skills` 下的技能不会进入 git）。frontmatter 含 `name: verify-<app>` 与点明应用、界面和触发场景的 `description`。`<app>` 必须是宿主接受的小写 kebab-case（仅小写字母、数字与连字符，如 `order-api`），目录名与 frontmatter `name` 都必须是 `verify-<app>`（如 `verify-order-api`）；不能用大写、下划线、空格或中文，否则生成的技能会被静默忽略。正文包含六节，全部填实测值不留占位符：
 
 - **Launch**：精确启动命令与就绪判据（日志行/提示符/可服务状态），从空数据目录可达可用态（含迁移与种子数据），短命令 CLI 说明每次驱动如何在隔离 PTY 中起；附停止方法。
 - **Doctor**：一条只读检查，确认进程存活、版本/构建正确、端口归本次运行、鉴权有效；异常时先跑它。
@@ -41,9 +41,9 @@ license: MIT
 
 ## 4. DSH 与 dsh-orchestrator 集成规则
 
-- **过证据门禁的命令**：复跑入口必须是项目已有工具链可运行、且被当前证据门禁认可的主命令（如 `pnpm test` / `pnpm check:*`、`npm`/`yarn` 的 test/typecheck/build/lint、`node --test`、`vitest`、`jest`、`pytest`、`cargo test`、`go test` 等，以当前门禁为准）；非 Node 项目直接用本栈入口，不强制 `package.json` 或 pnpm，也不单靠任意 `node scripts/...`。生成的 SKILL.md 写明实际主命令与参数，辅助脚本可由 Helpers 调用。
+- **过证据门禁的命令**：复跑主命令必须是当前证据门禁实际识别的既有入口（`pnpm test` / `pnpm check:*`、`npm`/`yarn` 的 test/typecheck/build/lint、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test` 等，以当前门禁为准），并由目标项目已有工具链执行；非 Node 项目直接用本栈入口，不强制 `package.json` 或 pnpm，也不单靠任意 `node scripts/...` 或辅助脚本。生成的 SKILL.md 写明实际主命令与参数；辅助脚本只做启动/驱动辅助，由 Helpers 调用，不能代替主验收命令。
 - **产物不自我作废**：证据与临时输出写到已 gitignore 的 `.dsh-orch/reports/verify-<app>/`（或仓库已忽略的目录）。验证过程中落出未忽略文件会让本次验证不计证据并使旧证据失效。
-- **验收写入位置**：协调者在 execute 卡既有 `验收` 字段与 verify 卡既有 `通过标准` 字段写明验证主命令（如 `pnpm check:verify-<app>`、`pytest`、`go test` 或项目已有测试入口）、要驱动的功能 ID 与期望证据文件；生成的技能位于 `.dsh/skills/verify-<app>`，验收者加载目标仓库的该技能并按同一验收复跑。
+- **验收写入位置**：协调者在 execute 卡既有 `验收` 字段与 verify 卡既有 `通过标准` 字段写明验证主命令（必须是当前证据门禁识别的既有入口，如 `pnpm check:verify-<app>`、`pytest`、`go test`）、要驱动的功能 ID 与期望证据文件；生成的技能位于 `.dsh/skills/verify-<app>`，验收者加载目标仓库的该技能并按同一验收复跑。
 
 ## 5. 交付前自己端到端跑一次
 

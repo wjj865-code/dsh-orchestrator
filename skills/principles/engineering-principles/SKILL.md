@@ -19,15 +19,15 @@ license: MIT
 
 ## Core
 - **Laziness Protocol**（`principle-laziness-protocol`）：重构、评估 diff 或想加抽象/层/信号时，偏向删除与最小改动，只解决当前问题。
-- **Foundational Thinking**（`principle-foundational-thinking`）：先定核心数据形状、访问方式与并发共享；先删死代码，再搭脚手架与功能。
+- **Foundational Thinking**（`principle-foundational-thinking`）：先定核心数据形状、访问方式与并发共享；只在本次授权范围内清理死代码与必要脚手架，范围外只报告。
 - **Redesign from First Principles**（`principle-redesign-from-first-principles`）：接入新需求先读全受影响文件，按「一开始就这样设计」推演，并把变更传播到类型、文档、示例与理由，再分步交付。
 - **Attack the Premise**（`principle-attack-the-premise`）：两个以上共享同一前提的修复栽在同一门禁时，先写下前提并直接测试它，再写下一个修复。
-- **Subtract Before You Add**（`principle-subtract-before-you-add`）：先删死代码、重复校验与多余引用，再在更简单的基础上构建。
+- **Subtract Before You Add**（`principle-subtract-before-you-add`）：在本次授权范围内先删与改动相关的死代码、重复校验与多余引用，再在更简单基础上构建；无关既有死代码只报告不删。
 - **Minimize Reader Load**（`principle-minimize-reader-load`）：减少从问题到答案的层数与隐含状态；合并单一调用方的透传层，缩小可变状态作用域。
 - **Outcome-Oriented Execution**（`principle-outcome-oriented-execution`）：有明确阶段边界的重写或迁移以目标架构和可验证终点为准，不保留临时兼容层。
 - **Experience First**（`principle-experience-first`）：产品、界面与范围取舍优先用户可感知体验，少而精，每个功能或选项都要值得。
 - **Exhaust the Design Space**（`principle-exhaust-the-design-space`）：没有先例的交互或架构决策先做 2–3 个并列原型比较，再承诺方案。
-- **Build the Lever**（`principle-build-the-lever`）：非平凡工作先造可重跑的工具、脚本、生成器或检查，并在首个样本上验证后复用，不靠手工复制。
+- **Build the Lever**（`principle-build-the-lever`）：同类改动重复多处、容易漏改或需要可重跑证明时，造最小可复用工具；两三处显而易见的小改直接手改，不为小任务新建脚本。
 
 ## Architecture
 - **Model the Domain**（`principle-model-the-domain`）：用状态机、类型模型、表或注册表、判别联合或归一化集合表达领域；形态清楚且本地时保留直白代码，不硬套抽象。
@@ -49,7 +49,7 @@ license: MIT
 - **Never Block on the Human**（`principle-never-block-on-the-human`）：可逆工作直接推进再呈现；不可逆动作才停下确认（本插件同时保留计划批准、不可逆确认与问题转交门禁）。
 
 ## Meta
-- **Encode Lessons in Structure**（`principle-encode-lessons-in-structure`）：同一规则或纠正写到第二次时，优先用 lint、类型、运行时检查、测试或脚本固定；只有需要判断、无法结构化的，才把说明写得更醒目并给出失败例子。
+- **Encode Lessons in Structure**（`principle-encode-lessons-in-structure`）：同一真实行为缺陷或可执行规则写到第二次时，优先用 lint、类型、运行时检查或测试固定；不把提示词/文案或长度/快照要求编码成测试。
 
 ## 已有门禁优先
 
