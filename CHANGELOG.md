@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1.0（2027-01-02）—— pstack 式证据纪律、工程原则与任务工作流
+
+- **证据与验收纪律**：执行者与验收者补齐按任务类型的自测证据、证明纪律与阻塞/取舍规则；验收回报区分阻塞发现与静态观察，协调者状态卡同步；新增 `create-verification-skill` 生成项目级 `.dsh/skills/verify-<app>` 验证技能，验收入口支持项目已有测试工具链。
+- **原则与工作流分层**：新增 `skills/principles`（`engineering-principles` 索引与署名约定、24 个 `principle-*` 叶子技能）与 `skills/workflows`（`bug-fix`、`perf-issue`、`prototype`、`throughput-checkpoint`、`refactor`、`create-verification-skill`），四个工程角色按需加载；角色技能只保留角色协议并在具体步骤按名引用原则；回报末尾支持「依据的原则」署名。
+- **文档与契约**：ARCHITECTURE、TOOLS、CONTRIBUTING 与契约基线同步至 40 个随包技能；补齐 principles/workflows 挂载与探针预期；文档总行数 1250/1250；不改运行时 Hook、工具或状态 schema。来源 PR #90（合并提交 `8a7a957d368f454753651f274a71dcf1f4609012`）。
+- **验证**：发布定稿树实测 `pnpm run prepublishOnly` exit 0（含全量 `pnpm test` 402 pass / 0 fail / 0 skipped、`check:version` 4.1.0 三处一致、`check:docs` 总行数 1250 / 预算 1250）；`pnpm run probe` exit 0（`hostVersion` 0.4.0-rc.2、`errors: []`，隔离真实桌面 PASS）；`pnpm run check:version` exit 0；`git diff --check` exit 0。本条目为 v4.1.0 发布说明，实际 npm 发布与 GitHub Release 由 tag 触发的 release workflow 执行。
+
 ## 4.0.0（2027-01-01）—— 任务水位门禁与直接做流程，哨兵热更新、隐藏改写守卫修复
 
 - **破坏性变更：写任务门禁增加任务 id 水位**。`orch-executor` 调用非豁免写工具前，除本人 `in_progress` 官方任务外，还要求该任务数字 id（`task-N`）高于当前检出根记录的 `taskBoundary.watermark`，且边界 `teamRoot` 与调用者所在 Team 根一致；缺边界、无高于水位的合法数字新任务、Team 根不匹配、旧任务 id ≤ 水位均 fail-closed 拒绝（`ORCH_TASK_REQUIRED`；历史非数字 id 不否决同批合法新任务），旧 `in_progress` 任务不能授权新任务写入。边界在 `enter_worktree`/`create_worktree` 成功（目标检出根按当时 Team 投影最大数字 task id 记录）与协调者 `orch_mode start`/`complete`/`cancel` 时推进；缺边界/旧任务/Team 根不一致时由当前执行者所属 Team 的协调者用自身当前 Team root 调 `orch_mode start`/`cancel` 重建边界（旧边界 Team 重建无效；目标被其他 Team active 占用先结束占用 Team），已在 linked worktree 内连续直接做先由协调者 `cancel` 建新水位；投影不可用时 `complete`/`cancel` 清除任务边界并由后续重建恢复，不保留旧授权；当前 active 边界属于其他 Team 时 `start`/`complete`/`cancel` 拒绝接管。旧 state 缺 `taskBoundary` 仍可读取，但写工具缺边界即拒。`write_scopes` 仍仅 advisory、不按路径拦截，Team `enabled`/`active` 要求未放宽。
