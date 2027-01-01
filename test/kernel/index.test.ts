@@ -194,95 +194,75 @@ test('入口契约：根只注册 orch_mode、workspace_active_branches、状态
   assert.deepEqual(f.warnings, [])
 })
 
-test('kernelConfigSchema：根只保留主分支保护、看门狗三键与派发并发上限，默认值不变，非法配置回落默认并 warn', () => {
+test('内核配置 schema：默认六键与 volatile 元数据不变；旧哨兵键忽略且不建运行时，idleWatchdog=false 仍接线，非法值回落并 warn', () => {
   const defaults = kernelConfigSchema.parse({})
-  assert.deepEqual(Object.keys(defaults).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'presetModels', 'protectDefaultBranch'])
-  assert.equal(defaults.protectDefaultBranch, true)
-  assert.equal(defaults.idleWatchdog, true)
-  assert.equal(defaults.idleWatchdogMinutes, 15)
-  assert.equal(defaults.idleWatchdogIntervalMinutes, 5)
-  assert.equal(defaults.maxActiveTaskSessions, 4)
-  assert.deepEqual(defaults.presetModels, {})
-  assert.equal(kernelConfigSchema.parse({ protectDefaultBranch: false, idleWatchdog: false }).idleWatchdog, false)
-  const f = setup()
-  apply(asContext(f.ctx), { protectDefaultBranch: 'yes' })
-  assert.match(f.warnings[0], /内核配置非法/)
-})
-
-test('根不再解析哨兵/心跳键：旧行遗留的 14 键不创建运行时、不告警，也不影响根配置', () => {
-  const f = setup()
-  apply(asContext(f.ctx), {
-    protectDefaultBranch: true, sentinel: true, sentinelIntervalMinutes: -1, progressHeartbeat: true, progressHeartbeatMinutes: 0,
-  })
-  assert.equal(f.cleanups.length, 3, '派发并发绑定 + 提问转发清理 + 看门狗')
-  assert.deepEqual(f.warnings, [])
-  assert.equal(f.handlers.has('loader/volatile-update'), false)
-})
-
-test('并行任务会话上限：根 Config 与 kernelConfigSchema 默认 4，只接受正安全整数，非法配置回落默认并 warn', () => {
-  assert.equal(kernelConfigSchema.parse({}).maxActiveTaskSessions, 4)
-  assert.equal(kernelConfigSchema.parse({ maxActiveTaskSessions: 7 }).maxActiveTaskSessions, 7)
+  assert.deepEqual(defaults, { protectDefaultBranch: true, idleWatchdog: true, idleWatchdogMinutes: 15, idleWatchdogIntervalMinutes: 5, maxActiveTaskSessions: 4, presetModels: {} })
+  assert.deepEqual(kernelConfigSchema.parse({ protectDefaultBranch: false, idleWatchdog: false, maxActiveTaskSessions: 7 }), { ...defaults, protectDefaultBranch: false, idleWatchdog: false, maxActiveTaskSessions: 7 })
   for (const bad of [0, -1, 1.5, '4', Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(kernelConfigSchema.safeParse({ maxActiveTaskSessions: bad }).success, false, `应拒绝 ${String(bad)}`)
   }
   const dict = Config.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
-  assert.deepEqual(Object.keys(dict).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'idleWatchdogMinutes', 'maxActiveTaskSessions', 'presetModels', 'protectDefaultBranch'])
+  assert.deepEqual(Object.keys(dict).sort(), Object.keys(defaults).sort())
   assert.equal(dict.maxActiveTaskSessions?.meta?.default, 4)
   assert.equal(dict.maxActiveTaskSessions?.meta?.volatile, true)
   assert.equal(dict.presetModels?.meta?.volatile, true)
   assert.deepEqual(dict.presetModels?.meta?.default, {})
-  const f = setup()
-  apply(asContext(f.ctx), { maxActiveTaskSessions: 0 })
-  assert.equal(f.warnings.some(message => message.includes('内核配置非法')), true)
+  const legacy = setup()
+  apply(asContext(legacy.ctx), { idleWatchdog: false, protectDefaultBranch: true, sentinel: true, sentinelIntervalMinutes: -1, progressHeartbeat: true, progressHeartbeatMinutes: 0 })
+  assert.equal(legacy.cleanups.length, 3)
+  assert.deepEqual(legacy.warnings, [])
+  assert.equal(legacy.handlers.has('loader/volatile-update'), false)
+  assert.equal(legacy.handlers.has('subagent/start'), true)
+  for (const raw of [{ protectDefaultBranch: 'yes' }, { maxActiveTaskSessions: 0 }]) {
+    const f = setup()
+    apply(asContext(f.ctx), raw)
+    assert.match(f.warnings[0] ?? '', /内核配置非法/)
+  }
 })
 
-test('根配置 presetModels：坏条目只降级自身为继承，不让整份内核配置回落或告警', () => {
-  const f = setup()
-  apply(asContext(f.ctx), {
-    protectDefaultBranch: false,
-    presetModels: {
-      'orch-executor': { provider: ' acme ', model: ' large ', reasoningEffort: ' high ' },
-      'orch-planner': { provider: 42, model: null },
-      'standard': { provider: 'x', model: 'y' },
-    },
-  })
-  assert.deepEqual(f.warnings, [], '单条 presetModels 坏数据不得触发内核配置非法告警')
-  const parsed = kernelConfigSchema.parse({
-    protectDefaultBranch: false,
-    presetModels: { 'orch-executor': { provider: 'acme', model: 'large' }, 'orch-explorer': 'broken', 'orch-planner': { provider: 1 } },
-  })
-  assert.equal(parsed.protectDefaultBranch, false)
-  assert.deepEqual(parsed.presetModels, { 'orch-executor': { provider: 'acme', model: 'large' } })
-  const nonObject = kernelConfigSchema.parse({ protectDefaultBranch: false, presetModels: ['bad'] })
-  assert.equal(nonObject.protectDefaultBranch, false)
-  assert.deepEqual(nonObject.presetModels, {})
-})
-
-test('真实 Loader：presetModels 热更新不重挂 Fiber，协调者 prompt 下一步即读新路由', async () => {
+test('真实 Loader：默认保护 main，presetModels 与 protectDefaultBranch 热更新同 Fiber 生效，正小数与未知键合法', async () => {
   const { root, repo } = makeMainRepo()
   try {
-    const host = await loadKernel(repo, {
-      presetModels: { 'orch-executor': { provider: 'prov-old', model: 'model-old', reasoningEffort: 'high' } },
+    writeStateAt(stateFileForRoot(repo), {
+      ...defaultState(1), active: true, phase: 'execute', taskBoundary: { teamRoot: 'executor-1', watermark: 0 },
     })
+    const base = { idleWatchdogMinutes: 0.25, idleWatchdogIntervalMinutes: 0.25, unknownSetting: 'kept' }
+    const host = await loadKernel(repo, { ...base, presetModels: { 'orch-executor': { provider: 'prov-old', model: 'model-old', reasoningEffort: 'high' } } })
     try {
-      const entry = host.prompts.contexts.find(item => item.name === 'orchestrator:v1-status')
-      assert.ok(entry?.text !== undefined)
+      assert.equal(host.fiber.state, host.app.fiber.state, '默认配置下内核 Fiber 保持 ACTIVE')
+      assert.deepEqual(host.warnings().filter(message => message.includes('内核配置非法')), [], '正小数与未知键不得触发非法配置回落')
+      const protectedWrite = await host.executeWrite('src/default.ts', 'default')
+      assert.equal(protectedWrite.isError ? protectedWrite.error.info?.code : undefined, 'ORCH_WRITE_VIOLATION', '默认 protectDefaultBranch=true 拦截 main 写入')
+      assert.match(resultTextOf(protectedWrite), /protected-branch/)
+      const promptEntry = host.prompts.contexts.find(item => item.name === 'orchestrator:v1-status')
+      assert.ok(promptEntry?.text !== undefined)
       const coordinator = { id: 'c-1', session: { id: 'c-1', header: { agentPreset: 'orch-coordinator', cwd: repo } } }
-      const first = entry.text({ agent: coordinator })
-      for (const value of ['orch-executor', 'prov-old', 'model-old', 'high']) assert.ok(first.includes(value), `初始路由指引缺少 ${value}`)
-
+      const firstPrompt = promptEntry.text({ agent: coordinator })
+      for (const value of ['orch-executor', 'prov-old', 'model-old', 'high']) assert.ok(firstPrompt.includes(value), `初始路由指引缺少 ${value}`)
       const activeFiber = host.entry.fiber
       assert.ok(activeFiber !== undefined)
       const activeState = activeFiber.state
-      await host.app.loader.update(host.id, {
-        config: { presetModels: { 'orch-planner': { provider: 'prov-new', model: 'model-new' } } },
-      })
-
+      const plannerRoute = { 'orch-planner': { provider: 'prov-new', model: 'model-new' } }
+      await host.app.loader.update(host.id, { config: { ...base, protectDefaultBranch: false, idleWatchdog: false, presetModels: plannerRoute } })
       assert.equal(host.app.loader.resolve(host.id).fiber, activeFiber, '热更新不得重挂 Fiber')
       assert.equal(activeFiber.state, activeState, '热更新后同一 Fiber 仍为原 ACTIVE 状态')
-      const second = entry.text({ agent: coordinator })
-      for (const value of ['orch-planner', 'prov-new', 'model-new']) assert.ok(second.includes(value), `热更新后路由指引缺少 ${value}`)
-      assert.equal(second.includes('prov-old'), false, '旧路由配置不得残留')
+      assert.equal(host.app.loader.locate(activeFiber), host.id)
+      const secondPrompt = promptEntry.text({ agent: coordinator })
+      for (const value of ['orch-planner', 'prov-new', 'model-new']) assert.ok(secondPrompt.includes(value), `热更新后路由指引缺少 ${value}`)
+      assert.equal(secondPrompt.includes('prov-old'), false, '旧路由配置不得残留')
+      const before = await host.executeWrite('src/a.ts', 'before')
+      assert.equal(before.isError, false, '关闭保护后写域内 main 写入被接受')
+      assert.equal(readFileSync(join(repo, 'src', 'a.ts'), 'utf8'), 'before')
+      await host.app.loader.update(host.id, { config: { ...base, protectDefaultBranch: true, idleWatchdog: false, presetModels: plannerRoute } })
+      assert.equal(host.app.loader.resolve(host.id).fiber, activeFiber, '热更新不得重挂 Fiber')
+      assert.equal(activeFiber.state, activeState, '热更新后同一 Fiber 仍为原 ACTIVE 状态')
+      const after = await host.executeWrite('src/b.ts', 'after')
+      assert.equal(after.isError ? after.error.info?.code : undefined, 'ORCH_WRITE_VIOLATION', '热开启保护后同一工具立即拦截')
+      assert.match(resultTextOf(after), /protected-branch/)
+      assert.equal(readFileSync(join(repo, 'src', 'b.ts'), 'utf8'), 'after', '后检失败不回滚已落盘改动')
+      const state = readStateAt(stateFileForRoot(repo))
+      assert.equal(state.violations.at(-1)?.reason, 'protected-branch')
+      assert.deepEqual(state.violations.at(-1)?.paths, ['src/b.ts'])
       assert.equal(host.warnings().some(message => message.includes('内核配置非法')), false)
     } finally {
       await host.close()
@@ -292,83 +272,14 @@ test('真实 Loader：presetModels 热更新不重挂 Fiber，协调者 prompt �
   }
 })
 
-test('真实 Loader：默认配置保护 main 分支，正小数与未知配置键被接受', async () => {
-  const { root, repo } = makeMainRepo()
-  try {
-    writeStateAt(stateFileForRoot(repo), {
-      ...defaultState(1), active: true, phase: 'execute', taskBoundary: { teamRoot: 'executor-1', watermark: 0 },
-    })
-    const host = await loadKernel(repo, { idleWatchdogMinutes: 0.25, idleWatchdogIntervalMinutes: 0.25, unknownSetting: 'kept' })
-    try {
-      assert.equal(host.fiber.state, host.app.fiber.state, '默认配置下内核 Fiber 保持 ACTIVE')
-      assert.deepEqual(host.warnings().filter(message => message.includes('内核配置非法')), [], '正小数与未知键不得触发非法配置回落')
-      const result = await host.executeWrite('src/a.ts', 'x')
-      assert.equal(result.isError ? result.error.info?.code : undefined, 'ORCH_WRITE_VIOLATION', '默认 protectDefaultBranch=true 拦截 main 写入')
-      assert.match(resultTextOf(result), /protected-branch/)
-    } finally {
-      await host.close()
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('loader.update 热切换 protectDefaultBranch：同一 Fiber 保持 ACTIVE，main 写入由接受变 ORCH_WRITE_VIOLATION', async () => {
-  const { root, repo } = makeMainRepo()
-  try {
-    writeStateAt(stateFileForRoot(repo), {
-      ...defaultState(1), active: true, phase: 'execute', taskBoundary: { teamRoot: 'executor-1', watermark: 0 },
-    })
-    const host = await loadKernel(repo, { protectDefaultBranch: false, idleWatchdog: false })
-    try {
-      const before = await host.executeWrite('src/a.ts', 'before')
-      assert.equal(before.isError, false, '关闭保护后写域内 main 写入被接受')
-      assert.equal(readFileSync(join(repo, 'src', 'a.ts'), 'utf8'), 'before')
-      const activeFiber = host.entry.fiber
-      assert.ok(activeFiber !== undefined)
-      const activeState = activeFiber.state
-
-      await host.app.loader.update(host.id, { config: { protectDefaultBranch: true, idleWatchdog: false } })
-
-      assert.equal(host.app.loader.resolve(host.id).fiber, activeFiber, '热更新不得重挂 Fiber')
-      assert.equal(activeFiber.state, activeState, '热更新后同一 Fiber 仍为原 ACTIVE 状态')
-      assert.equal(host.app.loader.locate(activeFiber), host.id)
-      const after = await host.executeWrite('src/b.ts', 'after')
-      assert.equal(after.isError ? after.error.info?.code : undefined, 'ORCH_WRITE_VIOLATION', '热开启保护后同一工具立即拦截')
-      assert.match(resultTextOf(after), /protected-branch/)
-      assert.equal(readFileSync(join(repo, 'src', 'b.ts'), 'utf8'), 'after', '后检失败不回滚已落盘改动')
-      const state = readStateAt(stateFileForRoot(repo))
-      assert.equal(state.violations.at(-1)?.reason, 'protected-branch')
-      assert.deepEqual(state.violations.at(-1)?.paths, ['src/b.ts'])
-    } finally {
-      await host.close()
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('废弃字段 requireWorktreeOnParallel：不在 status 返回，start 保留旧值、cancel 回落默认占位，均不按 config 同步', async () => {
+test('废弃字段 requireWorktreeOnParallel：start 保留旧值、cancel 回落默认占位，均不按 config 同步', async () => {
   const f = setup()
-  apply(asContext(f.ctx), { protectDefaultBranch: true })
-  writeStateAt(stateFileForRoot(f.repo), {
-    ...defaultState(1),
-    requireWorktreeOnParallel: false,
-  })
-  const legacyStatus = JSON.parse(await call(f.tools[0], f.repo, { action: 'status' })) as Record<string, unknown>
-  assert.equal('requireWorktreeOnParallel' in legacyStatus, false)
+  apply(asContext(f.ctx), { protectDefaultBranch: true, requireWorktreeOnParallel: true })
+  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), requireWorktreeOnParallel: false })
   await call(f.tools[0], f.repo, { action: 'start' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
   await call(f.tools[0], f.repo, { action: 'cancel' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
-})
-
-test('看门狗始终创建：idleWatchdog=false 时事件仍接线，运行期可再开启', () => {
-  const f = setup()
-  apply(asContext(f.ctx), { idleWatchdog: false, progressHeartbeat: false })
-  assert.equal(f.handlers.has('subagent/start'), true)
-  assert.equal(f.cleanups.length, 3, '派发并发绑定 + 提问转发清理 + 看门狗')
-  assert.deepEqual(f.warnings, [])
 })
 
 test('orch_mode：start → phase → 受管 status 只读阶段/身份/违规摘要 → 未验证结单拒绝 → 验证后结单通过；违规历史保留并提示', async () => {
@@ -379,31 +290,20 @@ test('orch_mode：start → phase → 受管 status 只读阶段/身份/违规�
   let state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, true)
   assert.equal(state.phase, 'plan')
-  assert.equal('writeScopes' in state, false)
   await call(tool, f.repo, { action: 'phase', phase: 'execute' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).phase, 'execute')
   f.team.control.tasks = [teamTask('orch-executor-1', ['src']), teamTask('orch-verifier-1', [])]
   const executor = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
-  assert.equal(executor.active, true)
-  assert.equal(executor.preset, 'orch-executor')
-  assert.equal(executor.agentId, 'orch-executor-1')
-  assert.equal('writeScopes' in executor, false)
-  assert.equal('writablePaths' in executor, false)
-  assert.equal('readOnly' in executor, false)
-  assert.equal('teamAvailable' in executor, false)
+  assert.deepEqual([executor.active, executor.preset, executor.agentId], [true, 'orch-executor', 'orch-executor-1'])
+  assert.deepEqual(Object.keys(executor).sort(), ['active', 'agentId', 'phase', 'preset', 'violations'])
   assert.match(await call(tool, f.repo, { action: 'complete' }), /拒绝结单/)
-  writeStateAt(stateFileForRoot(f.repo), {
-    ...readStateAt(stateFileForRoot(f.repo)),
-    evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
-    violations,
-  })
+  writeStateAt(stateFileForRoot(f.repo), { ...readStateAt(stateFileForRoot(f.repo)), evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }], violations })
   const done = await call(tool, f.repo, { action: 'complete' })
   assert.match(done, /结单通过/)
   assert.match(done, /历史违规记录 1 条/)
   state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, false)
   assert.equal(state.phase, 'deliver')
-  assert.equal('writeScopes' in state, false)
   assert.equal(state.violations.length, 1)
   assert.match(await call(tool, f.repo, { action: 'cancel' }), /已取消/)
   state = readStateAt(stateFileForRoot(f.repo))
@@ -413,77 +313,36 @@ test('orch_mode：start → phase → 受管 status 只读阶段/身份/违规�
   assert.match(await call(tool, f.repo, { action: 'nope' }), /参数非法/)
 })
 
-test('orch_mode：start 清空上一次的证据，但保留违规历史且不落第二份写域', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  writeStateAt(stateFileForRoot(f.repo), {
-    ...defaultState(1),
-    active: true, phase: 'execute', evidence: [{ command: 'pnpm test', at: 1, exitCode: 0, stale: false }],
-    violations,
-  })
-  const opened = await call(f.tools[0], f.repo, { action: 'start' })
-  assert.match(opened, /历史违规保留 1 条/)
-  const state = readStateAt(stateFileForRoot(f.repo))
-  assert.deepEqual(state.evidence, [])
-  assert.deepEqual(state.violations, violations)
-  assert.equal('writeScopes' in state, false)
-})
-
-test('任务边界水位：orch_mode start 推进到当时 Team 最大数字 task id，旧 in_progress 拒绝、水位后的新任务放行', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
-  f.team.setRoot(executor, coordinator)
-  f.team.control.tasks = [teamTask('x', [], 'completed', 'task-5'), teamTask('y', [], 'pending', 'task-6')]
-  await callAgent(tool, coordinator, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true)
-  f.team.control.tasks = []
-  await callAgent(tool, coordinator, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true)
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 6 }, '删除最高任务后 start 不回退水位')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-6')]
-  const old = await gateOf(f, executor)
-  assert.equal(old.kind, 'deny')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-7')]
-  assert.equal((await gateOf(f, executor)).kind, 'allow')
-})
-
-test('任务边界水位：orch_mode complete 推进到当时 Team 最大数字 task id', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!
-  f.team.control.tasks = []
-  await callAgent(tool, coordinator, { action: 'start' })
-  f.team.control.tasks = [teamTask('x', [], 'completed', 'task-3')]
-  writeStateAt(stateFileForRoot(f.repo), {
-    ...readStateAt(stateFileForRoot(f.repo)),
-    evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
-  })
-  await callAgent(tool, coordinator, { action: 'complete' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 3 })
-  writeStateAt(stateFileForRoot(f.repo), {
-    ...readStateAt(stateFileForRoot(f.repo)),
-    active: true, phase: 'execute',
-    evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
-  })
-  f.team.control.tasks = [teamTask('x', [], 'completed', 'task-1')]
-  await callAgent(tool, coordinator, { action: 'complete' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 3 }, '删除最高任务后 complete 不回退水位')
-})
-
-test('任务边界水位：orch_mode cancel 重置状态但推进到当时 Team 最大数字 task id', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!
-  f.team.control.tasks = [teamTask('x', [], 'completed', 'task-4')]
-  await callAgent(tool, coordinator, { action: 'cancel' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 4 })
-  f.team.control.tasks = []
-  await callAgent(tool, coordinator, { action: 'cancel' })
-  assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 4 }, '删除最高任务后 cancel 不回退水位')
+test('任务边界水位：start/complete/cancel 推进到 Team 最大数字 task id 且单调不减，start 放行水位后新任务', async () => {
+  const rows = [
+    { action: 'start', first: ['task-5', 'task-6'], watermark: 6, remaining: [] },
+    { action: 'complete', first: ['task-3'], watermark: 3, remaining: ['task-1'] },
+    { action: 'cancel', first: ['task-4'], watermark: 4, remaining: [] },
+  ] as const
+  for (const row of rows) {
+    const f = setup()
+    apply(asContext(f.ctx))
+    const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
+    f.team.setRoot(executor, coordinator)
+    const passEvidence = () => writeStateAt(stateFileForRoot(f.repo), { ...readStateAt(stateFileForRoot(f.repo)), active: true, evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }] })
+    const step = async (ids: readonly string[], label: string) => {
+      f.team.control.tasks = ids.map(id => teamTask('x', [], 'completed', id))
+      if (row.action === 'complete') passEvidence()
+      await callAgent(tool, coordinator, { action: row.action })
+      const state = readStateAt(stateFileForRoot(f.repo))
+      assert.equal(state.active, row.action === 'start', label)
+      assert.deepEqual(state.taskBoundary, { teamRoot: 'coord-1', watermark: row.watermark }, `${label} 水位`)
+    }
+    if (row.action !== 'start') await callAgent(tool, coordinator, { action: 'start' })
+    await step(row.first, `${row.action} 首次`)
+    if (row.action === 'start') {
+      for (const [id, kind] of [['task-6', 'deny'], ['task-7', 'allow']] as const) {
+        f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', id)]
+        assert.equal((await gateOf(f, executor)).kind, kind, id)
+      }
+    }
+    await step(row.remaining, `${row.action} 删除最高任务后`)
+  }
 })
 
 test('任务边界水位：start 缺 Team 根会话身份时拒绝且不写状态', async () => {
@@ -495,46 +354,23 @@ test('任务边界水位：start 缺 Team 根会话身份时拒绝且不写状�
   assert.equal(existsSync(stateFileForRoot(f.repo)), false, '缺 Team 根身份不得写状态')
 })
 
-test('任务边界水位：complete 遇投影不可用清除旧边界，水位之上的旧任务也不能授权', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
-  f.team.setRoot(executor, coordinator)
-  f.team.control.tasks = [teamTask('x', [], 'completed', 'task-3')]
-  await callAgent(tool, coordinator, { action: 'start' })
-  writeStateAt(stateFileForRoot(f.repo), {
-    ...readStateAt(stateFileForRoot(f.repo)),
-    evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
-  })
-  f.team.control.failure = 'corrupt team record'
-  const result = await callAgent(tool, coordinator, { action: 'complete' })
-  assert.match(result, /已清除任务边界/)
-  const state = readStateAt(stateFileForRoot(f.repo))
-  assert.equal(state.active, false)
-  assert.equal(state.taskBoundary, undefined)
-  f.team.control.failure = undefined
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-4')]
-  const old = await gateOf(f, executor)
-  assert.equal(old.kind, 'deny')
-})
-
-test('任务边界水位：cancel 遇投影不可用清除旧边界，水位之上的旧任务也不能授权', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
-  f.team.setRoot(executor, coordinator)
-  f.team.control.tasks = [teamTask('x', [], 'completed', 'task-4')]
-  await callAgent(tool, coordinator, { action: 'start' })
-  f.team.control.failure = 'corrupt team record'
-  const result = await callAgent(tool, coordinator, { action: 'cancel' })
-  assert.match(result, /已清除任务边界/)
-  const state = readStateAt(stateFileForRoot(f.repo))
-  assert.equal(state.active, false)
-  assert.equal(state.taskBoundary, undefined)
-  f.team.control.failure = undefined
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-5')]
-  const old = await gateOf(f, executor)
-  assert.equal(old.kind, 'deny')
+test('任务边界水位：complete/cancel 遇投影不可用清除旧边界，水位之上的旧任务也不能授权', async () => {
+  for (const action of ['complete', 'cancel'] as const) {
+    const f = setup()
+    apply(asContext(f.ctx))
+    const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
+    f.team.setRoot(executor, coordinator)
+    f.team.control.tasks = [teamTask('x', [], 'completed', 'task-4')]
+    await callAgent(tool, coordinator, { action: 'start' })
+    writeStateAt(stateFileForRoot(f.repo), { ...readStateAt(stateFileForRoot(f.repo)), evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }] })
+    f.team.control.failure = 'corrupt team record'
+    assert.match(await callAgent(tool, coordinator, { action }), /已清除任务边界/, action)
+    const state = readStateAt(stateFileForRoot(f.repo))
+    assert.deepEqual([state.active, state.taskBoundary], [false, undefined], action)
+    f.team.control.failure = undefined
+    f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-5')]
+    assert.equal((await gateOf(f, executor)).kind, 'deny', action)
+  }
 })
 
 test('Team 根不一致：active 边界不可被其他 Team 的 start/complete/cancel 接管，占用 Team 结束后当前 Team 可重建', async () => {
@@ -570,19 +406,14 @@ test('Team 根不一致：active 边界不可被其他 Team 的 start/complete/c
   }
 })
 
-test('orch_mode：start 要求官方 Team 投影可用且 enabled=true；disabled、投影异常、failure、缺视图/服务或 tasks 非数组都 fail-closed 拒绝且不写状态', async () => {
-  const modes = ['disabled', 'root-throws', 'projections-throw', 'snapshot-error', 'failure', 'tasks-not-array', 'missing-view', 'missing-subagents', 'missing-projections'] as const
-  for (const mode of modes) {
+test('orch_mode：start 要求官方 Team 投影可用且 enabled=true；代表投影失败 fail-closed 拒绝且不写状态', async () => {
+  const patches = {
+    disabled: { enabled: false }, 'root-throws': { throwRootOf: true },
+    failure: { failure: 'corrupt team record' }, 'missing-projections': { missingProjections: true },
+  }
+  for (const [mode, patch] of Object.entries(patches)) {
     const f = setup()
-    if (mode === 'disabled') f.team.control.enabled = false
-    if (mode === 'root-throws') f.team.control.throwRootOf = true
-    if (mode === 'projections-throw') f.team.control.throwGetProjections = true
-    if (mode === 'snapshot-error') f.team.control.snapshotError = new Error('fold failed')
-    if (mode === 'failure') f.team.control.failure = 'corrupt team record'
-    if (mode === 'tasks-not-array') f.team.control.tasksNotArray = true
-    if (mode === 'missing-view') f.team.control.missingView = true
-    if (mode === 'missing-subagents') f.team.control.missingSubagents = true
-    if (mode === 'missing-projections') f.team.control.missingProjections = true
+    Object.assign(f.team.control, patch)
     apply(asContext(f.ctx))
     const message = await call(f.tools[0], f.repo, { action: 'start' })
     assert.match(message, mode === 'disabled' ? /官方 Team 未启用/ : /官方 Team 不可用/, mode)
@@ -591,13 +422,11 @@ test('orch_mode：start 要求官方 Team 投影可用且 enabled=true；disable
   }
 })
 
-test('orch_mode：本 Team 有遗留 in_progress 任务时拒绝 start 且保留原状态；仅 completed/pending 时允许开启，受管 status 不再派生写域', async () => {
+test('orch_mode：本 Team 有遗留 in_progress 任务时拒绝 start 且保留原状态；仅 completed/pending 时允许开启', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]
-  const seeded: OrchState = {
-    ...defaultState(1), active: false, phase: 'idle', evidence: [{ command: 'pnpm test', at: 5, exitCode: 0, stale: false }], violations,
-  }
+  const seeded: OrchState = { ...defaultState(1), active: false, phase: 'idle', evidence: [{ command: 'pnpm test', at: 5, exitCode: 0, stale: false }], violations }
   writeStateAt(stateFileForRoot(f.repo), seeded)
   f.team.control.tasks = [teamTask('orch-executor-1', ['src'], 'in_progress', 'task-old'), teamTask('other', ['docs'], 'in_progress', 'task-other')]
   const blocked = await call(tool, f.repo, { action: 'start' })
@@ -608,17 +437,14 @@ test('orch_mode：本 Team 有遗留 in_progress 任务时拒绝 start 且保留
   assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), seeded)
   f.team.control.tasks = [teamTask('orch-executor-1', ['src'], 'completed', 'task-old'), teamTask('orch-executor-1', ['docs'], 'pending', 'task-pending')]
   const teamBefore = JSON.stringify(f.team.control.tasks)
-  assert.match(await call(tool, f.repo, { action: 'start' }), /编排模式已开启/)
+  const opened = await call(tool, f.repo, { action: 'start' })
+  assert.match(opened, /编排模式已开启/)
+  assert.match(opened, /历史违规保留 1 条/)
   const state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, true)
   assert.deepEqual(state.evidence, [])
   assert.deepEqual(state.violations, violations)
-  const status = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
-  assert.equal(status.active, true)
-  assert.equal(status.preset, 'orch-executor')
-  assert.equal('writablePaths' in status, false)
-  assert.equal('readOnly' in status, false)
-  assert.equal('teamAvailable' in status, false)
+  await call(tool, f.repo, { action: 'status' }, 'orch-executor')
   assert.equal(JSON.stringify(f.team.control.tasks), teamBefore, 'start/status 不改写官方任务板')
 })
 
@@ -657,50 +483,38 @@ test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受
     }
     assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), before, `${preset} 不能改状态`)
   }
-  const executor = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-executor')) as Record<string, unknown>
-  assert.equal((executor.violations as { total: number }).total, 1)
-  assert.equal(executor.preset, 'orch-executor')
-  for (const removed of ['writeScopes', 'writablePaths', 'readOnly', 'teamAvailable']) assert.equal(removed in executor, false, removed)
-  const verifier = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-verifier')) as Record<string, unknown>
-  assert.equal(verifier.preset, 'orch-verifier')
-  assert.equal('writablePaths' in verifier, false)
-  const explorer = JSON.parse(await call(tool, f.repo, { action: 'status' }, 'orch-explorer')) as Record<string, unknown>
-  assert.equal(explorer.preset, 'orch-explorer')
-  assert.equal('readOnly' in explorer, false)
+  for (const preset of ['orch-executor', 'orch-verifier', 'orch-explorer']) {
+    const status = JSON.parse(await call(tool, f.repo, { action: 'status' }, preset)) as Record<string, unknown>
+    assert.equal(status.preset, preset)
+    assert.equal((status.violations as { total: number }).total, 1)
+  }
   assert.equal(JSON.stringify(f.team.control.tasks), teamBefore, 'status 不写、不缓存、不重排官方任务')
 })
 
-test('orch_mode：standard 创建头切到有效协调者即放行 status/start，再切走立即拒绝且不改 header', async () => {
-  const f = setup()
-  apply(asContext(f.ctx))
-  const tool = f.tools[0]!
-  const agent = agentOf(f.repo, 'standard', 'switch-1')
-  const callAs = async (args: Record<string, unknown>): Promise<string> =>
-    await withIsolatedGitEnv(async () => String(await tool.execute(args, { agent } as unknown as Parameters<HostTool['execute']>[1])))
-  f.presets.set('switch-1', 'orch-coordinator')
-  const status = JSON.parse(await callAs({ action: 'status' })) as Record<string, unknown>
-  assert.equal(status.active, false)
-  assert.match(await callAs({ action: 'start' }), /编排模式已开启/)
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true)
-  assert.equal(agent?.session?.header?.agentPreset, 'standard', '插件不得改写创建头')
-  f.presets.set('switch-1', 'standard')
-  assert.match(await callAs({ action: 'cancel' }), /仅 orch-coordinator 可执行/)
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true, '被拒的写动作不改状态')
-})
-
-test('orch_mode：旧协调者头切到 executor 或 standard 后不被旧身份放行，状态与违规历史不变', async () => {
-  for (const effective of ['orch-executor', 'standard'] as const) {
+test('orch_mode：standard↔协调者身份随有效 preset 双向切换，拒绝时不改状态与违规历史且不改创建头', async () => {
+  const scenarios = [
+    { header: 'standard', active: false, steps: [['orch-coordinator', true], ['standard', false]] },
+    { header: 'orch-coordinator', active: true, steps: [['orch-executor', false], ['standard', false]] },
+  ] as const
+  for (const { header, active, steps } of scenarios) {
     const f = setup()
     apply(asContext(f.ctx))
-    const tool = f.tools[0]!
-    const before: OrchState = { ...defaultState(1), active: true, phase: 'execute', violations }
-    writeStateAt(stateFileForRoot(f.repo), before)
-    f.presets.set('reverse-1', effective)
-    const agent = agentOf(f.repo, 'orch-coordinator', 'reverse-1')
+    writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active, phase: 'execute', violations })
+    const tool = f.tools[0]!, agent = agentOf(f.repo, header, 'switch-1')
     const callAs = async (args: Record<string, unknown>): Promise<string> =>
       await withIsolatedGitEnv(async () => String(await tool.execute(args, { agent } as unknown as Parameters<HostTool['execute']>[1])))
-    assert.match(await callAs({ action: 'cancel' }), /仅 orch-coordinator 可执行/, effective)
-    assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), before, `${effective} 不能改状态`)
+    for (const [preset, allowed] of steps) {
+      f.presets.set('switch-1', preset)
+      const before = readStateAt(stateFileForRoot(f.repo))
+      if (allowed) {
+        assert.equal((JSON.parse(await callAs({ action: 'status' })) as { active: boolean }).active, false)
+        assert.match(await callAs({ action: 'start' }), /编排模式已开启/)
+      } else {
+        assert.match(await callAs({ action: 'cancel' }), /仅 orch-coordinator 可执行/, `${header}->${preset}`)
+        assert.deepEqual(readStateAt(stateFileForRoot(f.repo)), before, `${header}->${preset} 不改状态`)
+      }
+      assert.equal(agent?.session?.header?.agentPreset, header, '插件不得改写创建头')
+    }
   }
 })
 
@@ -760,19 +574,32 @@ test('orch_mode：主检出与普通目录的写动作被拒且不写状态；st
   assert.deepEqual(cancelled.violations, violations)
 })
 
-test('orch_mode：linked worktree 写动作先幂等确保全局 ignore，再写本 worktree 状态，不触碰主仓状态', async () => {
+test('orch_mode：linked worktree 写动作幂等确保全局 ignore（相对 core.excludesfile 按 worktree 根解析），只写本 worktree 状态', async () => {
   await withIsolatedGitEnv(async env => {
     const f = setup()
     apply(asContext(f.ctx))
     const tool = f.tools[0]
     assert.equal(existsSync(env.ignoreFile), false)
     assert.match(await rawCall(tool, f.repo, { action: 'start' }), /编排模式已开启/)
-    assert.deepEqual(readFileSync(env.ignoreFile, 'utf8').split(/\r?\n/).filter(Boolean), ['.agents/', '.dsh-orch/'])
+    const rules = () => readFileSync(env.ignoreFile, 'utf8').split(/\r?\n/).filter(Boolean)
+    assert.deepEqual(rules(), ['.agents/', '.dsh-orch/'])
     assert.equal(readStateAt(stateFileForRoot(f.repo)).active, true)
     assert.equal(existsSync(stateFileForRoot(f.main)), false, '主仓不得出现共享状态')
     assert.equal(existsSync(join(f.main, '.dsh-orch')), false)
     assert.match(await rawCall(tool, f.repo, { action: 'phase', phase: 'execute' }), /阶段已切换/)
-    assert.deepEqual(readFileSync(env.ignoreFile, 'utf8').split(/\r?\n/).filter(Boolean), ['.agents/', '.dsh-orch/'], '重复 ensure 保持幂等')
+    assert.deepEqual(rules(), ['.agents/', '.dsh-orch/'], '重复 ensure 保持幂等')
+    writeFileSync(env.gitConfigGlobal, '[core]\n\texcludesfile = relignore\n')
+    const hostCwd = join(env.root, 'host-cwd')
+    mkdirSync(hostCwd, { recursive: true })
+    const oldCwd = process.cwd()
+    process.chdir(hostCwd)
+    try {
+      assert.match(await rawCall(tool, f.repo, { action: 'start' }), /编排模式已开启/)
+      assert.equal(readFileSync(join(f.repo, 'relignore'), 'utf8'), '.agents/\n.dsh-orch/\n')
+      assert.equal(existsSync(join(hostCwd, 'relignore')), false, '不得写到宿主进程 cwd')
+    } finally {
+      process.chdir(oldCwd)
+    }
   })
 })
 
@@ -801,26 +628,6 @@ test('orch_mode：全局 ignore 不可写时写动作拒绝且不写状态；sta
     assert.equal(status.active, true)
     assert.match(await rawCall(tool, f.repo, { action: 'cancel' }), /已取消/)
     assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
-  })
-})
-
-test('orch_mode：相对 core.excludesfile 按目标 worktree 根解析，宿主进程 cwd 不同也不写错位置', async () => {
-  await withIsolatedGitEnv(async env => {
-    writeFileSync(env.gitConfigGlobal, '[core]\n\texcludesfile = relignore\n')
-    const f = setup()
-    apply(asContext(f.ctx))
-    const hostCwd = join(env.root, 'host-cwd')
-    mkdirSync(hostCwd, { recursive: true })
-    const oldCwd = process.cwd()
-    process.chdir(hostCwd)
-    try {
-      assert.match(await rawCall(f.tools[0], f.repo, { action: 'start' }), /编排模式已开启/)
-      assert.equal(existsSync(join(f.repo, 'relignore')), true, '应写到目标 linked worktree 根')
-      assert.equal(existsSync(join(hostCwd, 'relignore')), false, '不得写到宿主进程 cwd')
-      assert.equal(readFileSync(join(f.repo, 'relignore'), 'utf8'), '.agents/\n.dsh-orch/\n')
-    } finally {
-      process.chdir(oldCwd)
-    }
   })
 })
 

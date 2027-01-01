@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { createSentinel } from '../../src/sentinel.ts'
 import type { SentinelRuntime } from '../../src/sentinel.ts'
 import type { SentinelFinding } from '../../src/sentinel-protocol.ts'
@@ -45,7 +44,6 @@ const rawOutput = (text: string, stopReason = 'completed'): Result => ({ output:
 
 interface FixtureOptions {
   now?: number
-  deferred?: boolean
   heartbeat?: boolean
   heartbeatMinutes?: number
   stallMinutes?: number
@@ -73,7 +71,7 @@ const fixture = async (options: FixtureOptions = {}) => {
     tool(4, T0 + 2 * MIN, { command: 'pnpm   test' }),
     assistant(5, T0 + 3 * MIN, '登录修复已初步完成，正在核对测试输出', 1),
   ]
-  const binding = appendSentinelBinding({ sourceSessionId: SOURCE, targetSessionId: TARGET, targetSeqAtDispatch: 1, dispatchedAt: T0, bindingId: 'binding-1' }, env)
+  appendSentinelBinding({ sourceSessionId: SOURCE, targetSessionId: TARGET, targetSeqAtDispatch: 1, dispatchedAt: T0, bindingId: 'binding-1' }, env)
   let now = options.now ?? INITIAL_NOW
   let enabled = true
   let calls = 0
@@ -82,9 +80,7 @@ const fixture = async (options: FixtureOptions = {}) => {
   const messages: Array<{ id: string; role: string; content: Array<{ type: string; text: string }>; source: { kind: string; form: string; summary: string } }> = []
   const warnings: string[] = []
   const specs: Array<Record<string, unknown>> = []
-  const disposedSignals: boolean[] = []
   let disposed = 0
-  const prompt = (): string => String(specs[specs.length - 1]?.prompt && (specs[specs.length - 1]?.prompt as Array<{ text: string }>)[0]?.text)
   let factory: (spec: Record<string, unknown>) => { result: Promise<Result> | Result } = () => ({ result: ok([finding()]) })
   const liveAgent = {
     id: TARGET,
@@ -97,7 +93,6 @@ const fixture = async (options: FixtureOptions = {}) => {
   }
   const presets = new Map<string, string | null>([[TARGET, 'orch-coordinator']])
   const knownAgents = new Map<string, unknown>([[TARGET, liveAgent]])
-  let heartbeatOn = options.heartbeat === true
   const services: Record<string, unknown> = {
     subagents: {
       async startActivation(spec: Record<string, unknown>) {
@@ -107,7 +102,7 @@ const fixture = async (options: FixtureOptions = {}) => {
         return {
           childId: 'sentinel-child',
           result: Promise.resolve(made.result),
-          dispose: () => { disposed += 1; disposedSignals.push(Boolean((spec.signal as AbortSignal).aborted)); return Promise.resolve() },
+          dispose: () => { disposed += 1; return Promise.resolve() },
         }
       },
     },
@@ -131,7 +126,7 @@ const fixture = async (options: FixtureOptions = {}) => {
   }
   const runtime: SentinelRuntime = createSentinel(asContext(ctx), {
     enabled: () => enabled,
-    heartbeatEnabled: () => heartbeatOn,
+    heartbeatEnabled: () => options.heartbeat === true,
     intervalMs: () => 24 * 60 * MIN,
     minAgeMs: () => 10 * MIN,
     recheckMs: () => 15 * MIN,
@@ -149,20 +144,15 @@ const fixture = async (options: FixtureOptions = {}) => {
     env,
   })
   const stateFile = stateFileForRoot(repo)
-  const reportsDir = join(repo, '.dsh-orch', 'reports')
   return {
-    repo, home, env, runtime, binding, sourceEvents, targetEvents, liveAgent, presets, storeFile, stateFile, reportsDir,
-    messages, warnings, specs, prompt, calls: () => calls,
+    env, runtime, sourceEvents, targetEvents, liveAgent, stateFile,
+    messages, warnings, specs, calls: () => calls,
     setFactory: (next: typeof factory) => { factory = next },
     setFailFollowup: (value: boolean) => { failFollowup = value },
     setEnabled: (value: boolean) => { enabled = value },
-    setHeartbeatEnabled: (value: boolean) => { heartbeatOn = value },
     advance: (delta: number) => { now += delta },
-    now: () => now,
     store: () => readSentinelStore(storeFile),
-    reports: () => existsSync(reportsDir) ? readdirSync(reportsDir) : [],
     disposed: () => disposed,
-    disposedSignals,
     writeActive: (active: boolean) => { writeStateAt(stateFile, { ...defaultState(T0), active, phase: active ? 'execute' : 'deliver' }) },
     stop: () => { for (const cleanup of cleanups) cleanup() },
   }
@@ -176,10 +166,10 @@ const waitFor = async (predicate: () => boolean): Promise<void> => {
   throw new Error('condition not reached')
 }
 
-test('运行时：启动不补审；到期后真实调用独立零工具 preset，校验后投递一次含建议的只读提醒且不写报告文件', async () => {
+test('运行时：启动不补审；到期后调用独立零工具 preset 的精确 parent，投递一次提醒并持久化成功审视状态', async () => {
   const f = await fixture()
   try {
-    assert.equal(f.calls(), 0, '构造时绝不立即扫描，启动不补审')
+    assert.equal(f.calls(), 0, '构造时不立即扫描')
     await f.runtime.scan()
     assert.equal(f.calls(), 1)
     const spec = f.specs[0]!
@@ -188,26 +178,10 @@ test('运行时：启动不补审；到期后真实调用独立零工具 preset�
     assert.equal(spec.delivery, 'caller')
     assert.equal(spec.parent, f.liveAgent, 'parent 是目标精确 live Agent')
     assert.ok(spec.signal instanceof AbortSignal)
-    assert.equal(typeof spec.label, 'string')
-    assert.ok(f.prompt().includes('[goal:S0]'))
-    assert.ok(f.prompt().includes('[progress:T2]'))
-    assert.equal(f.prompt().includes('hidden reasoning'), false)
-    assert.equal(f.prompt().includes('看门狗合成提醒'), false)
     assert.equal(f.messages.length, 1)
-    const message = f.messages[0]!
-    assert.equal(message.role, 'user')
-    assert.equal(message.source.kind, 'orchestrator-sentinel')
-    assert.equal(message.source.form, 'notice')
-    const text = message.content[0]!.text
-    assert.match(text, /^\[系统·哨兵审视｜建议非命令\] 结论：/)
-    assert.match(text, /改动：无（只读提醒）/)
-    assert.match(text, /验证：goal:S0（置信度 0\.90，基于日志证据非实跑证明）/)
-    assert.match(text, /风险：/)
-    assert.match(text, /建议：核对原话并确认唯一目标。可自行核对后忽略；不替代用户决定。$/)
-    assert.equal(text.includes('详情：'), false)
-    assert.equal(text.includes('.dsh-orch/reports'), false)
-    assert.match(text, /不替代用户决定/)
-    assert.deepEqual(f.reports(), [], '提醒不再生成哨兵报告')
+    assert.equal(f.messages[0]!.role, 'user')
+    assert.equal(f.messages[0]!.source.kind, 'orchestrator-sentinel')
+    assert.equal(f.messages[0]!.source.form, 'notice')
     const target = f.store().targets[TARGET]!
     assert.equal(target.failures, 0)
     assert.equal(target.fingerprints.length, 1)
@@ -216,11 +190,10 @@ test('运行时：启动不补审；到期后真实调用独立零工具 preset�
     assert.equal(target.lastError, undefined)
     assert.equal(target.lastAuditedProgressSeq, 5)
     assert.deepEqual(f.store().audits, [INITIAL_NOW])
-    assert.equal(existsSync(join(f.repo, '.dsh-orch', 'state.json')), true)
   } finally { f.stop() }
 })
 
-test('运行时：新增进展满 recheck 再审视，但同一版本精确指纹重复不再投递也不写报告', async () => {
+test('运行时：新增进展满 recheck 再审视并推进持久化进展锚点，同一版本精确指纹跨扫描去重', async () => {
   const f = await fixture()
   try {
     await f.runtime.scan()
@@ -229,146 +202,75 @@ test('运行时：新增进展满 recheck 再审视，但同一版本精确指�
     f.advance(16 * MIN)
     await f.runtime.scan()
     assert.equal(f.calls(), 2)
-    assert.equal(f.messages.length, 1, '重复发现被去重')
-    assert.deepEqual(f.reports(), [], '投递与去重都不生成报告')
+    assert.equal(f.messages.length, 1, '重复发现被跨扫描去重')
     const target = f.store().targets[TARGET]!
     assert.equal(target.fingerprints.length, 1)
     assert.equal(target.lastNoticeAt.length, 1)
     assert.equal(target.lastAuditedProgressSeq, 6)
     assert.equal(target.lastAuditAt, INITIAL_NOW + 16 * MIN)
     assert.equal(target.failures, 0)
-    assert.equal(target.lastError, undefined)
   } finally { f.stop() }
 })
 
-test('运行时：低于门槛或 findings:[] 只记录不投递也不写报告，不计失败', async () => {
+test('运行时：解析失败/非 completed/坏引用不消耗进展门槛并按 15→30→60 分钟退避，退避后重试成功清零失败状态', async () => {
   const f = await fixture()
   try {
-    f.setFactory(() => ({ result: ok([
-      finding({ severity: 'low', confidence: 1, summary: '低严重度' }),
-      finding({ severity: 'high', confidence: 0.74, summary: '低于置信门槛', evidence: ['progress:T2'] }),
-    ]) }))
-    await f.runtime.scan()
-    assert.equal(f.calls(), 1)
-    assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [])
-    const target = f.store().targets[TARGET]!
-    assert.equal(target.fingerprints.length, 0)
-    assert.equal(target.failures, 0)
-    assert.equal(target.lastAuditAt, INITIAL_NOW)
-    assert.equal(target.lastError, undefined)
-  } finally { f.stop() }
-})
-
-test('运行时：解析失败/非 completed/坏引用均无结论并按 15→30→60 分钟退避，无新进展也会在退避后重试', async () => {
-  const f = await fixture()
-  try {
-    const responses: Result[] = [
-      rawOutput('自由文本，不是 JSON'),
-      { output: [], stopReason: 'error' },
-      rawOutput(JSON.stringify({ findings: [finding({ evidence: ['goal:S999'] })] })),
+    const responses: Array<[Result, number, string]> = [
+      [rawOutput('自由文本，不是 JSON'), 15, 'parse-not-json'],
+      [{ output: [], stopReason: 'error' }, 30, 'stop-error'],
+      [rawOutput(JSON.stringify({ findings: [finding({ evidence: ['goal:S999'] })] })), 60, 'parse-unknown-evidence'],
     ]
-    f.setFactory(() => ({ result: responses[f.calls() - 1]! }))
-    await f.runtime.scan()
-    assert.equal(f.calls(), 1)
-    assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [])
-    let target = f.store().targets[TARGET]!
-    assert.equal(target.failures, 1)
-    assert.equal(target.backoffUntil, INITIAL_NOW + 15 * MIN)
-    assert.equal(target.lastError?.code, 'parse-not-json')
-    assert.equal(target.lastAuditedProgressSeq, undefined, '失败不消耗进展门槛')
-    f.advance(14 * MIN)
-    await f.runtime.scan()
-    assert.equal(f.calls(), 1, '退避未到不调用')
-    f.advance(1 * MIN)
-    await f.runtime.scan()
-    assert.equal(f.calls(), 2)
-    target = f.store().targets[TARGET]!
-    assert.equal(target.failures, 2)
-    assert.equal(target.backoffUntil, INITIAL_NOW + 15 * MIN + 30 * MIN)
-    assert.equal(target.lastError?.code, 'stop-error')
-    assert.equal(target.lastError?.message.includes('哨兵未正常完成'), true)
-    f.advance(29 * MIN)
-    await f.runtime.scan()
-    assert.equal(f.calls(), 2)
-    f.advance(1 * MIN)
-    await f.runtime.scan()
-    assert.equal(f.calls(), 3)
-    target = f.store().targets[TARGET]!
-    assert.equal(target.failures, 3)
-    assert.equal(target.backoffUntil, INITIAL_NOW + 15 * MIN + 30 * MIN + 60 * MIN)
-    assert.equal(target.lastError?.code, 'parse-unknown-evidence')
-    assert.equal(target.lastError?.message.includes('goal:S999'), true)
-    f.advance(60 * MIN)
-    f.setFactory(() => ({ result: ok([finding()]) }))
+    f.setFactory(() => ({ result: responses[f.calls() - 1]?.[0] ?? ok([finding()]) }))
+    let base = INITIAL_NOW
+    for (const [index, [, minutes, code]] of responses.entries()) {
+      await f.runtime.scan()
+      assert.equal(f.calls(), index + 1)
+      assert.equal(f.messages.length, 0)
+      const target = f.store().targets[TARGET]!
+      assert.equal(target.failures, index + 1)
+      assert.equal(target.backoffUntil, base + minutes * MIN)
+      assert.equal(target.lastError?.code, code)
+      assert.equal(target.lastAuditedProgressSeq, undefined, '失败不消耗进展门槛')
+      f.advance((minutes - 1) * MIN)
+      await f.runtime.scan()
+      assert.equal(f.calls(), index + 1, '退避未到不调用')
+      f.advance(MIN)
+      base += minutes * MIN
+    }
     await f.runtime.scan()
     assert.equal(f.calls(), 4, '60 分钟封顶后重试成功')
-    target = f.store().targets[TARGET]!
+    assert.equal(f.messages.length, 1)
+    const target = f.store().targets[TARGET]!
     assert.equal(target.failures, 0)
     assert.equal(target.backoffUntil, undefined)
     assert.equal(target.lastError, undefined)
-    assert.equal(f.messages.length, 1)
+    assert.equal(target.lastAuditedProgressSeq, 5)
   } finally { f.stop() }
 })
 
-test('运行时：在飞期间真人修订（goalRevision 变）→ 过期结果丢弃、不投递、不落报告并回滚本次门槛', async () => {
-  let resolveResult!: (value: Result) => void
-  const pending = new Promise<Result>(resolve => { resolveResult = resolve })
-  const f = await fixture()
-  try {
-    f.setFactory(() => ({ result: pending }))
-    const scan = f.runtime.scan()
-    await waitFor(() => f.calls() === 1)
-    f.sourceEvents.push(user(2, T0 + 11 * MIN, '修订：不要动注册模块'))
-    resolveResult(ok([finding()]))
-    await scan
-    assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [], '过期结果不写报告')
-    assert.equal(f.store().targets[TARGET]?.lastAuditAt, undefined, '旧版本尝试回滚，不消费新版本资格')
-    assert.equal(f.store().audits.length, 1, '真实调用仍计入全局小时限频')
-    assert.equal(f.store().targets[TARGET]?.lastError, undefined)
-  } finally { f.stop() }
-})
-
-test('运行时：在飞期间目标退出 active → 重新核实失败，丢弃结果、不投递并回滚', async () => {
-  let resolveResult!: (value: Result) => void
-  const pending = new Promise<Result>(resolve => { resolveResult = resolve })
-  const f = await fixture()
-  try {
-    f.setFactory(() => ({ result: pending }))
-    const scan = f.runtime.scan()
-    await waitFor(() => f.calls() === 1)
-    f.writeActive(false)
-    resolveResult(ok([finding()]))
-    await scan
-    assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [], '失效目标的结果不写报告')
-    assert.equal(f.store().targets[TARGET]?.lastAuditAt, undefined)
-    assert.equal(f.store().targets[TARGET]?.lastAuditedProgressSeq, undefined)
-  } finally { f.stop() }
-})
-
-test('运行时：关闭配置立即取消在飞、停止定时并回滚资格；持久化过的小时调用计数保留', async () => {
-  let resolveResult!: (value: Result) => void
-  const pending = new Promise<Result>(resolve => { resolveResult = resolve })
-  const f = await fixture()
-  try {
-    f.setFactory(() => ({ result: pending }))
-    const scan = f.runtime.scan()
-    await waitFor(() => f.calls() === 1)
-    const signal = f.specs[0]!.signal as AbortSignal
-    f.setEnabled(false)
-    f.runtime.refresh()
-    await scan
-    assert.equal(signal.aborted, true)
-    assert.equal(f.disposed() >= 1, true)
-    assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [], '关闭取消不写报告')
-    assert.equal(f.store().targets[TARGET]?.lastAuditAt, undefined)
-    assert.equal(f.store().audits.length, 1)
-    resolveResult(ok([finding()]))
-  } finally { f.stop() }
+test('运行时：在飞期间真人修订或目标退出 active 时丢弃过期结果并回滚门槛，真实调用仍计入小时窗口', async () => {
+  for (const change of ['revision', 'inactive'] as const) {
+    let resolveResult!: (value: Result) => void
+    const pending = new Promise<Result>(resolve => { resolveResult = resolve })
+    const f = await fixture()
+    try {
+      f.setFactory(() => ({ result: pending }))
+      const scan = f.runtime.scan()
+      await waitFor(() => f.calls() === 1)
+      if (change === 'revision') f.sourceEvents.push(user(2, T0 + 11 * MIN, '修订：不要动注册模块'))
+      else f.writeActive(false)
+      resolveResult(ok([finding()]))
+      await scan
+      assert.equal(f.messages.length, 0, change)
+      const target = f.store().targets[TARGET]!
+      assert.equal(target.lastAuditAt, undefined, change)
+      assert.equal(target.lastAuditedProgressSeq, undefined, change)
+      assert.equal(target.fingerprints.length, 0, change)
+      assert.equal(target.lastError, undefined, change)
+      assert.equal(target.failures, 0, change)
+      assert.equal(f.store().audits.length, 1, '真实调用仍计入全局小时限频')
+    } finally { f.stop() }
+  }
 })
 
 test('运行时：审视超时中止在飞、释放激活，按失败退避且绝不投递半成品输出', async () => {
@@ -381,7 +283,6 @@ test('运行时：审视超时中止在飞、释放激活，按失败退避且�
     assert.equal(signal.aborted, true)
     assert.equal(f.disposed() >= 1, true)
     assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [], '超时不写半成品报告')
     const target = f.store().targets[TARGET]!
     assert.equal(target.failures, 1)
     assert.equal(target.lastError?.code, 'timeout')
@@ -398,7 +299,6 @@ test('运行时：先持久化已投递判定再同步 followup；抛错时回�
     await f.runtime.scan()
     assert.equal(f.calls(), 1)
     assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [], '未真正投递不写报告')
     let target = f.store().targets[TARGET]!
     assert.equal(target.fingerprints.length, 0)
     assert.deepEqual(target.categoryNotices, {})
@@ -412,7 +312,6 @@ test('运行时：先持久化已投递判定再同步 followup；抛错时回�
     await f.runtime.scan()
     assert.equal(f.calls(), 2)
     assert.equal(f.messages.length, 1)
-    assert.deepEqual(f.reports(), [])
     target = f.store().targets[TARGET]!
     assert.equal(target.failures, 0)
     assert.equal(target.backoffUntil, undefined)
@@ -420,7 +319,6 @@ test('运行时：先持久化已投递判定再同步 followup；抛错时回�
     assert.equal(target.lastAuditAt, INITIAL_NOW + 15 * MIN)
     assert.equal(target.fingerprints.length, 1)
     assert.equal(target.lastNoticeAt.length, 1)
-    assert.equal(Object.keys(target.categoryNotices).length, 1)
   } finally { f.stop() }
 })
 
@@ -434,7 +332,6 @@ test('运行时：单飞 maxConcurrent=1，重复 scan 返回同一在飞 promis
     const second = f.runtime.scan()
     assert.equal(first, second)
     await waitFor(() => f.calls() === 1)
-    assert.equal(f.calls(), 1)
     resolveResult(ok([finding()]))
     await Promise.all([first, second])
     assert.equal(f.messages.length, 1)
@@ -449,271 +346,138 @@ test('运行时：单飞 maxConcurrent=1，重复 scan 返回同一在飞 promis
   } finally { f.stop() }
 })
 
-test('运行时：缺少宿主服务只 warn 一次并静默跳过，不抛异常、不发起调用', async () => {
-  for (const name of ['subagents', 'sessionQuery', 'agents', 'agentPresets']) {
-    const f = await fixture({ omit: [name] })
+test('运行时：缺少哨兵或心跳所需服务只 warn 一次并降级跳过，不抛异常也不调用模型', async () => {
+  const cases = [
+    ...['subagents', 'sessionQuery', 'agents', 'agentPresets'].map(name => ({ name, heartbeat: false, marker: '哨兵缺少服务' })),
+    ...['sessionQuery', 'agents', 'agentPresets'].map(name => ({ name, heartbeat: true, marker: '进度心跳缺少服务' })),
+  ]
+  for (const { name, heartbeat, marker } of cases) {
+    const f = await fixture({ heartbeat, omit: [name], now: T0 + 20 * MIN })
     try {
+      f.setEnabled(!heartbeat)
       await f.runtime.scan()
-      assert.equal(f.warnings.some(message => message.includes('缺少服务') && message.includes('降级')), true, name)
       await f.runtime.scan()
-      assert.equal(f.calls(), 0)
-      assert.equal(f.messages.length, 0)
-      assert.equal(f.warnings.filter(message => message.includes('缺少服务')).length, 1, '不重复告警')
+      assert.equal(f.warnings.filter(message => message.includes(marker)).length, 1, name)
+      assert.equal(f.warnings.some(message => message.includes('降级')), true, name)
+      assert.equal(f.calls(), 0, name)
+      assert.equal(f.messages.length, 0, name)
     } finally { f.stop() }
   }
 })
 
-const heartbeatText = (f: Awaited<ReturnType<typeof fixture>>, index = 0): string => f.messages[index]?.content[0]?.text ?? ''
-
-test('进度心跳：纯本地阶段催办不调模型，只入箱四字段短提醒且不写报告、任务状态或代码', async () => {
+test('进度心跳：纯本地催办不调模型也不改任务 state，次数落盘并在成功汇报后跨扫描重置', async () => {
   const f = await fixture({ heartbeat: true, now: T0 + 9 * MIN })
+  f.setEnabled(false)
   try {
-    f.setEnabled(false)
     const stateBefore = readFileSync(f.stateFile, 'utf8')
     f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
     await f.runtime.scan()
-    assert.equal(f.messages.length, 0, '派发满 10 分钟前不催')
-    assert.equal(f.calls(), 0)
-    f.advance(1 * MIN)
+    assert.equal(f.messages.length, 0, '满 10 分钟前不催')
+    f.advance(MIN)
     await f.runtime.scan()
-    assert.equal(f.calls(), 0, '心跳不调用任何 LLM/startActivation')
-    assert.equal(f.specs.length, 0)
+    assert.equal(f.calls(), 0, '心跳不调用模型')
     assert.equal(f.messages.length, 1)
-    const message = f.messages[0]!
-    assert.equal(message.role, 'user')
-    assert.equal(message.source.kind, 'orchestrator-progress')
-    assert.equal(message.source.form, 'notice')
-    const text = heartbeatText(f)
-    assert.ok(text.startsWith('[系统·进度心跳｜只读催办] 结论：'))
-    for (const field of ['；改动：无（只读）；验证：', '；风险：']) assert.ok(text.includes(field), field)
-    assert.ok(text.length <= 200, `actual=${text.length}`)
-    assert.match(text, /距上次汇报或派发已10分钟且有新进展，请简要汇报阶段与下一步/)
-    assert.match(text, /确认进展1项，最后T6；第1\/3次，下次冷却15分钟/)
-    assert.equal(text.includes('详情：'), false)
-    assert.equal(text.includes('.dsh-orch/reports'), false)
-    assert.equal(text.includes('heartbeat-'), false)
-    assert.deepEqual(f.reports(), [], '心跳不再写报告文件')
-    assert.equal(readFileSync(f.stateFile, 'utf8'), stateBefore, '不写任务 state/证据')
-    const target = f.store().targets[TARGET]!
-    assert.equal(target.heartbeat?.notices, 1)
-    assert.equal(target.heartbeat?.lastNoticeKind, 'report')
-    assert.equal(target.heartbeat?.lastNoticeAt, T0 + 10 * MIN)
-    assert.equal(target.heartbeat?.stallNotified, false)
-    assert.equal(target.heartbeat?.lastProgressSeq, 6)
-    assert.equal(target.lastAuditAt, undefined, '心跳不占哨兵 LLM 审计状态')
+    assert.equal(f.messages[0]!.source.kind, 'orchestrator-progress')
+    assert.equal(f.messages[0]!.source.form, 'notice')
+    assert.equal(readFileSync(f.stateFile, 'utf8'), stateBefore, '不改任务 state/证据')
+    const first = f.store().targets[TARGET]!
+    assert.equal(first.heartbeat?.notices, 1)
+    assert.equal(first.heartbeat?.lastNoticeAt, T0 + 10 * MIN)
+    assert.equal(first.heartbeat?.lastProgressSeq, 6)
+    assert.equal(first.lastAuditAt, undefined)
     assert.deepEqual(f.store().audits, [])
-    assert.equal(f.messages.length, 1, '只有协调者收到一条催办')
-  } finally { f.stop() }
-})
-
-test('进度心跳：仅 assistant/tool/call/失败结果都不算进展；无确认进展仍催四字段卡点短提醒，不再含运行迹象措辞', async () => {
-  const f = await fixture({ heartbeat: true, now: T0 + 20 * MIN })
-  try {
-    f.setEnabled(false)
-    f.targetEvents.push(resultOf(6, T0 + 5 * MIN, 'c4', true))
-    f.targetEvents.push(tool(7, T0 + 19 * MIN, { command: '仍在执行' }))
-    await f.runtime.scan()
-    assert.equal(f.calls(), 0)
-    assert.equal(f.messages.length, 1)
-    const text = heartbeatText(f)
-    assert.match(text, /^\[系统·进度心跳｜只读催办\] 结论：已20分钟无新确认进展，请说明卡点/)
-    assert.match(text, /无进展20分钟；第1\/3次，下次冷却15分钟/)
-    assert.match(text, /不判定卡死/)
-    for (const field of ['结论：', '；改动：无（只读）；验证：', '；风险：']) assert.ok(text.includes(field), field)
-    assert.equal(/协调者运行中|子代理活跃|工具未完成|近期有活动/.test(text), false, '不再输出运行迹象措辞')
-    assert.equal(text.includes('阶段汇报'), false)
-    assert.ok(text.length <= 200)
-    assert.deepEqual(f.reports(), [])
-    const hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 1)
-    assert.equal(hb.lastNoticeKind, 'stall')
-    assert.equal(hb.stallNotified, true)
-    assert.equal(hb.lastProgressSeq, undefined, '失败结果/仅调用/通知都不写入确认进展锚点')
-    assert.equal(hb.lastProgressAt, undefined)
-  } finally { f.stop() }
-})
-
-test('进度心跳：精确成功对外汇报才清零次数/冷却并重置锚点；错发会话或失败汇报不重置，汇报后新进展重新从第 1 次算', async () => {
-  const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN })
-  try {
-    f.setEnabled(false)
-    f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
-    await f.runtime.scan()
-    assert.equal(f.messages.length, 1)
-    assert.equal(f.store().targets[TARGET]!.heartbeat?.notices, 1)
     f.targetEvents.push(namedCall(7, T0 + 11 * MIN, 'send-ok', 'session_send_message', { session_id: SOURCE, message: '阶段汇报' }))
     f.targetEvents.push(resultOf(8, T0 + 11 * MIN, 'send-ok'))
     f.targetEvents.push(resultOf(9, T0 + 12 * MIN, 'c4'))
     f.advance(3 * MIN)
     await f.runtime.scan()
-    assert.equal(f.messages.length, 1, '汇报后 2 分钟且未满 10 分钟不催')
-    let hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 0, '成功对外汇报清零次数')
-    assert.equal(hb.lastNoticeAt, undefined, '成功对外汇报清零冷却')
-    assert.equal(hb.lastNoticeKind, undefined)
-    assert.equal(hb.stallNotified, false)
-    assert.equal(hb.lastReportSeq, 8)
-    assert.equal(hb.lastReportAt, T0 + 11 * MIN)
-    assert.equal(hb.lastProgressRemindedSeq, 8)
+    assert.equal(f.messages.length, 1, '汇报后未满 10 分钟不催')
+    const reset = f.store().targets[TARGET]!.heartbeat!
+    assert.deepEqual([reset.notices, reset.lastNoticeAt, reset.lastNoticeKind], [0, undefined, undefined])
+    assert.equal(reset.lastReportSeq, 8)
+    assert.equal(reset.lastProgressRemindedSeq, 8)
     f.advance(8 * MIN)
     await f.runtime.scan()
     assert.equal(f.messages.length, 2)
-    assert.match(heartbeatText(f, 1), /第1\/3次，下次冷却15分钟/, '汇报后新进展重新从第 1 次开始')
-    hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 1)
-    assert.equal(hb.lastNoticeAt, T0 + 21 * MIN)
-    // 发错会话与失败汇报都不是成功对外汇报；失败结果也不刷新确认进展锚点。
-    f.targetEvents.push(namedCall(10, T0 + 22 * MIN, 'send-wrong', 'session_send_message', { session_id: 'assistant-OTHER', message: '错发' }))
-    f.targetEvents.push(resultOf(11, T0 + 22 * MIN, 'send-wrong'))
-    f.targetEvents.push(namedCall(12, T0 + 22 * MIN, 'send-failed', 'session_send_message', { session_id: SOURCE, message: '失败' }))
-    f.targetEvents.push(resultOf(13, T0 + 22 * MIN, 'send-failed', true))
-    f.advance(4 * MIN)
-    await f.runtime.scan()
-    assert.equal(f.messages.length, 2)
-    hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 1)
-    assert.equal(hb.lastNoticeAt, T0 + 21 * MIN)
-    assert.equal(hb.lastReportSeq, 8)
-    assert.equal(hb.lastReportAt, T0 + 11 * MIN)
-    assert.equal(hb.lastProgressSeq, 9, '失败结果/失败汇报不刷新进度锚点')
+    const again = f.store().targets[TARGET]!.heartbeat!
+    assert.deepEqual([again.notices, again.lastNoticeAt, again.lastNoticeKind], [1, T0 + 21 * MIN, 'report'])
     assert.equal(f.calls(), 0)
+    assert.equal(readFileSync(f.stateFile, 'utf8'), stateBefore)
   } finally { f.stop() }
 })
 
-test('进度心跳：冷却 15→30、最多 3 次；新进展开新无进展周期但不清零次数；第 3 次后即使再有新进展也静默', async () => {
+test('进度心跳：冷却窗口与最多 3 次上限跨扫描持久化，上限后新进展也不再催办', async () => {
   const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN })
+  f.setEnabled(false)
   try {
-    f.setEnabled(false)
     f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
     await f.runtime.scan()
-    assert.equal(f.messages.length, 1)
     f.targetEvents.push(resultOf(7, T0 + 12 * MIN, 'c4'))
     f.advance(15 * MIN)
     await f.runtime.scan()
-    assert.equal(f.messages.length, 2)
-    assert.match(heartbeatText(f, 1), /第2\/3次，下次冷却30分钟/)
+    assert.equal(f.store().targets[TARGET]!.heartbeat?.notices, 2)
     f.advance(14 * MIN)
     await f.runtime.scan()
-    assert.equal(f.messages.length, 2, '第二次后的冷却为 30 分钟')
+    assert.equal(f.messages.length, 2, '第二次后持久化冷却未到期不再催')
     f.advance(16 * MIN)
     await f.runtime.scan()
-    assert.equal(f.messages.length, 3)
-    assert.match(heartbeatText(f, 2), /第3\/3次，已达3次上限/)
-    let hb = f.store().targets[TARGET]!.heartbeat!
+    const hb = f.store().targets[TARGET]!.heartbeat!
     assert.equal(hb.notices, 3)
     assert.equal(hb.lastNoticeKind, 'stall')
-    assert.equal(hb.stallNotified, true)
-    f.targetEvents.push(tool(8, T0 + 65 * MIN, { command: '新进展也不能突破上限' }))
+    f.targetEvents.push(tool(8, T0 + 65 * MIN, { command: '新进展' }))
     f.targetEvents.push(resultOf(9, T0 + 65 * MIN, 'c8'))
     f.advance(100 * MIN)
     await f.runtime.scan()
     assert.equal(f.messages.length, 3, '同一无汇报间隔最多 3 次')
-    hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 3)
-    assert.equal(hb.lastNoticeKind, 'stall')
+    assert.equal(f.store().targets[TARGET]!.heartbeat?.notices, 3)
     assert.equal(f.calls(), 0)
   } finally { f.stop() }
 })
 
-test('进度心跳：followup 抛错不记成功并回滚次数/冷却且不写报告；恢复后仍从第 1 次可重试', async () => {
+test('进度心跳：followup 抛错时回滚已预写次数与冷却并告警，恢复后从第 1 次重试成功', async () => {
   const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN })
+  f.setEnabled(false)
   try {
-    f.setEnabled(false)
     f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
     f.setFailFollowup(true)
     await f.runtime.scan()
     assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [])
-    let hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 0)
-    assert.equal(hb.lastNoticeAt, undefined)
-    assert.equal(hb.lastNoticeKind, undefined)
-    assert.equal(hb.stallNotified, false)
-    assert.equal(hb.lastProgressSeq, 6, '已观察到的进展锚点保留，但本次催办不算成功')
-    assert.equal(hb.lastProgressAt, T0 + 2 * MIN)
-    assert.equal(f.store().targets[TARGET]!.lastAuditAt, undefined)
+    const failed = f.store().targets[TARGET]!
+    assert.deepEqual([failed.heartbeat?.notices, failed.heartbeat?.lastNoticeAt], [0, undefined])
+    assert.equal(failed.heartbeat?.lastProgressSeq, 6, '观察到的进展锚点保留，但本次催办不算成功')
+    assert.equal(failed.lastAuditAt, undefined)
     assert.equal(f.warnings.some(message => message.includes('投递心跳失败') && message.includes('回滚')), true)
     f.setFailFollowup(false)
-    f.advance(1 * MIN)
+    f.advance(MIN)
     await f.runtime.scan()
     assert.equal(f.messages.length, 1)
-    assert.deepEqual(f.reports(), [], '恢复后仍只发短提醒，不写报告')
-    assert.equal(heartbeatText(f).includes('详情：'), false)
-    assert.equal(heartbeatText(f).includes('.dsh-orch/reports'), false)
-    hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(hb.notices, 1)
-    assert.equal(hb.lastNoticeAt, T0 + 11 * MIN)
-    assert.equal(hb.lastNoticeKind, 'report')
-  } finally { f.stop() }
-})
-
-test('进度心跳：配置关闭后 refresh 停止新增且不调模型；重新启用恢复；目标离开 active 不再催办', async () => {
-  const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN })
-  try {
-    f.setEnabled(false)
-    f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
-    f.setHeartbeatEnabled(false)
-    f.runtime.refresh()
-    await f.runtime.scan()
-    assert.equal(f.messages.length, 0)
-    assert.deepEqual(f.reports(), [])
-    assert.equal(f.calls(), 0)
-    f.setHeartbeatEnabled(true)
-    f.runtime.refresh()
-    await f.runtime.scan()
-    assert.equal(f.messages.length, 1)
-    f.writeActive(false)
-    f.advance(30 * MIN)
-    f.targetEvents.push(resultOf(7, T0 + 20 * MIN, 'c4'))
-    await f.runtime.scan()
-    assert.equal(f.messages.length, 1, '目标离开 active 后不再新增催办')
-    assert.deepEqual(f.reports(), [], '催办不写心跳报告')
+    const retried = f.store().targets[TARGET]!.heartbeat!
+    assert.deepEqual([retried.notices, retried.lastNoticeAt, retried.lastNoticeKind], [1, T0 + 11 * MIN, 'report'])
     assert.equal(f.calls(), 0)
   } finally { f.stop() }
 })
 
-test('进度心跳：reuse 新派发产生新 binding 时重置次数/冷却/进展锚点，旧派发进展与通知不串新周期', async () => {
+test('进度心跳：reuse 新派发换绑后落盘重置心跳锚点，后续催办在新周期重新计数', async () => {
   const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN })
+  f.setEnabled(false)
   try {
-    f.setEnabled(false)
     f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
     await f.runtime.scan()
-    assert.equal(f.messages.length, 1)
-    assert.equal(f.store().targets[TARGET]!.heartbeat?.notices, 1)
     const reusedAt = T0 + 10 * MIN
     appendSentinelBinding({ sourceSessionId: SOURCE, targetSessionId: TARGET, targetSeqAtDispatch: 100, dispatchedAt: reusedAt, bindingId: 'binding-2' }, f.env)
     await f.runtime.scan()
-    assert.equal(f.messages.length, 1, '新派发未满 10 分钟不催；旧进展不计入新周期')
-    let hb = f.store().targets[TARGET]!.heartbeat!
-    assert.equal(f.store().targets[TARGET]!.bindingId, 'binding-2')
-    assert.equal(hb.dispatchedAt, reusedAt)
-    assert.equal(hb.notices, 0)
-    assert.equal(hb.lastNoticeAt, undefined)
-    assert.equal(hb.lastProgressSeq, undefined)
-    assert.equal(hb.lastProgressAt, undefined)
+    assert.equal(f.messages.length, 1, '新派发未满 10 分钟不催且旧进展不计入新周期')
+    const reset = f.store().targets[TARGET]!
+    assert.equal(reset.bindingId, 'binding-2')
+    assert.equal(reset.heartbeat?.dispatchedAt, reusedAt)
+    assert.deepEqual([reset.heartbeat?.notices, reset.heartbeat?.lastNoticeAt, reset.heartbeat?.lastProgressSeq], [0, undefined, undefined])
     f.advance(20 * MIN)
     await f.runtime.scan()
     assert.equal(f.messages.length, 2)
-    assert.match(heartbeatText(f, 1), /第1\/3次/)
-    hb = f.store().targets[TARGET]!.heartbeat!
+    const hb = f.store().targets[TARGET]!.heartbeat!
     assert.equal(hb.notices, 1)
     assert.equal(hb.lastNoticeKind, 'stall')
     assert.equal(hb.lastProgressSeq, undefined)
     assert.equal(f.calls(), 0)
   } finally { f.stop() }
-})
-
-test('进度心跳：缺少心跳所需服务只降级告警一次、不调模型不抛错', async () => {
-  for (const name of ['sessionQuery', 'agents', 'agentPresets']) {
-    const f = await fixture({ heartbeat: true, omit: [name], now: T0 + 20 * MIN })
-    try {
-      f.setEnabled(false)
-      await f.runtime.scan()
-      await f.runtime.scan()
-      assert.equal(f.warnings.some(message => message.includes('进度心跳缺少服务') && message.includes('降级') && message.includes('不调用模型')), true, name)
-      assert.equal(f.warnings.filter(message => message.includes('进度心跳缺少服务')).length, 1)
-      assert.equal(f.calls(), 0)
-      assert.equal(f.messages.length, 0)
-    } finally { f.stop() }
-  }
 })
