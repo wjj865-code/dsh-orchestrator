@@ -677,7 +677,7 @@ test('隐藏改写：assume-unchanged 与 skip-worktree 下已跟踪文件改写
     for (const [preset, id, rel] of cases) {
       const repo = makeRepo('feat/x')
       commitTracked(repo, rel, 'v1')
-      seedState(repo)
+      seedState(repo, { taskBoundary: boundaryOf(id) })
       git(repo, [...setFlag, rel])
       writeFileSync(join(repo, rel), 'v2')
       assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes(rel), false, `${flag} 前提：status 看不到隐藏改写`)
@@ -703,7 +703,7 @@ test('隐藏改写：main 保护分支上 assume-unchanged 与 skip-worktree 文
   for (const [flag, setFlag] of HIDDEN_FLAGS) {
     const repo = makeRepo('main')
     commitTracked(repo, 'src/guarded.ts', 'v1')
-    seedState(repo)
+    seedState(repo, { taskBoundary: boundaryOf('e-1') })
     git(repo, [...setFlag, 'src/guarded.ts'])
     writeFileSync(join(repo, 'src', 'guarded.ts'), 'v2')
     assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes('src/guarded.ts'), false, flag)
@@ -733,7 +733,7 @@ test('隐藏改写：ignored 与 .dsh-orch 路径即使被 flag 隐藏改写也�
     writeFileSync(join(repo, 'dist', 'tracked.txt'), 'v1')
     git(repo, ['add', '-f', 'dist/tracked.txt'])
     gitCommit(repo, 'force add ignored')
-    seedState(repo)
+    seedState(repo, { taskBoundary: boundaryOf('e-1') })
     git(repo, [...setFlag, 'dist/tracked.txt'])
     writeFileSync(join(repo, 'dist', 'tracked.txt'), 'v2')
     assert.equal(git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).includes('dist/tracked.txt'), false, flag)
@@ -755,7 +755,7 @@ test('隐藏改写：ignored 与 .dsh-orch 路径即使被 flag 隐藏改写也�
       git(infra, ['add', '.gitignore'])
       gitCommit(infra, 'stop ignoring .dsh-orch')
       commitTracked(infra, '.dsh-orch/notes.txt', 'v1')
-      seedState(infra)
+      seedState(infra, { taskBoundary: boundaryOf('e-1') })
       git(infra, [...setFlag, '.dsh-orch/notes.txt'])
       writeFileSync(join(infra, '.dsh-orch', 'notes.txt'), 'v2')
       assert.match(git(infra, ['status', '--porcelain=v1', '--untracked-files=all']), /\.dsh-orch\//, `${flag} 前提：该目录确实未被 ignore`)
@@ -778,7 +778,7 @@ test('隐藏改写：flag 下同内容重写不算变化，真实改写才使旧
   for (const [flag, setFlag] of HIDDEN_FLAGS) {
     const repo = makeRepo()
     commitTracked(repo, 'src/same.ts', 'same')
-    seedState(repo)
+    seedState(repo, { taskBoundary: boundaryOf('e-1') })
     git(repo, [...setFlag, 'src/same.ts'])
     const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
     const same = await g.run(callOf('write', { path: 'src/same.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
@@ -804,7 +804,7 @@ test('隐藏改写：flag 下同内容重写不算变化，真实改写才使旧
 test('隐藏改写：flag 切换本身可见——feature 仅使旧证据失效，main 记 protected-branch', async () => {
   for (const [flag, setFlag, clearFlag] of HIDDEN_FLAGS) {
     const feature = makeRepo('feat/x')
-    seedState(feature)
+    seedState(feature, { taskBoundary: boundaryOf('e-1') })
     const featureGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
     const agent = agentOf(feature, 'orch-executor', 'e-1')
     const set = await featureGuard.run(callOf('pwsh', { command: 'git update-index' }, agent), () => {
@@ -814,7 +814,7 @@ test('隐藏改写：flag 切换本身可见——feature 仅使旧证据失效�
     assert.equal(set.result.isError, false, `${flag} feature 设置 flag 不失败`)
     assert.equal(stateOf(feature).evidence[0]?.stale, true, `${flag} feature 设置 flag 使旧证据失效`)
     assert.deepEqual(stateOf(feature).violations, [], flag)
-    seedState(feature)
+    seedState(feature, { taskBoundary: boundaryOf('e-1') })
     const clear = await featureGuard.run(callOf('pwsh', { command: 'git update-index' }, agent), () => {
       git(feature, [...clearFlag, 'README.md'])
       return ok('unflagged')
@@ -824,7 +824,7 @@ test('隐藏改写：flag 切换本身可见——feature 仅使旧证据失效�
     assert.deepEqual(stateOf(feature).violations, [], flag)
 
     const main = makeRepo('main')
-    seedState(main)
+    seedState(main, { taskBoundary: boundaryOf('e-1') })
     const mainGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
     const mainAgent = agentOf(main, 'orch-executor', 'e-1')
     const flagged = await mainGuard.run(callOf('pwsh', { command: 'git update-index' }, mainAgent), () => {
@@ -839,7 +839,7 @@ test('隐藏改写：flag 切换本身可见——feature 仅使旧证据失效�
     assert.equal(state.evidence[0]?.stale, true, flag)
     assert.equal(state.violations[0]?.reason, 'protected-branch', flag)
     assert.ok(state.violations[0]?.paths.includes('README.md'), flag)
-    seedState(main)
+    seedState(main, { taskBoundary: boundaryOf('e-1') })
     const cleared = await mainGuard.run(callOf('pwsh', { command: 'git update-index' }, mainAgent), () => {
       git(main, [...clearFlag, 'README.md'])
       return ok('unflagged')
@@ -858,7 +858,7 @@ test('隐藏改写：flag 下已跟踪文件缺失以 missing 指纹抓到——
   for (const [flag, setFlag] of HIDDEN_FLAGS) {
     const feature = makeRepo('feat/x')
     commitTracked(feature, 'src/gone.ts', 'v1')
-    seedState(feature)
+    seedState(feature, { taskBoundary: boundaryOf('e-1') })
     git(feature, [...setFlag, 'src/gone.ts'])
     const featureGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
     const removed = await featureGuard.run(callOf('bash', { command: 'rm src/gone.ts' }, agentOf(feature, 'orch-executor', 'e-1')), () => {
@@ -872,7 +872,7 @@ test('隐藏改写：flag 下已跟踪文件缺失以 missing 指纹抓到——
 
     const main = makeRepo('main')
     commitTracked(main, 'src/gone.ts', 'v1')
-    seedState(main)
+    seedState(main, { taskBoundary: boundaryOf('e-1') })
     git(main, [...setFlag, 'src/gone.ts'])
     const mainGuard = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
     const mainRemoved = await mainGuard.run(callOf('bash', { command: 'rm src/gone.ts' }, agentOf(main, 'orch-executor', 'e-1')), () => {
