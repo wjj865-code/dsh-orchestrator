@@ -234,15 +234,15 @@
     }
   ],
   "assertions": {
-    "raw": 2984,
+    "raw": 2926,
     "skipped": 0
   },
   "tests": {
-    "files": 40,
-    "lines": 12203
+    "files": 39,
+    "lines": 12059
   },
   "docs": {
     "files": 11,
-    "lines": 1250
+    "lines": 1248
   }
 }

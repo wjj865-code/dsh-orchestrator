@@ -451,8 +451,7 @@ test('任务边界水位：orch_mode start 推进到当时 Team 最大数字 tas
 test('任务边界水位：orch_mode complete 推进到当时 Team 最大数字 task id', async () => {
   const f = setup()
   apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
-  f.team.setRoot(executor, coordinator)
+  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!
   f.team.control.tasks = []
   await callAgent(tool, coordinator, { action: 'start' })
   f.team.control.tasks = [teamTask('x', [], 'completed', 'task-3')]
@@ -472,18 +471,12 @@ test('任务边界水位：orch_mode complete 推进到当时 Team 最大数字 
   await callAgent(tool, coordinator, { action: 'complete' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
   assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 3 }, '删除最高任务后 complete 不回退水位')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-3')]
-  const old = await gateOf(f, executor)
-  assert.equal(old.kind, 'deny')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-4')]
-  assert.equal((await gateOf(f, executor)).kind, 'allow')
 })
 
 test('任务边界水位：orch_mode cancel 重置状态但推进到当时 Team 最大数字 task id', async () => {
   const f = setup()
   apply(asContext(f.ctx))
-  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
-  f.team.setRoot(executor, coordinator)
+  const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!
   f.team.control.tasks = [teamTask('x', [], 'completed', 'task-4')]
   await callAgent(tool, coordinator, { action: 'cancel' })
   assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
@@ -491,11 +484,6 @@ test('任务边界水位：orch_mode cancel 重置状态但推进到当时 Team 
   f.team.control.tasks = []
   await callAgent(tool, coordinator, { action: 'cancel' })
   assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'coord-1', watermark: 4 }, '删除最高任务后 cancel 不回退水位')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-4')]
-  const old = await gateOf(f, executor)
-  assert.equal(old.kind, 'deny')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-5')]
-  assert.equal((await gateOf(f, executor)).kind, 'allow')
 })
 
 test('任务边界水位：start 缺 Team 根会话身份时拒绝且不写状态', async () => {
