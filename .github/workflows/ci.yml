@@ -65,6 +65,11 @@ jobs:
           set -o pipefail
           pnpm test 2>&1 | tee test-output.txt
 
+      - name: Tool failure advice package tests
+        # 独立零依赖包不在 pnpm workspace、根 tsconfig 与根测试内，单独一步覆盖其行为测试。
+        shell: bash
+        run: pnpm run test:tool-failure-advice
+
       - name: Report test failures
         if: failure()
         shell: bash

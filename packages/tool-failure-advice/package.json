@@ -1,0 +1,26 @@
+{
+  "name": "@wjj865-code/dsh-tool-failure-advice",
+  "version": "0.1.0",
+  "private": true,
+  "description": "只读观察 DSH tools/result：子会话工具被结构化拒绝时，提醒直接父会话一次。",
+  "type": "module",
+  "license": "MIT",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src/",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

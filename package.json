@@ -63,6 +63,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "pretest": "pnpm run typecheck && pnpm run build:client && pnpm run check:client && pnpm run build:server && pnpm run check:metrics && pnpm run check:boundaries && pnpm run check:contracts && pnpm run check:docs && pnpm run check:docrefs",
     "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
+    "test:tool-failure-advice": "node --test \"packages/tool-failure-advice/test/**/*.test.js\"",
     "probe": "node scripts/probe-dsh-bundle.mjs",
     "probe:layout": "node scripts/probe-settings-layout.mjs",
     "check:client": "node --check dist/client.js",

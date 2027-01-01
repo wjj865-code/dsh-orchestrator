@@ -1,0 +1,3 @@
+- insert:
+    - id: tool-failure-advice
+      name: '@wjj865-code/dsh-tool-failure-advice'
