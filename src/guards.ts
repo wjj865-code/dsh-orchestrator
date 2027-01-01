@@ -122,6 +122,18 @@ const fingerprintOf = (absolute: string): string => {
   }
 }
 
+/** `ls-files --stage -v -z` 解析：仅收集 skip-worktree（S）与 assume-unchanged（小写 tag）路径的 tag，它们的工作区改写会被 status 隐藏。 */
+const hiddenFlagsOf = (stdout: string): Map<string, string> => {
+  const flags = new Map<string, string>()
+  for (const record of stdout.split('\0')) {
+    if (record === '') continue
+    const tab = record.indexOf('\t'), tag = record.slice(0, 1)
+    if (tab < 2 || record[1] !== ' ') throw new Error('git ls-files -v 条目格式异常')
+    if (tag === 'S' || (tag >= 'a' && tag <= 'z')) flags.set(record.slice(tab + 1), tag)
+  }
+  return flags
+}
+
 export interface RepoSnapshot {
   /** 计入受管的脏/未跟踪路径 → Git 状态头 + 内容指纹（已剔除 ignore 命中与插件产物）。 */
   readonly paths: ReadonlyMap<string, string>
@@ -145,21 +157,30 @@ export const takeSnapshot = (root: string): RepoSnapshot => {
     if (fields.length <= pathIndex) throw new Error('git status 条目格式异常')
     parsed.push({ path: fields.slice(pathIndex).join(' '), header: fields.slice(0, pathIndex).join(' ') })
   }
-  const candidates = parsed.filter(item => !item.path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
+  const index = git(root, ['ls-files', '--stage', '-v', '-z'])
+  if (index.status !== 0) throw new Error(`git ls-files 失败：${index.stderr.trim()}`)
+  const hiddenFlags = hiddenFlagsOf(index.stdout)
+  const candidates = [...new Set([...parsed.map(item => item.path), ...hiddenFlags.keys()])]
+    .filter(path => !path.split('/').includes(INFRA_DIR)), ignored = new Set<string>()
   if (candidates.length > 0) {
-    const checked = git(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(item => `${item.path}\0`).join(''))
+    const checked = git(root, ['check-ignore', '--no-index', '-z', '--stdin'], candidates.map(path => `${path}\0`).join(''))
     if (checked.status !== 0 && checked.status !== 1) throw new Error(`git check-ignore 失败：${checked.stderr.trim()}`)
     for (const path of checked.stdout.split('\0')) ignored.add(path)
   }
   const paths = new Map<string, string>()
-  for (const item of candidates) {
-    if (ignored.has(item.path)) continue
-    paths.set(item.path, `${item.header} ${fingerprintOf(resolve(root, item.path))}`)
+  for (const item of parsed) {
+    if (ignored.has(item.path) || item.path.split('/').includes(INFRA_DIR)) continue
+    const flag = hiddenFlags.get(item.path)
+    let header = item.header
+    if (flag !== undefined) header = `${header} ${flag}`
+    paths.set(item.path, `${header} ${fingerprintOf(resolve(root, item.path))}`)
+  }
+  for (const [path, flag] of hiddenFlags) {
+    if (paths.has(path) || ignored.has(path) || path.split('/').includes(INFRA_DIR)) continue
+    paths.set(path, `${flag} ${fingerprintOf(resolve(root, path))}`)
   }
   const head = git(root, ['symbolic-ref', '-q', 'HEAD'])
   if (head.status !== 0 && head.status !== 1) throw new Error(`git symbolic-ref 失败：${head.stderr.trim()}`)
-  const index = git(root, ['ls-files', '--stage', '-z'])
-  if (index.status !== 0) throw new Error(`git ls-files 失败：${index.stderr.trim()}`)
   const refs = refsOf(root)
   return {
     paths,
