@@ -55,7 +55,7 @@ export interface SentinelOptions {
 export interface SentinelRuntime {
   /** 执行一次巡检；已有在飞调用时直接返回同一个完成 promise。 */
   scan: () => Promise<void>
-  /** 配置热更新后调用：关 sentinel 立即取消在飞审视（保留心跳），关心跳停止新增但不取消在飞；两开关全关停表；间隔变更按新值重排，重新启用只恢复定时，不补审。 */
+  /** 配置热更新后调用：关 sentinel 只取消在飞审视、不取消在飞心跳；关心跳只停止后续心跳条目、不取消在飞审视；两开关全关取消在飞并停表；间隔变更按新值重排；重新启用只恢复定时，不补审。 */
   refresh: () => void
   stop: () => void
 }
@@ -570,7 +570,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
         if (stateNow === undefined || !stateNow.active) return { ok: false, reason: 'target-inactive' }
         return { ok: true, agent: live as AgentLike }
       })()
-      if (!revalidated.ok) {
+      if (!revalidated.ok || cur.cancelled || stopped || !enabled()) {
         rollbackAttempt(binding, goalRevision, startedAt, previous)
         return
       }
@@ -711,20 +711,23 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
     if (timer !== undefined && timerIntervalMs !== current.intervalMs()) clearTimer()
     if (inFlight === undefined) armTimer()
   }
-  let disposeEffect: (() => unknown) | undefined
-  const stop = (): void => {
+  const teardown = (): void => {
     if (stopped) return
     stopped = true
     clearTimer()
     cancelInFlight('stopped')
+  }
+  let disposeEffect: (() => unknown) | undefined
+  const stop = (): void => {
+    teardown()
     const dispose = disposeEffect
     disposeEffect = undefined
     if (dispose === undefined) return
-    void Promise.resolve().then(() => dispose()).catch(() => undefined)
+    void Promise.resolve(dispose()).catch(() => undefined)
   }
 
   // 启动不补审也不补发心跳：只安放 unref 定时器，首个 tick 在一个 interval 之后；关闭/卸载立即取消在飞。
   if (active()) armTimer()
-  if (ctx.effect !== undefined) disposeEffect = ctx.effect(() => () => { if (!stopped) stop() })
+  if (ctx.effect !== undefined) disposeEffect = ctx.effect(() => teardown)
   return { scan, refresh, stop }
 }
