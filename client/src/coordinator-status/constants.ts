@@ -34,7 +34,7 @@ export interface StatusPresentation {
 }
 
 export const STATUS_RUNNING: StatusPresentation = { label: '运行中', tone: 'running' }
-export const STATUS_WAITING: StatusPresentation = { label: '等待交互', tone: 'waiting' }
+export const STATUS_WAITING: StatusPresentation = { label: '待你处理', tone: 'waiting' }
 export const STATUS_FAILED: StatusPresentation = { label: '失败', tone: 'failed' }
-export const STATUS_UNREAD: StatusPresentation = { label: '完成未读', tone: 'unread' }
+export const STATUS_UNREAD: StatusPresentation = { label: '待查看', tone: 'unread' }
 export const STATUS_IDLE: StatusPresentation = { label: '空闲', tone: 'idle' }
