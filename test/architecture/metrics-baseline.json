@@ -8,8 +8,8 @@
   },
   "code": {
     "files": 27,
-    "totalLines": 5508,
-    "codeLines": 4810,
+    "totalLines": 5511,
+    "codeLines": 4813,
     "commentLines": 214,
     "blankLines": 484,
     "astStatements": 4225
@@ -28,7 +28,7 @@
         "file": "src/sentinel.ts",
         "name": "createSentinel",
         "line": 165,
-        "lines": 566
+        "lines": 569
       },
       {
         "file": "src/sentinel.ts",
@@ -234,12 +234,12 @@
     }
   ],
   "assertions": {
-    "raw": 3008,
+    "raw": 2972,
     "skipped": 0
   },
   "tests": {
     "files": 39,
-    "lines": 12515
+    "lines": 12307
   },
   "docs": {
     "files": 11,
