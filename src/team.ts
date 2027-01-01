@@ -91,13 +91,13 @@ export const writableTaskOf = (ctx: unknown, caller: unknown, boundary: TaskBoun
   if (boundary === undefined) return {
     ok: false,
     reason: '缺少任务边界（本 Team 根尚未建立任务水位）',
-    hint: '请联系当前执行者所属 Team（当前 Team 根）的 orch-coordinator 在目标 worktree 调用 enter_worktree/create_worktree，或 orch_mode({ action: "start" }) / orch_mode({ action: "cancel" }) 建立任务边界后再新建/claim 水位之后的任务；仅反复 team_task_create/claim 不会补边界。',
+    hint: '请联系当前执行者所属 Team（当前 Team 根）的 orch-coordinator 在目标 worktree 调用 enter_worktree/create_worktree，或 orch_mode({ action: "start" }) / orch_mode({ action: "cancel" }) 建立任务边界后再新建/claim 水位之后的任务；直接派发且当前 Team 没有协调者时，由执行者自己在目标 worktree 重新调用 enter_worktree/create_worktree 建立边界；仅反复 team_task_create/claim 不会补边界。',
   }
   if (projection.rootSessionId === undefined) return { ok: false, reason: '无法确认调用者所在 Team 根会话身份', hint: '请修复宿主 Team 根会话身份后由协调者重新建立边界。' }
   if (boundary.teamRoot !== projection.rootSessionId) return {
     ok: false,
     reason: '任务边界的 Team 根与调用者所在 Team 根不一致',
-    hint: '该 worktree 的边界属于其他 Team 根；请由当前执行者所属 Team（当前 Team 根）的 orch-coordinator 在目标 worktree 调用 orch_mode({ action: "start" }) 或 orch_mode({ action: "cancel" }) 以本 Team root 重建边界，旧边界所属 Team 的协调者重建无法匹配当前 Team。若目标 worktree 仍被他 Team active 占用，不能用 enter_worktree/create_worktree 覆盖 active 他 Team 边界，需先让占用 Team 结束；执行者新建/claim 任务无效。',
+    hint: '该 worktree 的边界属于其他 Team 根；请由当前执行者所属 Team（当前 Team 根）的 orch-coordinator 在目标 worktree 调用 orch_mode({ action: "start" }) 或 orch_mode({ action: "cancel" }) 以本 Team root 重建边界，旧边界所属 Team 的协调者重建无法匹配当前 Team。直接派发且当前 Team 没有协调者时，由执行者在目标 worktree 重新调用 enter_worktree/create_worktree 重建本 Team 边界；若目标 worktree 仍被他 Team active 占用，不能覆盖 active 他 Team 边界，需先让占用 Team 结束；执行者新建/claim 任务无效。',
   }
   const numericIds: number[] = [], numericRaw: string[] = [], invalidRaw: string[] = []
   for (const task of own) {
@@ -117,7 +117,7 @@ export const writableTaskOf = (ctx: unknown, caller: unknown, boundary: TaskBoun
   return {
     ok: false,
     reason: `本人 in_progress 任务的 id 不是数字 task id（${invalidRaw.join('、')}），无法比较任务水位`,
-    hint: '请由 Team Lead 处理旧的非数字任务，并确保本人持有任务边界之后创建的数字 task-N 新任务；若同时缺少任务边界，需当前执行者所属 Team（当前 Team 根）的 orch-coordinator 调用 enter_worktree/create_worktree 或 orch_mode({ action: "start" }) / orch_mode({ action: "cancel" }) 建立边界，反复 team_task_create/claim 不能替代边界。',
+    hint: '请由 Team Lead 处理旧的非数字任务，并确保本人持有任务边界之后创建的数字 task-N 新任务；若同时缺少任务边界，需当前执行者所属 Team（当前 Team 根）的 orch-coordinator 调用 enter_worktree/create_worktree 或 orch_mode({ action: "start" }) / orch_mode({ action: "cancel" }) 建立边界，直接派发且当前 Team 没有协调者时由执行者在目标 worktree 重新调用 enter_worktree/create_worktree 建立边界；反复 team_task_create/claim 不能替代边界。',
   }
 }
 

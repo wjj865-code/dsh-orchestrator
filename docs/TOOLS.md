@@ -9,10 +9,10 @@
 | `action` | 参数 | 行为 |
 |---|---|---|
 | `status` | — | 任意目录只读；协调者返回 `active` / `phase` / 证据（含 `stale`）/ `violations` 数量与 `lastWriteAt`；受管子代理返回 `active` / `phase` / `preset` / `agentId` / 最近 5 条违规，不含 `writeScopes` / `writablePaths` / `readOnly` / `teamAvailable`；不写、不缓存官方任务 |
-| `start` | — | 仅 linked worktree 根；要求公开 `agentTeam` 投影可用、Team `enabled=true` 且本 Team 无 `in_progress` 遗留任务，否则拒绝且不激活；成功后 `active=true`、`phase=plan`、清空证据与 `lastWriteAt`，并把任务边界水位刷到当前 Team 投影最大数字 task id；保留历史违规；不维护插件写域 |
+| `start` | — | 仅 linked worktree 根；要求公开 `agentTeam` 投影可用、Team `enabled=true` 且本 Team 无 `in_progress` 遗留任务，否则拒绝且不激活；当前 active 边界属于其他 Team 时拒绝；成功后 `active=true`、`phase=plan`、清空证据与 `lastWriteAt`，并把任务边界水位刷到当前 Team 投影最大数字 task id；保留历史违规；不维护插件写域 |
 | `phase` | `phase`: `plan` / `execute` / `verify` / `deliver` | 编排开启时切换阶段；未开启时返回提示 |
-| `complete` | — | 要求最后一次改动或违规后有新鲜验证证据；通过后 `active=false`、`phase=deliver`，并按当前 Team 投影刷新任务边界水位，历史违规保留并提示条数；写任务门禁不依赖 `active` |
-| `cancel` | — | 任意目录可用（不 ensure）；重置为默认状态（关闭编排、清空证据），并按当前 Team 投影记录任务边界水位（可在 worktree 内重建边界）；历史违规保留 |
+| `complete` | — | 要求最后一次改动或违规后有新鲜验证证据；当前 active 边界属于其他 Team 时拒绝；通过后 `active=false`、`phase=deliver`，并按当前 Team 投影刷新任务边界水位，投影不可用时清除任务边界；历史违规保留并提示条数；写任务门禁不依赖 `active` |
+| `cancel` | — | 任意目录可用（不 ensure）；当前 active 边界属于其他 Team 时拒绝；重置为默认状态（关闭编排、清空证据），并按当前 Team 投影记录任务边界水位（可在 worktree 内重建边界），投影不可用时清除任务边界；历史违规保留 |
 
 `complete` 的拒绝文案区分两种情况：从未有任何验证证据；最后一次改动或违规之后没有新的验证证据。状态、任务边界、证据与违规按**当前检出根**落盘，主仓与各 linked worktree 各一份互不覆盖；只写 `.dsh-orch/` 下的报告、状态或证据不会让验证证据失效；其它被 `.gitignore` 忽略的文件同样豁免，见 [LIMITATIONS](LIMITATIONS.md)。`orch_mode` 公开 schema 已删除 `scope` 与 `writeScopes`，`state.writeScopes` 也已删除；旧 state 残留字段读取时忽略，下次写入自然丢弃。**写任务门禁**：仅 `orch-executor` 的非豁免工具在 `tools/pre-execute` 被检查，调用者本人须在公开 `agentTeam` 投影中有 `status === 'in_progress'` 的官方任务，且其数字 task id 大于当前检出根 `taskBoundary.watermark`、边界 `teamRoot` 与调用者所在 Team 根一致；缺边界、无高于水位的合法数字新任务、Team 根不匹配均 fail-closed 拒绝（`ORCH_TASK_REQUIRED`），旧 `in_progress` 任务不能授权新任务写入（历史非数字 id 不否决同批合法新任务）；旧 state 缺 `taskBoundary` 仍可读取，但写工具缺边界即拒绝。恢复：Team root 不一致/缺边界/旧任务时由当前执行者所属 Team 的协调者用自身当前 Team root 调 `orch_mode start`/`cancel` 按当前 Team 投影最大数字 task id 重建边界与水位（旧边界 Team 重建无效；目标被他 Team active 占用先结束占用 Team），再新建/claim 新任务；已在 linked worktree 内连续直接做先由协调者 `cancel` 建新边界。`write_scopes` 不参与判断（空/畸形也合格），不要求 `state.active` 或 Team `enabled`，不按路径拦截；执行者可自建/claim 任务。投影服务缺失、抛错、快照 `error`、`failure`、视图缺失或 `tasks` 非数组均 fail-closed 拒绝（`ORCH_TASK_REQUIRED`），`team_task_*` 与只读/控制类工具豁免。任务 `complete`/`release`/owner 变更/删除后下一次写调用立即拒绝且工具体不执行。`write_scopes`/官方 `writeScopeWarnings` 仅 advisory，不阻断、不授权、不限制路径，插件不复制 warnings。受保护分支改动仍由写后快照判失败（`ORCH_WRITE_VIOLATION`）且不回滚；其它路径的真实净变化只使旧证据失效。`read`/`glob`/`grep` 是只读白名单，直接透传不取快照/锁；其余受管工具默认写后快照。`status` 不返回 `requireWorktreeOnParallel`。
 ## `workspace_active_branches`

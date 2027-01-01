@@ -8,11 +8,11 @@
   },
   "code": {
     "files": 27,
-    "totalLines": 5481,
-    "codeLines": 4784,
+    "totalLines": 5491,
+    "codeLines": 4793,
     "commentLines": 214,
-    "blankLines": 483,
-    "astStatements": 4185
+    "blankLines": 484,
+    "astStatements": 4195
   },
   "type": {
     "asExpressions": 51,
@@ -234,12 +234,12 @@
     }
   ],
   "assertions": {
-    "raw": 2926,
+    "raw": 2928,
     "skipped": 0
   },
   "tests": {
     "files": 39,
-    "lines": 12059
+    "lines": 12064
   },
   "docs": {
     "files": 11,

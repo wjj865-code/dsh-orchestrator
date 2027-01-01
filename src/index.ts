@@ -98,6 +98,10 @@ const WORKTREE_WRITE_HINT = '先调用 workspace_active_branches 查看该工作
 
 const errorMessageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
+const activeBoundaryConflict = (state: OrchState, rootId: string | undefined): string | undefined =>
+  state.active && state.taskBoundary !== undefined && rootId !== undefined && state.taskBoundary.teamRoot !== rootId
+    ? state.taskBoundary.teamRoot : undefined
+
 function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTool {
   return {
     name: 'orch_mode',
@@ -120,14 +124,16 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
       if (args.action === 'cancel') {
         const projection = teamProjectionOf(ctx, exec?.agent)
         const rootId = projection.ok ? projection.rootSessionId : undefined, tasks = projection.ok ? projection.tasks : undefined
+        const conflict = activeBoundaryConflict(readStateAt(target.path), rootId)
+        if (conflict !== undefined) return `拒绝 orch_mode cancel：当前 active 编排边界属于其他 Team（${conflict}），请先由占用 Team 结束（complete/cancel）后再重试；本次未变更状态。`
         updateStateAt(target.path, state => {
           const reset = { ...defaultState(), violations: state.violations }
           if (rootId !== undefined && tasks !== undefined) return { ...reset, taskBoundary: advanceTaskBoundary(state.taskBoundary, rootId, tasks) }
-          return state.taskBoundary === undefined ? reset : { ...reset, taskBoundary: state.taskBoundary }
+          return reset
         })
         if (rootId === undefined || tasks === undefined) {
           const reason = projection.ok ? '无法确认 Team 根会话身份' : projection.reason
-          return `编排模式已取消，状态已重置（历史违规记录保留）。警告：官方 Team 投影不可用（${reason}），本次未推进任务边界水位，保留原边界；请恢复 Team 投影后由协调者重新执行 orch_mode({ action: "cancel" }) 或 orch_mode({ action: "start" })（或 enter_worktree/create_worktree）推进水位，期间旧任务不能授权新写入。`
+          return `编排模式已取消，状态已重置（历史违规记录保留）。警告：官方 Team 投影不可用（${reason}），本次未推进任务边界水位，已清除任务边界；请恢复 Team 投影后由协调者重新执行 orch_mode({ action: "cancel" }) 或 orch_mode({ action: "start" })（或 enter_worktree/create_worktree）重建边界，期间旧任务不能授权新写入。`
         }
         return '编排模式已取消，状态已重置（历史违规记录保留）。'
       }
@@ -144,11 +150,13 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
           const projection = teamProjectionOf(ctx, exec?.agent)
           if (!projection.ok) return `拒绝 orch_mode start：官方 Team 不可用（${projection.reason}），未开启编排。`
           if (projection.enabled !== true) return '拒绝 orch_mode start：官方 Team 未启用（enabled 不是 true），未开启编排。'
-          const leftovers = inProgressTaskIds(projection.tasks)
-          if (leftovers.length > 0) return `拒绝 orch_mode start：本 Team 仍有 ${leftovers.length} 个 in_progress 遗留任务（${leftovers.join('、')}），请先由 Team Lead 通过 team_task_update complete 或 release 处理，避免旧任务在重启后被当成本人活动任务；未开启编排。`
           const rootId = projection.rootSessionId
           if (rootId === undefined) return '拒绝 orch_mode start：无法确认 Team 根会话身份，未开启编排。'
           const tasks = projection.tasks
+          const conflict = activeBoundaryConflict(readStateAt(target.path), rootId)
+          if (conflict !== undefined) return `拒绝 orch_mode start：当前 active 编排边界属于其他 Team（${conflict}），请先由占用 Team 结束（complete/cancel）后再重试；未开启编排。`
+          const leftovers = inProgressTaskIds(tasks)
+          if (leftovers.length > 0) return `拒绝 orch_mode start：本 Team 仍有 ${leftovers.length} 个 in_progress 遗留任务（${leftovers.join('、')}），请先由 Team Lead 通过 team_task_update complete 或 release 处理，避免旧任务在重启后被当成本人活动任务；未开启编排。`
           const next = updateStateAt(target.path, state => ({
             ...state,
             active: true,
@@ -171,13 +179,15 @@ function createOrchModeTool(getConfig: () => KernelConfig, ctx: Context): HostTo
           if (!gate.ok) return `拒绝结单：${gate.reason}`
           const projection = teamProjectionOf(ctx, exec?.agent)
           const rootId = projection.ok ? projection.rootSessionId : undefined, tasks = projection.ok ? projection.tasks : undefined
+          const conflict = activeBoundaryConflict(state, rootId)
+          if (conflict !== undefined) return `拒绝 orch_mode complete：当前 active 编排边界属于其他 Team（${conflict}），请先由占用 Team 结束（complete/cancel）后再重试；未结单。`
           updateStateAt(target.path, current => ({
             ...current, active: false, phase: 'deliver',
-            ...rootId !== undefined && tasks !== undefined ? { taskBoundary: advanceTaskBoundary(current.taskBoundary, rootId, tasks) } : {},
+            taskBoundary: rootId !== undefined && tasks !== undefined ? advanceTaskBoundary(current.taskBoundary, rootId, tasks) : undefined,
           }))
           const note = state.violations.length > 0 ? ` 注意：历史违规记录 ${state.violations.length} 条仍保留（不会自动清除）。` : ''
           const boundaryNote = rootId === undefined || tasks === undefined
-            ? ` 警告：官方 Team 投影不可用（${projection.ok ? '无法确认 Team 根会话身份' : projection.reason}），本次未推进任务边界水位，保留原边界；请恢复 Team 投影后由协调者重新执行 orch_mode({ action: "start" }) 或 orch_mode({ action: "cancel" })（或 enter_worktree/create_worktree）推进水位，期间旧任务不能授权新写入。`
+            ? ` 警告：官方 Team 投影不可用（${projection.ok ? '无法确认 Team 根会话身份' : projection.reason}），本次未推进任务边界水位，已清除任务边界；请恢复 Team 投影后由协调者重新执行 orch_mode({ action: "start" }) 或 orch_mode({ action: "cancel" })（或 enter_worktree/create_worktree）重建边界，期间旧任务不能授权新写入。`
             : ''
           return `结单通过：${gate.evidence.command}（${new Date(gate.evidence.at).toISOString()}）。可以 present 交付。${note}${boundaryNote}`
         }

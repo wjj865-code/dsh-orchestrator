@@ -495,7 +495,7 @@ test('任务边界水位：start 缺 Team 根会话身份时拒绝且不写状�
   assert.equal(existsSync(stateFileForRoot(f.repo)), false, '缺 Team 根身份不得写状态')
 })
 
-test('任务边界水位：complete 遇投影不可用保留旧边界并显式告警，不静默擦除', async () => {
+test('任务边界水位：complete 遇投影不可用清除旧边界，水位之上的旧任务也不能授权', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
@@ -507,19 +507,18 @@ test('任务边界水位：complete 遇投影不可用保留旧边界并显式�
     evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
   })
   f.team.control.failure = 'corrupt team record'
-  await callAgent(tool, coordinator, { action: 'complete' })
+  const result = await callAgent(tool, coordinator, { action: 'complete' })
+  assert.match(result, /已清除任务边界/)
   const state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, false)
-  assert.deepEqual(state.taskBoundary, { teamRoot: 'coord-1', watermark: 3 })
+  assert.equal(state.taskBoundary, undefined)
   f.team.control.failure = undefined
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-3')]
+  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-4')]
   const old = await gateOf(f, executor)
   assert.equal(old.kind, 'deny')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-4')]
-  assert.equal((await gateOf(f, executor)).kind, 'allow')
 })
 
-test('任务边界水位：cancel 遇投影不可用保留旧边界并显式告警，不静默擦除', async () => {
+test('任务边界水位：cancel 遇投影不可用清除旧边界，水位之上的旧任务也不能授权', async () => {
   const f = setup()
   apply(asContext(f.ctx))
   const tool = f.tools[0]!, coordinator = agentOf(f.repo, 'orch-coordinator', 'coord-1')!, executor = agentOf(f.repo, 'orch-executor', 'exec-1')!
@@ -527,20 +526,19 @@ test('任务边界水位：cancel 遇投影不可用保留旧边界并显式告�
   f.team.control.tasks = [teamTask('x', [], 'completed', 'task-4')]
   await callAgent(tool, coordinator, { action: 'start' })
   f.team.control.failure = 'corrupt team record'
-  await callAgent(tool, coordinator, { action: 'cancel' })
+  const result = await callAgent(tool, coordinator, { action: 'cancel' })
+  assert.match(result, /已清除任务边界/)
   const state = readStateAt(stateFileForRoot(f.repo))
   assert.equal(state.active, false)
-  assert.deepEqual(state.taskBoundary, { teamRoot: 'coord-1', watermark: 4 })
+  assert.equal(state.taskBoundary, undefined)
   f.team.control.failure = undefined
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-4')]
+  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-5')]
   const old = await gateOf(f, executor)
   assert.equal(old.kind, 'deny')
-  f.team.control.tasks = [teamTask('exec-1', ['src'], 'in_progress', 'task-5')]
-  assert.equal((await gateOf(f, executor)).kind, 'allow')
 })
 
-test('Team 根不一致恢复：当前 Team 根的协调者 cancel/start 以本 Team root 重建边界后本 Team 新任务可写，旧根重建不能让当前 Team 通过', async () => {
-  for (const action of ['cancel', 'start'] as const) {
+test('Team 根不一致：active 边界不可被其他 Team 的 start/complete/cancel 接管，占用 Team 结束后当前 Team 可重建', async () => {
+  for (const action of ['cancel', 'start', 'complete'] as const) {
     const f = setup()
     apply(asContext(f.ctx))
     const tool = f.tools[0]!, coordinatorA = agentOf(f.repo, 'orch-coordinator', 'root-a')!, coordinatorB = agentOf(f.repo, 'orch-coordinator', 'root-b')!
@@ -548,20 +546,27 @@ test('Team 根不一致恢复：当前 Team 根的协调者 cancel/start 以本 
     f.team.setRoot(executorB, coordinatorB)
     f.team.control.tasks = []
     await callAgent(tool, coordinatorA, { action: 'start' })
+    writeStateAt(stateFileForRoot(f.repo), {
+      ...readStateAt(stateFileForRoot(f.repo)),
+      evidence: [{ command: 'pnpm test', at: Date.now(), exitCode: 0, stale: false }],
+    })
     f.team.control.tasks = [teamTask('exec-b', ['src'], 'in_progress', 'task-1')]
     const mismatch = await gateOf(f, executorB)
     assert.equal(mismatch.kind, 'deny', action)
     f.team.control.tasks = [teamTask('exec-b', ['src'], 'completed', 'task-1')]
-    await callAgent(tool, coordinatorB, { action })
-    assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'root-b', watermark: 1 }, `${action} 当前 Team root 重建边界`)
-    f.team.control.tasks = [teamTask('exec-b', ['src'], 'in_progress', 'task-2')]
-    assert.equal((await gateOf(f, executorB)).kind, 'allow', `${action} root-B 重建后 root-B 新任务可写`)
-
+    const takeover = await callAgent(tool, coordinatorB, { action })
+    assert.match(takeover, /其他 Team/)
+    const occupied = readStateAt(stateFileForRoot(f.repo))
+    assert.equal(occupied.active, true)
+    assert.deepEqual(occupied.taskBoundary, { teamRoot: 'root-a', watermark: 0 })
     await callAgent(tool, coordinatorA, { action: 'cancel' })
-    assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'root-a', watermark: 2 }, `${action} 旧根重建写回旧 Team root`)
-    f.team.control.tasks = [teamTask('exec-b', ['src'], 'in_progress', 'task-3')]
-    const afterA = await gateOf(f, executorB)
-    assert.equal(afterA.kind, 'deny', `${action} root-A 重建不能让 root-B 通过`)
+    assert.equal(readStateAt(stateFileForRoot(f.repo)).active, false)
+    if (action !== 'complete') {
+      await callAgent(tool, coordinatorB, { action })
+      assert.deepEqual(readStateAt(stateFileForRoot(f.repo)).taskBoundary, { teamRoot: 'root-b', watermark: 1 }, `${action} 当前 Team root 重建边界`)
+      f.team.control.tasks = [teamTask('exec-b', ['src'], 'in_progress', 'task-2')]
+      assert.equal((await gateOf(f, executorB)).kind, 'allow', `${action} root-B 重建后 root-B 新任务可写`)
+    }
   }
 })
 
