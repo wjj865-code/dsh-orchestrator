@@ -1,6 +1,6 @@
 ---
 name: create-verification-skill
-description: 从目标仓库代码生成项目级 verify-<app> 验收技能（.agents/skills 或 .dsh/skills），驱动真实应用证明用户可观察行为，并用端到端实跑与证据门禁打通交付。
+description: 从目标仓库代码生成项目级 .dsh/skills/verify-<app> 验收技能，驱动真实应用证明用户可观察行为，并用端到端实跑与证据门禁打通交付。
 whenToUse: 目标项目缺少脚本化方式驱动真实 UI/CLI/服务证明行为、用户要求「为这个仓库做验收/控制技能」，或高风险改动需要可重复的真实界面验收时；执行者写盘生成，协调者写入验收字段，验收者复跑。
 license: MIT
 ---
@@ -41,9 +41,9 @@ license: MIT
 
 ## 4. DSH 与 dsh-orchestrator 集成规则
 
-- **过证据门禁的命令**：证据门禁识别 `pnpm test` 或 `pnpm check:` 前缀命令（见 `src/guards.ts`），不单独认任意 `node scripts/...`。必须把复跑入口暴露为 `package.json` 的 `pnpm check:verify-<app>` 脚本，或接入 `pnpm test`；生成的 `SKILL.md` 里写明这条门禁认可的主命令（辅助脚本仍可由 `Helpers` 调用）。
+- **过证据门禁的命令**：复跑入口必须是项目已有工具链可运行、且被当前证据门禁认可的主命令（如 `pnpm test` / `pnpm check:*`、`npm`/`yarn` 的 test/typecheck/build/lint、`node --test`、`vitest`、`jest`、`pytest`、`cargo test`、`go test` 等，以当前门禁为准）；非 Node 项目直接用本栈入口，不强制 `package.json` 或 pnpm，也不单靠任意 `node scripts/...`。生成的 SKILL.md 写明实际主命令与参数，辅助脚本可由 Helpers 调用。
 - **产物不自我作废**：证据与临时输出写到已 gitignore 的 `.dsh-orch/reports/verify-<app>/`（或仓库已忽略的目录）。验证过程中落出未忽略文件会让本次验证不计证据并使旧证据失效。
-- **验收写入位置**：协调者在 execute 卡既有 `验收` 字段与 verify 卡既有 `通过标准` 字段写明 `pnpm check:verify-<app>`、要驱动的功能 ID 与期望证据文件；生成的技能位于 `.dsh/skills/verify-<app>`，验收者加载目标仓库的该技能并按同一验收复跑。
+- **验收写入位置**：协调者在 execute 卡既有 `验收` 字段与 verify 卡既有 `通过标准` 字段写明验证主命令（如 `pnpm check:verify-<app>`、`pytest`、`go test` 或项目已有测试入口）、要驱动的功能 ID 与期望证据文件；生成的技能位于 `.dsh/skills/verify-<app>`，验收者加载目标仓库的该技能并按同一验收复跑。
 
 ## 5. 交付前自己端到端跑一次
 

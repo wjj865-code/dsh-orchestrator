@@ -26,7 +26,7 @@ src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
 cordis.patch.yml  bundle、官方依赖插件、七个静态预设（含零工具哨兵）
-skills/           coordinator / planner / worker 三组随包技能
+skills/           coordinator / planner / worker 角色技能、principles（索引与叶子原则）与 workflows（任务工作流）随包技能
 scripts/          门禁、版本口径、发布资产、真机探针
 test/             kernel / assistant / client / architecture / platform / release
 docs/             用户与维护者文档；内置机制与 Hook 速查看 docs/DSH-BUILTINS.md

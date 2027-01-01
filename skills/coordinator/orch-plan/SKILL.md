@@ -19,7 +19,7 @@ whenToUse: 判级命中协调者常驻四档表的「先计划」档时加载；
 ## 派发前检查
 
 - 派发前按 `throughput-checkpoint` 工作流完成四项检查并写进计划摘要；单 worker 更好时说明原因。
-- 按任务类型加载工作流：bug 修复→`bug-fix`，性能→`perf-issue`，能靠一次性原型回答的分叉→`prototype`；任务卡与计划写明所用工作流。
+- 按任务类型加载工作流：bug 修复→`bug-fix`，重构→`refactor`，性能→`perf-issue`，能靠一次性原型回答的分叉→`prototype`；任务卡与计划写明所用工作流。
 
 ## 规划四步
 
