@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-31",
+  "frozenAt": "2027-01-01",
   "definition": {
     "codeLines": "src/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用数；仅统计报告，不作下限",
@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 27,
-    "totalLines": 5350,
-    "codeLines": 4669,
-    "commentLines": 205,
-    "blankLines": 476,
-    "astStatements": 4083
+    "totalLines": 5491,
+    "codeLines": 4793,
+    "commentLines": 214,
+    "blankLines": 484,
+    "astStatements": 4195
   },
   "type": {
-    "asExpressions": 49,
+    "asExpressions": 51,
     "asConst": 13,
-    "questionTokens": 333,
-    "conditionalExpressions": 224,
-    "catchClauses": 102,
+    "questionTokens": 350,
+    "conditionalExpressions": 241,
+    "catchClauses": 104,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 2,
@@ -84,13 +84,13 @@
       },
       {
         "file": "src/state.ts",
-        "line": 100,
+        "line": 107,
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       },
       {
         "file": "src/state.ts",
-        "line": 115,
+        "line": 122,
         "classification": "validated",
         "reason": "peekStateAt 由 zod stateSchema.safeParse 校验，失败返回 undefined 且不改名不写盘"
       }
@@ -234,15 +234,15 @@
     }
   ],
   "assertions": {
-    "raw": 2812,
+    "raw": 2928,
     "skipped": 0
   },
   "tests": {
     "files": 39,
-    "lines": 11587
+    "lines": 12064
   },
   "docs": {
     "files": 11,
-    "lines": 1246
+    "lines": 1248
   }
 }

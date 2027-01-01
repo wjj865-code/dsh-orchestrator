@@ -83,6 +83,24 @@ test('旧状态文件缺少 violations 时按默认空列表读取，违规记�
   assert.deepEqual(readStateAt(path).violations, recorded.violations)
 })
 
+test('旧状态文件缺少 taskBoundary 时兼容读取为无边界，不回落损坏、不伪造水位', () => {
+  const repo = makeRepo()
+  const path = stateFileForRoot(repo)
+  mkdirSync(join(repo, '.dsh-orch'), { recursive: true })
+  const legacy = {
+    version: 1, active: true, phase: 'execute', requireWorktreeOnParallel: true,
+    evidence: [{ command: 'pnpm test', at: 3, exitCode: 0, stale: false }], violations: [], updatedAt: 1,
+  }
+  writeFileSync(path, JSON.stringify(legacy), 'utf8')
+  const state = readStateAt(path)
+  assert.equal(state.active, true)
+  assert.equal(state.taskBoundary, undefined)
+  assert.equal(readStateAt(path).evidence[0]?.command, 'pnpm test')
+  updateStateAt(path, current => ({ ...current, phase: 'verify' }), 9)
+  assert.equal(readStateAt(path).phase, 'verify')
+  assert.equal(readStateAt(path).taskBoundary, undefined)
+})
+
 test('updateStateAt：更新体只改业务字段，version/updatedAt 统一收口', () => {
   const repo = makeRepo()
   const path = stateFileForRoot(repo)

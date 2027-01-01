@@ -21,8 +21,8 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 1. **报告自证充分 → 直接采信并结单**
    - 执行回报里有：改动列出实际改动文件清单与分支/worktree 路径（无改动或阻塞写明）；验证给出实际命令、退出码 0、关键输出摘要（如 `pass N / fail 0`）；风险（无则省略）无遗漏阻塞。若收到验收回报：结论以 VERDICT 开头给一句判断/阻塞，证据列出 diff 范围、阻塞 `file:line` 与未覆盖项，复现给出实际命令、退出码与关键输出。同时没有任务范围外的无关改动、遗留 `TODO`/占位实现/`test.skip`/`.only`。
-   - 协调者在自己的 linked worktree W 内用 `orch_mode({action:"status"})` 确认最后一次写入之后有新鲜证据（状态与证据按当前检出根隔离，不同 W 互不影响），更新 `team_task_update` 为 `completed`。`orch_mode({action:"complete"})` 是**整体交付**门禁，只能在 W 内调用；只有全部任务完成、准备向用户交付时才调用，单个任务结单不要关掉编排。
-   - 执行者跑过的验证命令已由写后守卫记成证据；不要为了“再确认一次”重复派子代理。
+   - 计划态（已 `orch_mode start`）由协调者在自己的 linked worktree W 内用 `orch_mode({action:"status"})` 确认最后一次写入之后有新鲜证据（状态与证据按当前检出根隔离，不同 W 互不影响），更新 `team_task_update` 为 `completed`。`orch_mode({action:"complete"})` 是**整体交付**门禁，只能在 W 内调用；只有计划态全部任务完成、准备向用户交付时才调用，单个任务结单不要关掉编排。直接做档不调用 `orch_mode status` 或 `complete`，按执行者回报中的实际验收命令、退出码和关键输出核对；写后证据门禁被跳过，需独立机器证明时升级。
+   - 计划态执行者跑过的验证命令已由写后守卫记成证据；直接做档以回报中的实际命令与输出为准，不依赖状态卡证据记录；不要为了“再确认一次”重复派子代理。
 
 2. **命中以下任一情况 → 派独立 `orch-verifier`**
    - 报告自证不足：缺命令、退出码或输出，改动范围说不清，或声称完成但没有新鲜证据；
@@ -42,5 +42,5 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 - 若 `VERDICT: ENV-BLOCKED`：不要重试或改代码绕过；协调者用 `ask_user_question` 请用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，然后重新派 `orch-verifier` 复验。
 - 若 `VERDICT: FAIL`：不要强行结单；用 `send_message`（或新派 `orch-executor`）只按阻塞项定点修复，不顺手重构；修复后**必须复验**（旧的验证证据在写文件后自动失效），复验只重跑失败项与项目门禁：优先 `send_message` 让原验收者复验，原验收者不可用时才新派 `orch-verifier`；复验者不能是写代码的执行者。
-- 若 `VERDICT: PASS`：用 `team_task_update` 的原生状态动作（如 `complete`，带 `expected_revision` CAS）把对应任务置 `completed`，不把状态写进 subject/description；任务完成/释放/改派后下一次非豁免写调用被 `ORCH_TASK_REQUIRED` 拒绝且不执行，不能再用已结束任务继续写，需新波次重新 create/claim/reassign。全部任务完成、准备整体交付时，由仍在自己 linked worktree W 内的协调者调用 `orch_mode({action:"complete"})` 过证据门禁（被拒绝就补验证，不得宣称完成；`cancel` 可在任意目录清理旧状态）。确有需交付的长报告或产物时，explorer/planner/verifier 用 `orch_write_report`、executor 用常规写文件工具写到当前 W 根下的 `.dsh-orch/reports/<role>-<slug>.md`（协调者只读不写盘；verifier 无普通写文件工具，仅可用 `orch_write_report` 写 verifier-*.md；executor 用常规写文件工具写 executor-*.md），协调者在消息里只引用该相对路径并按需用 `present` 声明给用户，不写进源码树。
+- 若 `VERDICT: PASS`：用 `team_task_update` 的原生状态动作（如 `complete`，带 `expected_revision` CAS）把对应任务置 `completed`，不把状态写进 subject/description；任务完成/释放/改派后下一次非豁免写调用被 `ORCH_TASK_REQUIRED` 拒绝且不执行，不能再用已结束任务继续写，需新波次重新 create/claim/reassign。计划态全部任务完成、准备整体交付时，由仍在自己 linked worktree W 内的协调者调用 `orch_mode({action:"complete"})` 过证据门禁（被拒绝就补验证，不得宣称完成；`cancel` 可在任意目录清理旧状态）；直接做档不调用 `complete`，按上节直接核对执行者回报并交付。确有需交付的长报告或产物时，explorer/planner/verifier 用 `orch_write_report`、executor 用常规写文件工具写到当前 W 根下的 `.dsh-orch/reports/<role>-<slug>.md`（协调者只读不写盘；verifier 无普通写文件工具，仅可用 `orch_write_report` 写 verifier-*.md；executor 用常规写文件工具写 executor-*.md），协调者在消息里只引用该相对路径并按需用 `present` 声明给用户，不写进源码树。
 - 给用户的最终总结用〈交付汇报〉任务（关联任务填实际 task id，可省）/交付/验证/风险/后续：交付写结果与关键改动、各 worktree 分支/路径及 PR/tag 等；验证写验收命令、退出码与关键输出摘要；风险写残余/未决/未覆盖（无则省略）；后续只写需要用户行动或后续项（无则省略）。关联会话给助理的回报也可用交付汇报交付/验证/风险/后续。正文尽量≤200字，只留改变决策的信息，不复述过程，长细节引用执行者已落盘的 `.dsh-orch/reports/<slug>.md` 相对路径；完整 diff 与过程留在验收者回报里。任何尚未合并或需要用户确认的后续动作放进后续（绝不擅自 push 或合入默认分支）。

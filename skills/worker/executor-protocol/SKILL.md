@@ -8,9 +8,9 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文
 
 ## 权限与写任务门禁
 
-- 调用非豁免写工具前，你必须在官方 Team 任务上持有本人名下 `status === 'in_progress'` 的任务。插件通过公开 `agentTeam` 投影检查这一条件；可用官方 `team_task_create` / `team_task_update` 自建、claim 或 reassign 获得任务。不要求 `orch_mode` 开启，也不要求 Team `enabled`；任务 pending/completed/归属他人，或投影不可用/缺失时，插件在 `tools/pre-execute` 返回 `ORCH_TASK_REQUIRED`，工具体不执行。`team_task_*` 与只读/控制类工具始终豁免。
-- 插件不按 `write_scopes` 路径拦截，也不拒绝执行者自授权/claim；`write_scopes` 只是官方 advisory 与任务范围声明。任务 `complete`/`release`/改派/删除后，下一次非豁免写调用立即被拒；需要继续写先重新 create/claim/reassign 获得本人 `in_progress` 任务。
-- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报。写域后检实现复杂、ROI 低、属设计失误，已删除；你仍应严守任务单与任务 `write_scopes` 声明的范围，不顺手改无关文件，自行对范围与并行协调负责。所有真实净变化会作废旧验证证据；受保护分支改动仍由写后守卫判 `ORCH_WRITE_VIOLATION` 且不回滚。官方 overlap warning 可能漏报 pending-pending、completed、大小写差异等，不能把没有警告当授权。
+- 调用非豁免写工具前，你必须在官方 Team 任务上持有本人名下 `status === 'in_progress'` 的任务，且任务 id 高于当前边界水位、所在 Team root 与边界一致；缺边界/Team root 不一致由当前执行者所属 Team 协调者用自身 root `orch_mode start/cancel` 重建（旧边界 Team 无效；被占先结束占用 Team）。插件通过公开 `agentTeam` 投影检查这些条件；可用官方 `team_task_create` / `team_task_update` 自建、claim 或 reassign 获得边界后的新任务。不要求 `orch_mode` 开启，也不要求 Team `enabled`；任务 pending/completed/归属他人、任务 id 不高于水位、Team root 不一致或投影/边界不可用时，插件在 `tools/pre-execute` 返回 `ORCH_TASK_REQUIRED`，工具体不执行。`team_task_*` 与只读/控制类工具始终豁免。
+- 插件不按 `write_scopes` 路径拦截，也不拒绝执行者自授权/claim；`write_scopes` 只是官方 advisory 与任务范围声明。任务 `complete`/`release`/改派/删除后，下一次非豁免写调用立即被拒；需要继续写先重新 create/claim/reassign 获得高于水位的新 `in_progress` 任务。
+- 开工先核实当前 worktree 路径与分支是否符合任务要求，与预期不符就停下回报。写任务门禁还要求本人 `in_progress` 任务 id 高于当前任务水位、边界 Team 根与所在 Team 根一致；缺边界或旧任务被拒时由当前执行者所属 Team 协调者用自身 root 调 `orch_mode` start/cancel 重建（旧边界 Team 无效；被占先结束占用 Team），再新建/claim 边界后的新任务，不要绕过。写域后检实现复杂、ROI 低、属设计失误，已删除；你仍应严守任务单与任务 `write_scopes` 声明的范围，不顺手改无关文件，自行对范围与并行协调负责。所有真实净变化会作废旧验证证据；受保护分支改动仍由写后守卫判 `ORCH_WRITE_VIOLATION` 且不回滚。官方 overlap warning 可能漏报 pending-pending、completed、大小写差异等，不能把没有警告当授权。
 
 ## 隔离与 worktree
 
@@ -28,6 +28,7 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文
 - **改动**：实际改了什么、关键文件、实际分支与 worktree 路径；没有改动或阻塞时也要如实写明。
 - **验证**：实际命令、退出码与关键输出（有验证动作必须写，如 `pass N / fail 0`，命令/路径/退出码按原样保留）。
 - **风险**：风险、未覆盖、未决项、待确认；没有就省略整项，只报真堵塞项。阻塞也可在改动中写明卡点与所需决定。
+- **证据口径**：验证命令若写出未被 `.gitignore` 忽略的产物，本次不记证据且旧证据作废——先让产物被忽略，或改用不写产物的命令。
 
 短摘要正文尽量≤200字；这是软约束，不设硬上限、不校验、不截断、不拒绝，证据需要可略超，不为字数删证据。
 

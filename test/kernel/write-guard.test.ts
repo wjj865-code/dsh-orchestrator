@@ -43,6 +43,8 @@ const seedState = (repo: string, patch: Partial<OrchState> = {}): void => {
   })
 }
 
+const boundaryOf = (teamRoot: string, watermark = 0): OrchState['taskBoundary'] => ({ teamRoot, watermark })
+
 const stateOf = (repo: string): OrchState => readStateAt(stateFileForRoot(repo))
 
 type Json = NonNullable<ToolExecutionResult['value']>
@@ -117,7 +119,8 @@ const makeGuard = (
   return { run, warnings, team }
 }
 
-const ownTask = (id: string, ...paths: string[]): FakeTeamTask => teamTask(id, paths)
+let ownTaskSeq = 0
+const ownTask = (id: string, ...paths: string[]): FakeTeamTask => teamTask(id, paths, 'in_progress', `task-${++ownTaskSeq}`)
 
 test('协调者、助理与未知角色直通：写工具照常执行，不抓状态也不判定', async () => {
   for (const preset of ['orch-coordinator', 'orch-assistant', 'standard']) {
@@ -164,29 +167,49 @@ test('写任务门禁矩阵：executor 无本人 in_progress 任务时在 pre-ex
   }
 })
 
-test('写任务门禁放行条件：本人 in_progress 任务即使空/畸形 write_scopes 也合格，无需编排 active 或 Team enabled，任意路径可写', async () => {
-  for (const [label, enabled, paths, rel] of [
-    ['显式空写域', true, [] as string[], 'docs/any.md'],
-    ['畸形写域', true, ['/abs', '..', 'src/../x'] as string[], 'README.md'],
-    ['Team disabled', false, ['src'] as string[], 'outside/any.txt'],
-  ] as const) {
-    const repo = makeRepo()
-    seedState(repo, { active: false })
-    mkdirSync(join(repo, 'docs'), { recursive: true })
-    mkdirSync(join(repo, 'outside'), { recursive: true })
-    const team = fakeTeam({ enabled, tasks: [teamTask('a-1', paths)] })
-    const g = makeGuard(undefined, true, team)
-    const r = await g.run(callOf('write', { path: rel }, agentOf(repo, 'orch-executor', 'a-1')), () => {
-      writeFileSync(join(repo, rel), label, 'utf8')
-      return ok('wrote')
-    })
-    assert.equal(r.executed, true, label)
-    assert.equal(r.result.isError, false, label)
-    assert.equal(readFileSync(join(repo, rel), 'utf8'), label)
-    assert.equal(stateOf(repo).evidence[0]?.stale, true, `${label} 真实改动仍作废旧证据`)
-    assert.deepEqual(stateOf(repo).violations, [], `${label} 不记写域违规`)
-    assert.equal(g.team?.control.calls.projections, 1, label)
-  }
+test('write_scopes 仅 advisory：空/畸形 scope 写 scope 外路径仍成功，证据 stale 且零违规', async () => {
+  const repo = makeRepo()
+  seedState(repo, { active: false, taskBoundary: boundaryOf('a-1') })
+  mkdirSync(join(repo, 'docs'), { recursive: true })
+  const team = fakeTeam({ tasks: [teamTask('a-1', [], 'in_progress', 'task-1')] })
+  const g = makeGuard(undefined, true, team)
+  const agent = agentOf(repo, 'orch-executor', 'a-1')
+  const empty = await g.run(callOf('write', { path: 'docs/any.md' }, agent), () => {
+    writeFileSync(join(repo, 'docs', 'any.md'), 'empty', 'utf8')
+    return ok('wrote')
+  })
+  assert.equal(empty.executed, true)
+  assert.equal(empty.result.isError, false)
+  assert.equal(readFileSync(join(repo, 'docs', 'any.md'), 'utf8'), 'empty')
+  assert.equal(stateOf(repo).evidence[0]?.stale, true)
+  assert.deepEqual(stateOf(repo).violations, [])
+  team.control.tasks = [teamTask('a-1', ['/abs', '..', 'src/../x'], 'in_progress', 'task-1')]
+  const malformed = await g.run(callOf('write', { path: 'malformed.txt' }, agent), () => {
+    writeFileSync(join(repo, 'malformed.txt'), 'malformed', 'utf8')
+    return ok('wrote')
+  })
+  assert.equal(malformed.executed, true)
+  assert.equal(malformed.result.isError, false)
+  assert.equal(readFileSync(join(repo, 'malformed.txt'), 'utf8'), 'malformed')
+  assert.equal(stateOf(repo).evidence[0]?.stale, true)
+  assert.deepEqual(stateOf(repo).violations, [])
+})
+
+test('write_scopes 仅 advisory：Team disabled 且非 active 时持有效任务与非空 scope 写 scope 外路径仍成功', async () => {
+  const repo = makeRepo()
+  seedState(repo, { active: false, taskBoundary: boundaryOf('a-1') })
+  mkdirSync(join(repo, 'outside'), { recursive: true })
+  const team = fakeTeam({ enabled: false, tasks: [teamTask('a-1', ['src'], 'in_progress', 'task-1')] })
+  const g = makeGuard(undefined, true, team)
+  const r = await g.run(callOf('write', { path: 'outside/any.txt' }, agentOf(repo, 'orch-executor', 'a-1')), () => {
+    writeFileSync(join(repo, 'outside', 'any.txt'), 'outside', 'utf8')
+    return ok('wrote')
+  })
+  assert.equal(r.executed, true)
+  assert.equal(r.result.isError, false)
+  assert.equal(readFileSync(join(repo, 'outside', 'any.txt'), 'utf8'), 'outside')
+  assert.equal(stateOf(repo).evidence[0]?.stale, true)
+  assert.deepEqual(stateOf(repo).violations, [])
 })
 
 test('投影读取链 fail-closed：服务缺失、rootOf/getProjections 抛错、快照 error、视图/任务缺失、failure 或 tasks 非数组都拒绝且不执行', async () => {
@@ -226,7 +249,7 @@ test('写任务即时读取：任务完成或改派立即拒写且新工具体�
   const repo = makeRepo()
   mkdirSync(join(repo, 'src'), { recursive: true })
   mkdirSync(join(repo, 'docs'), { recursive: true })
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const team = fakeTeam({ tasks: [ownTask('e-1', 'src')] })
   const g = makeGuard(undefined, true, team)
   const agent = agentOf(repo, 'orch-executor', 'e-1')
@@ -243,14 +266,14 @@ test('写任务即时读取：任务完成或改派立即拒写且新工具体�
   assert.equal(completed.executed, false)
   assert.equal(completed.code, 'ORCH_TASK_REQUIRED')
   assert.equal(existsSync(join(repo, 'src', 'b.ts')), false)
-  team.control.tasks = [teamTask('e-1', ['docs'], 'in_progress', 'task-next')]
+  team.control.tasks = [teamTask('e-1', ['docs'], 'in_progress', 'task-2')]
   const moved = await g.run(callOf('write', { path: 'README.md' }, agent), () => {
     writeFileSync(join(repo, 'README.md'), 'c')
     return ok('c')
   })
   assert.equal(moved.result.isError, false, '新任务无需覆盖路径即可写')
   assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), 'c')
-  team.control.tasks = [teamTask('e-2', ['docs'], 'in_progress', 'task-next')]
+  team.control.tasks = [teamTask('e-2', ['docs'], 'in_progress', 'task-2')]
   const reassigned = await g.run(callOf('write', { path: 'docs/d.md' }, agent), () => {
     writeFileSync(join(repo, 'docs', 'd.md'), 'd')
     return ok('d')
@@ -260,7 +283,205 @@ test('写任务即时读取：任务完成或改派立即拒写且新工具体�
   assert.equal(existsSync(join(repo, 'docs', 'd.md')), false)
   assert.deepEqual(g.warnings, [])
   assert.equal(team.control.calls.projections, 4, '每次非豁免调用都现读投影')
-  assert.deepEqual(team.control.tasks, [teamTask('e-2', ['docs'], 'in_progress', 'task-next')], '门禁只读投影，不改写官方视图')
+  assert.deepEqual(team.control.tasks, [teamTask('e-2', ['docs'], 'in_progress', 'task-2')], '门禁只读投影，不改写官方视图')
+})
+
+test('任务边界门禁矩阵：缺边界、非数字 task id、Team root 不匹配、旧任务不高于水位都在 pre-execute fail-closed 拒绝且不执行', async () => {
+  const cases = [
+    {
+      label: '缺边界', boundary: undefined, taskId: 'task-1', root: undefined,
+    },
+    {
+      label: '非数字 task id', boundary: boundaryOf('e-1'), taskId: 'task-legacy', root: undefined,
+    },
+    {
+      label: 'Team root 不匹配', boundary: boundaryOf('lead-a'), taskId: 'task-1', root: { id: 'lead-b', session: { id: 'lead-b' } },
+    },
+    {
+      label: '旧任务不高于水位', boundary: boundaryOf('e-1', 2), taskId: 'task-2', root: undefined,
+    },
+  ] as const
+  for (const item of cases) {
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    seedState(repo, item.boundary === undefined ? {} : { taskBoundary: item.boundary })
+    const agent = agentOf(repo, 'orch-executor', 'e-1')
+    const team = fakeTeam({ tasks: [teamTask('e-1', ['src'], 'in_progress', item.taskId)] })
+    if (item.root !== undefined) team.setRoot(agent, item.root)
+    const g = makeGuard(undefined, true, team)
+    const rel = 'src/blocked.ts'
+    const r = await g.run(callOf('write', { path: rel }, agent), () => {
+      writeFileSync(join(repo, rel), 'written', 'utf8')
+      return ok('wrote')
+    })
+    assert.equal(r.executed, false, item.label)
+    assert.equal(r.result.isError, true, item.label)
+    assert.equal(r.code, 'ORCH_TASK_REQUIRED', item.label)
+    assert.equal(existsSync(join(repo, rel)), false, `${item.label} 工具体不得执行`)
+    assert.equal(stateOf(repo).evidence[0]?.stale, false, `${item.label} 被拒不改证据`)
+  }
+})
+
+test('enter/create 成功按当时 Team 最大数字 task id 记边界：旧 in_progress 不再授权，水位后的新任务可写', async () => {
+  await withIsolatedGitEnv(async () => {
+    for (const tool of ['enter_worktree', 'create_worktree']) {
+      const repo = makeRepo()
+      mkdirSync(join(repo, 'src'), { recursive: true })
+      const agent = agentOf(repo, 'orch-executor', 'e-1')
+      const team = fakeTeam({ tasks: [teamTask('e-1', ['src'], 'in_progress', 'task-1')] })
+      const g = makeGuard(undefined, true, team)
+      const entered = await g.run(callOf(tool, { name: 'feat/x' }, agent), () => ok('entered', { path: repo }))
+      assert.equal(entered.executed, true, tool)
+      assert.equal(entered.result.isError, false, tool)
+      const old = await g.run(callOf('write', { path: 'src/old.ts' }, agent), () => {
+        writeFileSync(join(repo, 'src', 'old.ts'), 'old', 'utf8')
+        return ok('wrote old')
+      })
+      assert.equal(old.executed, false, `${tool} 旧 task-1 不得授权`)
+      assert.equal(old.code, 'ORCH_TASK_REQUIRED', tool)
+      team.control.tasks = [teamTask('e-1', ['src'], 'in_progress', 'task-2')]
+      const fresh = await g.run(callOf('write', { path: 'src/new.ts' }, agent), () => {
+        writeFileSync(join(repo, 'src', 'new.ts'), 'new', 'utf8')
+        return ok('wrote new')
+      })
+      assert.equal(fresh.executed, true, tool)
+      assert.equal(fresh.result.isError, false, tool)
+      assert.equal(readFileSync(join(repo, 'src', 'new.ts'), 'utf8'), 'new', tool)
+    }
+  })
+})
+
+test('边界按 Team root 传递：协调者进入 worktree 后 state root 变化，同一 Team 根的子代执行者仍匹配，不同 Team 根拒绝', async () => {
+  await withIsolatedGitEnv(async () => {
+    const main = makeRepo('main')
+    const wt = join(main, '.agents', 'worktrees', 'wt-boundary')
+    mkdirSync(join(main, '.agents', 'worktrees'), { recursive: true })
+    git(main, ['worktree', 'add', '-q', '-b', 'feat/boundary', wt])
+    mkdirSync(join(wt, 'src'), { recursive: true })
+    const workingDirs = new Map<object, string>()
+    const coordinator = agentOf(main, 'orch-coordinator', 'c-1')
+    const executor = agentOf(main, 'orch-executor', 'e-1')
+    workingDirs.set(executor.session, wt)
+    const team = fakeTeam({ tasks: [] })
+    team.setRoot(executor, coordinator)
+    const g = makeGuard(workingDirs, true, team)
+    const entered = await g.run(callOf('enter_worktree', { name: 'feat/boundary', from: 'main' }, coordinator), () => ok('entered', { path: wt }))
+    assert.equal(entered.executed, true)
+    assert.equal(entered.result.isError, false)
+    assert.equal(existsSync(stateFileForRoot(main)), false, '协调者进入前的 state root 不落边界')
+    team.control.tasks = [teamTask('e-1', ['src'], 'in_progress', 'task-2')]
+    const allowed = await g.run(callOf('write', { path: 'src/a.ts' }, executor), () => {
+      writeFileSync(join(wt, 'src', 'a.ts'), 'a', 'utf8')
+      return ok('wrote')
+    })
+    assert.equal(allowed.executed, true)
+    assert.equal(allowed.result.isError, false)
+    assert.equal(readFileSync(join(wt, 'src', 'a.ts'), 'utf8'), 'a')
+    team.setRoot(executor, { id: 'other-lead', session: { id: 'other-lead' } })
+    const denied = await g.run(callOf('write', { path: 'src/b.ts' }, executor), () => {
+      writeFileSync(join(wt, 'src', 'b.ts'), 'b', 'utf8')
+      return ok('wrote')
+    })
+    assert.equal(denied.executed, false)
+    assert.equal(denied.code, 'ORCH_TASK_REQUIRED')
+    assert.equal(existsSync(join(wt, 'src', 'b.ts')), false)
+  })
+})
+
+test('enter/create 仅 orchestration 角色落盘：standard/其他 preset、失败结果与子调用都不写任务边界', async () => {
+  await withIsolatedGitEnv(async () => {
+    for (const preset of ['standard', 'orch-verifier']) {
+      const repo = makeRepo()
+      const agent = agentOf(repo, preset, `${preset}-skip`)
+      const g = makeGuard(undefined, true, fakeTeam({ tasks: [teamTask('other', [], 'completed', 'task-9')] }))
+      const r = await g.run(callOf('enter_worktree', { name: 'feat/x' }, agent), () => ok('entered', { path: repo }))
+      assert.equal(r.executed, true, preset)
+      assert.equal(r.result.isError, false, preset)
+      assert.equal(existsSync(stateFileForRoot(repo)), false, `${preset} 不得落盘任务边界`)
+      assert.deepEqual(g.warnings, [], `${preset} 不告警`)
+    }
+    const failedRepo = makeRepo()
+    const failedAgent = agentOf(failedRepo, 'orch-executor', 'e-fail')
+    const failedGuard = makeGuard(undefined, true, fakeTeam({ tasks: [teamTask('e-fail', [], 'completed', 'task-5')] }))
+    const failedRun = await failedGuard.run(callOf('enter_worktree', { name: 'feat/x' }, failedAgent), () => failed('host worktree failed'))
+    assert.equal(failedRun.executed, true, '失败路径')
+    assert.equal(failedRun.result.isError, true, '失败路径')
+    assert.equal(existsSync(stateFileForRoot(failedRepo)), false, '失败不得写边界')
+
+    const childRepo = makeRepo()
+    const childAgent = agentOf(childRepo, 'orch-executor', 'e-child')
+    const childGuard = makeGuard(undefined, true, fakeTeam({ tasks: [teamTask('e-child', [], 'completed', 'task-5')] }))
+    const childCall = { ...callOf('enter_worktree', { name: 'feat/x' }, childAgent), parent: {} } as unknown as ToolDispatchExecution
+    const child = await childGuard.run(childCall, () => ok('entered', { path: childRepo }))
+    assert.equal(child.executed, true, '子调用')
+    assert.equal(child.result.isError, false, '子调用')
+    assert.equal(existsSync(stateFileForRoot(childRepo)), false, '子调用不得写边界')
+  })
+})
+
+test('enter/create 不覆盖其他 Team root 的 active 边界；同 Team 水位单调不减，删除最高任务不回退', async () => {
+  await withIsolatedGitEnv(async () => {
+    for (const tool of ['enter_worktree', 'create_worktree']) {
+      const otherRepo = makeRepo()
+      seedState(otherRepo, { active: true, taskBoundary: boundaryOf('lead-a', 2) })
+      const otherCoordinator = agentOf(otherRepo, 'orch-coordinator', 'lead-b')
+      const otherGuard = makeGuard(undefined, true, fakeTeam({ tasks: [teamTask('x', [], 'completed', 'task-9')] }))
+      const kept = await otherGuard.run(callOf(tool, { name: 'feat/x' }, otherCoordinator), () => ok('entered', { path: otherRepo }))
+      assert.equal(kept.executed, true, tool)
+      assert.equal(kept.result.isError, false, tool)
+      assert.equal(stateOf(otherRepo).active, true, `${tool} 不覆盖 active 状态`)
+      assert.deepEqual(stateOf(otherRepo).taskBoundary, boundaryOf('lead-a', 2), `${tool} 不得覆盖其他 Team root 边界`)
+
+      const repo = makeRepo()
+      seedState(repo, { taskBoundary: boundaryOf('lead-a', 2) })
+      const coordinator = agentOf(repo, 'orch-coordinator', 'lead-a')
+      const team = fakeTeam({ tasks: [teamTask('x', [], 'completed', 'task-3')] })
+      const g = makeGuard(undefined, true, team)
+      const entered = await g.run(callOf(tool, { name: 'feat/x' }, coordinator), () => ok('entered', { path: repo }))
+      assert.equal(entered.result.isError, false, tool)
+      assert.deepEqual(stateOf(repo).taskBoundary, boundaryOf('lead-a', 3), `${tool} 同 Team 正常推进`)
+      team.control.tasks = [teamTask('x', [], 'completed', 'task-2')]
+      const again = await g.run(callOf(tool, { name: 'feat/x' }, coordinator), () => ok('entered', { path: repo }))
+      assert.equal(again.result.isError, false, tool)
+      assert.deepEqual(stateOf(repo).taskBoundary, boundaryOf('lead-a', 3), `${tool} 删除最高任务后不得回退`)
+    }
+  })
+})
+
+test('混合 in_progress：历史非数字 task id 不否决合法的新数字任务', async () => {
+  const mixedRepo = makeRepo()
+  mkdirSync(join(mixedRepo, 'src'), { recursive: true })
+  seedState(mixedRepo, { taskBoundary: boundaryOf('e-1', 1) })
+  const mixedAgent = agentOf(mixedRepo, 'orch-executor', 'e-1')
+  const mixedTeam = fakeTeam({ tasks: [
+    teamTask('e-1', ['src'], 'in_progress', 'task-legacy'),
+    teamTask('e-1', ['src'], 'in_progress', 'task-2'),
+  ] })
+  const mixedGuard = makeGuard(undefined, true, mixedTeam)
+  const allowed = await mixedGuard.run(callOf('write', { path: 'src/new.ts' }, mixedAgent), () => {
+    writeFileSync(join(mixedRepo, 'src', 'new.ts'), 'new', 'utf8')
+    return ok('wrote')
+  })
+  assert.equal(allowed.executed, true, '合法 task-2 不被历史 task-legacy 否决')
+  assert.equal(allowed.result.isError, false)
+  assert.equal(readFileSync(join(mixedRepo, 'src', 'new.ts'), 'utf8'), 'new')
+})
+
+test('非法 task id 不抬高水位：enter 边界 watermark=0，task-0/task-01/畸形/超安全整数被忽略', async () => {
+  await withIsolatedGitEnv(async () => {
+    const repo = makeRepo()
+    const agent = agentOf(repo, 'orch-coordinator', 'lead-a')
+    const tasks = [
+      teamTask('x', [], 'completed', 'task-0'),
+      teamTask('x', [], 'completed', 'task-01'),
+      teamTask('x', [], 'completed', 'task--1'),
+      teamTask('x', [], 'completed', `task-${Number.MAX_SAFE_INTEGER + 1}`),
+    ]
+    const g = makeGuard(undefined, true, fakeTeam({ tasks }))
+    const entered = await g.run(callOf('enter_worktree', { name: 'feat/x' }, agent), () => ok('entered', { path: repo }))
+    assert.equal(entered.result.isError, false)
+    assert.deepEqual(stateOf(repo).taskBoundary, boundaryOf('lead-a', 0))
+  })
 })
 
 test('豁免工具与 team_task_* 在无任务、投影缺失时仍放行：控制/只读/worktree/任务板自救不被门禁卡死', async () => {
@@ -285,12 +506,13 @@ test('豁免工具与 team_task_* 在无任务、投影缺失时仍放行：控�
 })
 
 test('非豁免工具由 pre-execute 统一门禁：write/edit/apply_patch/multiedit/Shell/程序/未知工具无任务都拒绝且不落盘', async () => {
+  const repo = makeRepo()
+  seedState(repo)
+  const g = makeGuard(undefined, true, fakeTeam({ tasks: [] }))
+  const target = join(repo, 'docs', 'out.txt')
+  const agent = agentOf(repo, 'orch-executor', 'e-1')
   for (const tool of ['write', 'edit', 'apply_patch', 'multiedit', 'bash', 'pwsh', 'run_code', 'cua_run_code', 'future_unknown_tool']) {
-    const repo = makeRepo()
-    seedState(repo)
-    const g = makeGuard(undefined, true, fakeTeam({ tasks: [] }))
-    const target = join(repo, 'docs', 'out.txt')
-    const r = await g.run(callOf(tool, { path: 'docs/out.txt' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
+    const r = await g.run(callOf(tool, { path: 'docs/out.txt' }, agent), () => {
       mkdirSync(join(repo, 'docs'), { recursive: true })
       writeFileSync(target, tool)
       return ok(`${tool} ran`)
@@ -342,19 +564,8 @@ test('验收者不再按命令正则前置拦截：授权写域内写 Shell 成�
 
 test('advisory 不按路径拦截：持任务时跟踪文件删除也放行，但净变化使旧证据失效且不记写域违规', async () => {
   const repo = makeRepo()
-  const pkg = join(repo, 'pkg')
-  mkdirSync(pkg, { recursive: true })
-  writeFileSync(join(pkg, 'tracked.ts'), 'v1')
-  git(repo, ['add', 'pkg/tracked.ts'])
-  gitCommit(repo, 'add pkg')
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'pkg')] }))
-  const allowed = await g.run(callOf('write', { path: 'pkg/new.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
-    writeFileSync(join(pkg, 'new.ts'), 'new')
-    return ok('wrote')
-  })
-  assert.equal(allowed.result.isError, false)
-  assert.equal(readFileSync(join(pkg, 'new.ts'), 'utf8'), 'new')
   const removed = await g.run(callOf('bash', { command: 'rm README.md' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     rmSync(join(repo, 'README.md'))
     return ok('removed')
@@ -366,31 +577,13 @@ test('advisory 不按路径拦截：持任务时跟踪文件删除也放行，�
   assert.deepEqual(stateOf(repo).violations, [])
 })
 
-test('执行者持有任务时可写任务 write_scopes 之外路径：调用成功，真实改动使旧证据失效且无写域违规', async () => {
-  const repo = makeRepo()
-  seedState(repo)
-  const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
-  const r = await g.run(callOf('write', { path: 'docs/bad.md' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
-    mkdirSync(join(repo, 'docs'), { recursive: true })
-    writeFileSync(join(repo, 'docs', 'bad.md'), 'bad')
-    return ok('wrote bad')
-  })
-  assert.equal(r.executed, true)
-  assert.equal(r.result.isError, false)
-  assert.equal(r.code, undefined)
-  assert.equal(readFileSync(join(repo, 'docs', 'bad.md'), 'utf8'), 'bad')
-  const state = stateOf(repo)
-  assert.equal(state.evidence[0]?.stale, true)
-  assert.deepEqual(state.violations, [])
-})
-
 test('ignored 产物豁免：未跟踪 dist 与已跟踪但匹配 .gitignore 的文件改动都不失败、不使旧证据失效', async () => {
   const repo = makeRepo()
   mkdirSync(join(repo, 'dist'), { recursive: true })
   writeFileSync(join(repo, 'dist', 'tracked.txt'), 'tracked-v1')
   git(repo, ['add', '-f', 'dist/tracked.txt'])
   gitCommit(repo, 'track ignored file')
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
   const r = await g.run(callOf('pwsh', { command: 'build' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     writeFileSync(join(repo, 'dist', 'out.js'), 'bundle')
@@ -439,7 +632,7 @@ test('内容指纹：已脏文件同调用内再次改写被抓（旧证据失�
   git(repo, ['add', 'src/dirty.ts'])
   gitCommit(repo, 'add dirty')
   writeFileSync(join(repo, 'src', 'dirty.ts'), 'dirty-v2')
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
   const same = await g.run(callOf('write', { path: 'src/dirty.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     writeFileSync(join(repo, 'src', 'dirty.ts'), 'dirty-v2')
@@ -468,7 +661,7 @@ test('成功前台验证记录新证据：executor 与 verifier 都按真实 exi
   ] as const
   for (const [preset, tool, command] of cases) {
     const repo = makeRepo()
-    seedState(repo)
+    seedState(repo, { taskBoundary: boundaryOf('a-1') })
     const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('a-1')] }))
     const r = await g.run(callOf(tool, { command }, agentOf(repo, preset, 'a-1')), () =>
       ok('passed', { kind: 'foreground', exitCode: 0, timedOut: false }))
@@ -492,7 +685,7 @@ test('非零退出、超时、后台参数或工具失败都不记录证据、�
   ]
   for (const item of cases) {
     const repo = makeRepo()
-    seedState(repo)
+    seedState(repo, { taskBoundary: boundaryOf('e-1') })
     const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
     const r = await g.run(callOf('bash', item.args, agentOf(repo, 'orch-executor', 'e-1')), item.result)
     assert.equal(r.code, undefined, `${item.label} 不应被门禁或写后守卫拦截`)
@@ -508,7 +701,7 @@ test('非零退出、超时、后台参数或工具失败都不记录证据、�
 test('验证命令产生真实改动时不发布证据，旧证据失效', async () => {
   const repo = makeRepo()
   mkdirSync(join(repo, 'src'), { recursive: true })
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
   const r = await g.run(callOf('bash', { command: 'pnpm test' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     writeFileSync(join(repo, 'src', 'generated.ts'), 'gen')
@@ -524,7 +717,7 @@ test('验证命令产生真实改动时不发布证据，旧证据失效', async
 test('保护分支 main：写域内路径改动也被 protected-branch 判失败', async () => {
   const repo = makeRepo('main')
   mkdirSync(join(repo, 'src'), { recursive: true })
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
   const r = await g.run(callOf('write', { path: 'src/a.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     writeFileSync(join(repo, 'src', 'a.ts'), 'x')
@@ -542,7 +735,7 @@ test('保护分支 main：写域内路径改动也被 protected-branch 判失败
 
 test('保护分支 main：commit --allow-empty 后工作树干净仍判 protected-branch', async () => {
   const repo = makeRepo('main')
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
   const r = await g.run(callOf('bash', { command: 'git commit --allow-empty -m x' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     gitCommit(repo, 'x', ['--allow-empty'])
@@ -562,7 +755,7 @@ test('保护分支 main：commit --allow-empty 后工作树干净仍判 protecte
 test('主分支保护不要求编排开启；protectDefaultBranch=false 时放行写域内改动', async () => {
   const inactiveRepo = makeRepo('main')
   mkdirSync(join(inactiveRepo, 'src'), { recursive: true })
-  seedState(inactiveRepo, { active: false })
+  seedState(inactiveRepo, { active: false, taskBoundary: boundaryOf('e-inactive') })
   const team = fakeTeam({ tasks: [ownTask('e-inactive', 'src'), ownTask('e-off', 'src')] })
   const inactive = await makeGuard(undefined, true, team).run(callOf('write', { path: 'src/a.ts' }, agentOf(inactiveRepo, 'orch-executor', 'e-inactive')), () => {
     writeFileSync(join(inactiveRepo, 'src', 'a.ts'), 'x')
@@ -574,7 +767,7 @@ test('主分支保护不要求编排开启；protectDefaultBranch=false 时放�
 
   const offRepo = makeRepo('main')
   mkdirSync(join(offRepo, 'src'), { recursive: true })
-  seedState(offRepo)
+  seedState(offRepo, { taskBoundary: boundaryOf('e-off') })
   const allowed = await makeGuard(undefined, false, team).run(callOf('write', { path: 'src/a.ts' }, agentOf(offRepo, 'orch-executor', 'e-off')), () => {
     writeFileSync(join(offRepo, 'src', 'a.ts'), 'x')
     return ok('wrote')
@@ -586,7 +779,7 @@ test('主分支保护不要求编排开启；protectDefaultBranch=false 时放�
 test('feature 分支：写域内提交成功但旧证据失效', async () => {
   const repo = makeRepo('feat/x')
   mkdirSync(join(repo, 'src'), { recursive: true })
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
   const r = await g.run(callOf('bash', { command: 'git commit -m wip' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     writeFileSync(join(repo, 'src', 'a.ts'), 'x')
@@ -603,7 +796,7 @@ test('feature 分支：写域内提交成功但旧证据失效', async () => {
 
 test('持有活动任务时 feature 分支空提交成功但旧证据失效，不再产生 readonly-repo-state', async () => {
   const repo = makeRepo('feat/x')
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
   const r = await g.run(callOf('bash', { command: 'git commit --allow-empty -m x' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
     gitCommit(repo, 'x', ['--allow-empty'])
@@ -623,7 +816,7 @@ test('linked worktree：任意路径写入按实际检出根落状态与证据�
   git(main, ['worktree', 'add', '-q', '-b', 'feat/wt', worktree])
   mkdirSync(join(worktree, 'src'), { recursive: true })
   seedState(main)
-  seedState(worktree)
+  seedState(worktree, { taskBoundary: boundaryOf('e-1') })
   const mainBefore = readFileSync(stateFileForRoot(main), 'utf8')
   const workingDirs = new Map<object, string>()
   const g = makeGuard(workingDirs, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
@@ -661,8 +854,8 @@ test('两个 linked worktree 并行：任务、evidence 与 state 各自独立�
   mkdirSync(join(wtA, 'src'), { recursive: true })
   mkdirSync(join(wtB, 'src'), { recursive: true })
   seedState(main)
-  seedState(wtA)
-  seedState(wtB)
+  seedState(wtA, { taskBoundary: boundaryOf('e-a') })
+  seedState(wtB, { taskBoundary: boundaryOf('e-b') })
   const mainBefore = readFileSync(stateFileForRoot(main), 'utf8')
   const workingDirs = new Map<object, string>()
   const g = makeGuard(workingDirs, true, fakeTeam({ tasks: [ownTask('e-a', 'src/a'), ownTask('e-b', 'src/b')] }))
@@ -710,7 +903,7 @@ test('两个 linked worktree 并行：任务、evidence 与 state 各自独立�
 test('后检不可用 fail-closed：before 快照失败时不执行工具体并作废旧证据', async () => {
   const dir = join(tempDir('orch-not-git-'), 'plain')
   mkdirSync(dir, { recursive: true })
-  writeStateAt(stateFileForRoot(dir), { ...defaultState(1), active: true, phase: 'execute', evidence: OLD_EVIDENCE })
+  writeStateAt(stateFileForRoot(dir), { ...defaultState(1), active: true, phase: 'execute', evidence: OLD_EVIDENCE, taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
   const target = join(dir, 'should-not-exist.txt')
   const r = await g.run(callOf('write', { path: 'should-not-exist.txt' }, agentOf(dir, 'orch-executor', 'e-1')), () => {
@@ -727,7 +920,7 @@ test('后检不可用 fail-closed：before 快照失败时不执行工具体并�
 
 test('后检不可用 fail-closed：after 快照失败把已执行调用改成 ORCH_POSTCHECK_UNAVAILABLE，改动不回滚', async () => {
   const repo = makeRepo()
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1')] }))
   const target = join(repo, 'untracked.txt')
   const r = await g.run(callOf('write', { path: 'untracked.txt' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
@@ -747,6 +940,8 @@ test('后检不可用 fail-closed：after 快照失败把已执行调用改成 O
 test('同一检出根串行执行受管调用，不同检出根并行', async () => {
   const repoA = makeRepo()
   const repoB = makeRepo()
+  seedState(repoA, { taskBoundary: boundaryOf('a-1') })
+  seedState(repoB, { taskBoundary: boundaryOf('b-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('a-1'), ownTask('b-1')] }))
   let releaseFirst: () => void = () => {}
   let markEntered: () => void = () => {}
@@ -794,7 +989,7 @@ test('只读白名单豁免：read/glob/grep 在受管角色下直接执行，�
 
 test('只读白名单不取锁：慢写调用占锁时 read/glob/grep 仍立即完成', async () => {
   const repo = makeRepo()
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] }))
   let releaseWrite: () => void = () => {}
   let enteredWrite: () => void = () => {}
@@ -931,7 +1126,7 @@ test('写任务门禁按当前有效 executor：旧 standard 头不能绕过无�
 
 test('证据资格按当前有效 preset：旧 standard 头切到 executor 记新鲜证据，旧 executor 头切到 coordinator 不记', async () => {
   const repo = makeRepo()
-  seedState(repo)
+  seedState(repo, { taskBoundary: boundaryOf('record-e') })
   const presets = new Map<string, unknown>([['record-e', 'orch-executor']])
   const g = makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('record-e')] }), presets)
   await g.run(callOf('bash', { command: 'pnpm test' }, agentOf(repo, 'standard', 'record-e')), () =>

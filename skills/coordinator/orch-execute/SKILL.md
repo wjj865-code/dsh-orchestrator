@@ -1,16 +1,16 @@
 ---
 name: orch-execute
 description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；协调者先用 workspace_active_branches 选 base 并进入唯一 worktree，再派发继承同一 W 的子代理；团队任务板按角色五型任务卡（探索/计划/执行/验收/通用）写原生 subject/description/write_scopes/blocked_by 并按 Team 板动作与 expected_revision CAS 更新状态，派发/非任务板消息用〈任务单〉，回报首字段为可选任务 id、其余字段按对应回报模板，长详细版由执行者落 .dsh-orch/reports/ 后只引用相对路径。
-whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，或者一批任务在并发运行中需要协调波次推进、追问纠偏与状态更新时。
+whenToUse: 「先计划」档批准后任务图已经就绪、准备按波次派发子代理，或一批任务在并发运行中需要协调波次推进、并发写域、续派与状态更新时；直接做档不加载本技能（判据与契约见协调者常驻四档表）。
 ---
 
 # orch-execute：续派优先、依赖定串并、协调者先进入一次、回报只给决策
 
 目标：用最少的子代理安全推进任务图：能续派就不新建，有依赖就串行，只有互不依赖且写域不重叠的任务才并行；协调者在派发任何写任务前用 `workspace_active_branches` 选好 base、调用官方 `enter_worktree` 进入唯一 worktree W 并开启编排；同一任务图的子代理继承 W，常规无需再 enter/exit（executor 仍保留官方 worktree 工具，兼容直派自行切换）；派发时写清〈任务单〉与回报模板、验收要求，收回来的报告只留对应模板的短字段结论与必要证据。
 
-确认只有一份交付且没有任务图的小改（单点、可回退、验收清楚）：跳过波次视图，直接按下面「派发 Prompt：任务单 + 回报模板」派一个 `orch-executor`，不要为它补建任务图。
+本技能只用于「先计划」档批准后的任务图波次派发、并发与续派；直接做档不加载本技能（判据与契约见协调者常驻四档表），由协调者直接 enter_worktree 后派一个 `orch-executor`。
 
-## 首次派发前（含跳过规划的小改）
+## 首次派发前
 
 先区分可分别验收的结果，再选代理。多份交付分别明确证据、依赖和写域，按下文分波，协调者汇总；不要把整段需求原样转派。例如核对接口与文档时，源码字段与文档声明可各自取证、互不等待，最后由协调者比对。单点修改和配套测试不强拆；只要方案不派实施，用户指定单代理时不额外新建。
 
@@ -36,12 +36,7 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（挂载层默认只读；保留平台 Shell，写入不被写任务门禁或路径后检拦截，但真实改动使证据失效，受保护分支改动仍会判失败且不回滚）。
    - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + 官方 worktree 工具；常规继承协调者的 worktree，无需再 enter/exit；直派任务可用自己的工具自行切换）。
    - 需要独立复核或高风险验收时：`agent_preset: 'orch-verifier'`（挂载层默认只读，只读文件与跑只读验证命令；保留平台 Shell，写任务门禁不检查只读角色，真实改动使证据失效，受保护分支改动仍会判失败且不回滚，详见 `orch-verify`）。
-   - **按任务难度选择子代理模型（仅未配置静态路由时）**：`presetModels` 已为某角色配置完整静态路由时该角色优先，必须按运行时「预设模型路由」给出的 `provider`/`model`（该行列出了 `reasoning_effort` 的同时传）派发，不参与自动选型；`orch-assistant` 与 `orch-coordinator` 始终跟随部署默认。仅为未配置静态路由的受管角色/子任务，在每次新建 `subagent` 前由协调者（自身保持默认模型）自评难度并选型；`send_message` 续派沿用既有会话模型，不重新选型。
-     - **三档映射与缺档**：简单任务→便宜模型 + 低思考强度；中等任务→均衡模型 + 中思考强度；复杂任务→强模型 + 高思考强度。只用 `list_subagent_models` 实时返回的 provider、model 与 effort 标识，不硬编码模型名或思考强度值，不臆造价格、能力或额度；目录信息不足以判断成本/能力或档位时按不确定处理，继承默认。目标思考强度不在该模型的返回枚举中时，选其最接近的相邻档（可参考返回的 `default` 标注）；无合适档或不确定时省略 `reasoning_effort`，仅传已选定的 `provider`/`model` 继承该模型默认思考强度；连整条路由也不确定时省略三个参数继承默认。
-     - **候选范围**：候选集是 `list_subagent_models` 实时返回的所有已授权 provider，不限定某一家（当前实机示例含 `deepseek-account` 与 `magpie`，以实时返回为准，不要预设只选 `deepseek-account`）；`magpie` 的 routing group（如 `magpie/auto/...`）同样可选。
-     - **发现顺序与传参格式**：先 `list_subagent_models` 不带参数查看已授权 provider；再仅传 `provider` 查询该提供商的模型列表；最后传 `provider` + 实际 `model` 查询该模型的可用思考强度。模型列表用 `<provider>/<modelId>` 展示，如当前实机示例 `magpie` 返回 `magpie/auto/minimax-m4`、`magpie/auto/deepseek-v4.1-flash`、`magpie/auto/gemini-4-neon`，`deepseek-account` 返回 `deepseek-account/deepseek-flash`（仅为当前实时示例，不硬编码，以实时返回为准）。展示串不是 `subagent.model` 入参：传给 `subagent` 时 `provider` 填裸 provider 名（如 `magpie`），`model` 只填去掉 `<provider>/` 前缀后的 `modelId`（如 `magpie/auto/minimax-m4` → `provider: "magpie"`、`model: "auto/minimax-m4"`；`deepseek-account/deepseek-flash` → `provider: "deepseek-account"`、`model: "deepseek-flash"`）；若把展示串整段塞进 `model`，宿主会拼成 `magpie/magpie/auto/minimax-m4` 这类双前缀并被 `MODEL_ROUTE_NOT_ALLOWED` 拒绝。查询 effort 时同样用 `provider` + 裸 `modelId`；`reasoning_effort` 只取该次查询实际返回的枚举（当前实机示例：`auto/minimax-m4` 为 `low/medium/high/xhigh/max`，`auto/deepseek-v4.1-flash` 为 `low/high/max`，`auto/gemini-4-neon` 为 `low/medium/high/xhigh`，`deepseek-flash` 为 `off/low/high(default)/max`；仅为当前示例，不硬编码）。只从当前返回且适合该档位的候选中选；`provider` 与 `model` 必须成对，`reasoning_effort` 可选且依赖前两者。查不到、没有合适候选或不确定时，省略 `provider`、`model`、`reasoning_effort`，继承默认。
-     - **拒绝与回退**：动态自选路由被宿主拒绝（如 `MODEL_ROUTE_NOT_ALLOWED`、未授权或不可用）时，按错误信息从 `list_subagent_models` 当前允许的候选里改选可用路由，或省略三个参数回退继承默认后再试，不卡死、不反复盲试同一被拒路由。若仍失败或子代理未按所选模型启动，必须如实报告限制与实际选择，不得谎称已按指定模型成功。静态已配置角色仍须使用给定值；其被拒时如实报告，不擅自改选。
-     - **理由记录**：每次难度选型用一句话简短记录档位、选择与原因（如「中等任务：均衡模型，列表直选」或「列表无合适候选，继承默认」），可写在任务单、回报或交付汇报；不另建配置文件，也不记录或学习模型速度、质量、稳定性、成本表现。
+   - **模型路由**：`presetModels` 已为某角色配置完整静态路由时该角色优先，必须按运行时「预设模型路由」给出的 `provider`/`model`（该行列出了 `reasoning_effort` 的同时传）派发；`orch-assistant` 与 `orch-coordinator` 始终跟随部署默认。未配置静态路由的受管角色在新建 `subagent` 前按需加载 `orch-model-routing` 技能自评难度选型；`send_message` 续派沿用既有会话模型，不重新选型。
    - **每次新建角色子代理都必须在 `subagent` 顶层参数显式传 `agent_preset`**：探索 `orch-explorer`、计划 `orch-planner`、执行 `orch-executor`、验收 `orch-verifier`；不得只靠 `name` / `description` / `prompt` 或默认值。
    - 优先逐个直接调用，不要把子代理塞进可能丢可选字段的包装或并行调用；若并行，逐个确认每次调用都带正确的 `agent_preset`。
    - 派发后、授权写文件前核对子代理实际 preset 或工具面（可让其用 `orch_mode status` 自报），不能凭工具返回名称或通知标题判定；若已错派为只读，立即停止，`send_message` 不能改角色，须换新名称新建并显式传正确 `agent_preset`。
@@ -50,7 +45,7 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 3. **默认流程：协调者先进入一次；同一任务图共享 W**
    - 默认流程由协调者先进入：先用 `workspace_active_branches` 选 base（唯一候选可直接采用；多候选或不确定先问用户，用户指定优先，不猜；0 候选可基于当前 HEAD 或先问），再调用 `enter_worktree({ name, from })`（name 为 `<type>/<slug>`，同时是分支名和目录；复用已有同名 worktree 省略 from、只传 name；0.2.x 为 `create_worktree`）进入唯一 worktree W；协调者已在 linked worktree 时不得再次 enter/create。进入并核实路径/分支后，确认公开 `agentTeam` 投影可用、Team enabled 且本 Team 无遗留 `in_progress` 任务，再 `orch_mode({action:"start"})` 开启编排（`scope` 已删除，不再登记写域）；投影不可用、未启用或有遗留 in_progress 时 start 拒绝且不激活。orch_mode 写动作只能在 linked worktree 根执行；主仓/普通目录会被拒，`status` 只读可用，`cancel` 可从任意目录清理旧状态。
    - 子代理继承 W：协调者进入后 spawn 的子代理（explorer/planner/executor/verifier）工作目录默认都是同一 W；常规任务图不在任务消息里要求它们 enter/exit，executor 仍保留官方 worktree 工具（兼容助理直派自行进入或切换），只是默认流程无需再进一次。插件状态与证据相对 W 根；官方任务按 Lead root 存放在其会话日志，不在 `state.json`。超长报告：explorer/planner/verifier 用专用 `orch_write_report`（仅三者可见；slug 不含本角色前缀，自动生成 `<role>-<slug>.md`）写当前 W 根的 `.dsh-orch/reports/`，executor 用常规写文件工具写 `executor-*.md`，均不进源码树。
-   - 并发规则：同一任务图内互不依赖且写域不重叠的子代理可并行，重叠或依赖串行（优先 `send_message` 续派原执行者）；`write_scopes` 仅 advisory，插件不按路径拒绝或加锁，并发范围与互斥由协调者和执行者自律。不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用同一 W 先等前一个任务结束续派。各 W 的 evidence/violations/state 独立，官方任务板按各自 Lead root 独立，失败不影响其它 W。
+   - 并发规则：同一任务图内互不依赖且写域不重叠的子代理可并行，重叠或依赖串行（优先 `send_message` 续派原执行者）；同一 worktree 内并发的执行者会互相作废证据，写任务在同一 worktree 串行，确需并行写时用不同 worktree；`write_scopes` 仅 advisory，插件不按路径拒绝或加锁，并发范围与互斥由协调者和执行者自律。不同独立顶层写任务各有唯一 name/W，同一 W 不被两个独立协调者并发占用；复用同一 W 先等前一个任务结束续派。各 W 的 evidence/violations/state 独立，官方任务板按各自 Lead root 独立，失败不影响其它 W。
    - 主分支保护与写后证据守卫始终对受管子代理生效（除非显式关闭 `protectDefaultBranch`）；漏进 main/master 改文件会 `ORCH_WRITE_VIOLATION` 且不回滚。只读角色保留平台 Shell，其写入不被写任务门禁或路径后检拦截，是明确残余面。全局 ignore 由插件在 enter/start 前幂等补齐 `.agents/` 与 `.dsh-orch/`（不写 git 配置键）；ensure 失败时进入/start 会被拒，不静默退回本地 `.gitignore`。
    - **失败处理**：官方 worktree 工具报错（同名已存在、分支已存在但 worktree 不在等）时由模型换唯一 name 或回报，不自动清理半成品；实际分支/路径与预期不符时停下报告。执行者回报必须是实际结果：分支名、worktree 路径、改动文件列表、实测命令输出。
 
@@ -58,7 +53,7 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
    - `subagent` 的 `description` 是必填项：写 3–5 个词的派发标题（如 `修复导出重复`），与 `prompt` 分开。
    - **派发消息/非任务板下发用〈任务单〉模板**：字段顺序 任务（可选 task id，无任务板关联整项省略）/ 目标 / 范围 / 验收 / 边界（一行一项或行内均可）；派发消息正文尽量≤200字，命令/路径/退出码/短证据按原样保留，证据需要可略超。
    - **团队任务板 `team_task_create` 用原生字段 + 角色任务卡，不再把 description 固定成任务单**：官方 `team_task_*` schema 不改、宿主无自定义字段。五张任务卡（`src/communication.ts` 的 `TEAM_TASK_CARDS`/`renderTaskCard` 纯渲染，不解析不校验）：`explore` 探索任务→探索回报（问题/范围/证据要求/边界，边界可省，writeScopes `none`）；`plan` 计划任务→计划摘要（决策/约束/交付/边界，边界可省，`none`）；`execute` 执行任务→执行回报（目标/交付/验收/边界，边界可省，`scoped`）；`verify` 验收任务→验收回报（复核对象/通过标准/复现要求/边界，边界可省，`none`）；`general` 通用任务→通用回报（目标/范围/验收/边界，边界可省，`optional`）。**description** 为对应任务卡纯渲染：首行 `【<中文任务卡名>｜回报：<回报模板中文名>（<report id>）】`，随后按 fields 顺序 `字段：值`，空/缺省可选边界整项省略、未知 key 忽略；持久说明可保留必要验收/边界细节但精炼，卡片首行声明默认回报模板，任务显式其他模板仍以显式优先。
-   - **原生字段职责（Team 板维护）**：`id` 由板生成，回报首字段 `任务：<id>` 关联；`subject` 写动作开头短标题，不写状态/owner/回报正文；`description` 用任务卡纯渲染；`write_scopes` 是官方任务范围声明，仅 advisory 非锁，不再是插件授权来源——explore/plan/verify 建议 `[]`，execute/general 按任务填写；`blocked_by` 只放原生前置 task id，不重复进 description；`status`/`owner`/`ready`/`revision`/`writeScopeWarnings` 由 Team 板维护，不写进 subject/description，用 `claim`/`release`/`complete`/`edit`/`set_dependencies`/`reassign`/`delete` 等动作与 `expected_revision` CAS 更新。正式流程是 Lead `team_task_create` → `reassign` 给具名执行者成为其 `in_progress` 任务（或先 `edit`），执行者也可自建/claim；插件不再拒绝非 Lead 的 `claim` 或携带 `write_scopes` 的 edit。写任务门禁在 `tools/pre-execute` 只要求执行者本人有 `in_progress` 官方任务，不要求 active/enabled，不按路径拦截，空/畸形 `write_scopes` 也合格；投影缺失/抛错/`failure`/`tasks` 非数组 fail-closed；任务 `complete`/`release`/改派/删除后下一次非豁免写调用即被拒且不执行。`write_scopes` 的官方 overlap warning 仅作提示，pending-pending、completed、大小写不同或路径别名等盲区不保证告警；插件不复制 warnings，也不能把无 warning 当授权。
+   - **原生字段职责（Team 板维护）**：`id` 由板生成，回报首字段 `任务：<id>` 关联；`subject` 写动作开头短标题，不写状态/owner/回报正文；`description` 用任务卡纯渲染；`write_scopes` 是官方任务范围声明，仅 advisory 非锁，不再是插件授权来源——explore/plan/verify 建议 `[]`，execute/general 按任务填写；`blocked_by` 只放原生前置 task id，不重复进 description；`status`/`owner`/`ready`/`revision`/`writeScopeWarnings` 由 Team 板维护，不写进 subject/description，用 `claim`/`release`/`complete`/`edit`/`set_dependencies`/`reassign`/`delete` 等动作与 `expected_revision` CAS 更新。正式流程是 Lead `team_task_create` → `reassign` 给具名执行者成为其 `in_progress` 任务（或先 `edit`），执行者也可自建/claim；插件不再拒绝非 Lead 的 `claim` 或携带 `write_scopes` 的 edit。写任务门禁在 `tools/pre-execute` 要求本人 `in_progress`、任务 id 高于当前边界水位且 Team root 与边界一致；缺边界/Team root 不一致由当前执行者所属 Team 协调者用自身 root `orch_mode start/cancel` 重建（旧边界 Team 无效；被占先结束占用 Team），不要求 active/enabled，不按路径拦截，空/畸形 `write_scopes` 也合格；投影缺失/抛错/`failure`/`tasks` 非数组 fail-closed；任务 `complete`/`release`/改派/删除后下一次非豁免写调用即被拒且不执行。`write_scopes` 的官方 overlap warning 仅作提示，pending-pending、completed、大小写不同或路径别名等盲区不保证告警；插件不复制 warnings，也不能把无 warning 当授权。
    - **目标**：要达成的一句话可观测结果。
    - **范围**：任务范围/交付物与 advisory `write_scopes`（相对 W 根）；插件不按路径拦截，执行者应自律不越界、不顺手改无关文件；只读写「只读」。
    - **验收**：什么算通过 + 完成前必须实际运行的验收命令与需要回报的输出摘要。
@@ -86,11 +81,11 @@ whenToUse: 任务图已经就绪、准备派发子代理查代码或改代码，
 
 - **每次回报后的动作**：收到任何子代理回报或用户消息后，必须落到三类动作之一：推进（`send_message` 续派或派下一波）、提问（`ask_user_question`，仅四类堵塞项与待拍板项）、结束（确实没有活跃任务和可推进动作）。禁止只输出一段汇报文字就停住，也不要轮询或空等。
 - **用户追加需求**：先评估影响面（哪些任务、写域、证据、已交付结论会变），再决定：补细节直接转原代理；动范围或验收先确认；不可逆或推翻已交付结论先拍板。顺序不能换成先通知子代理。
-- **写域变化**：不再向 `orch_mode` 登记。`write_scopes` 仅 advisory，可由 Lead 或执行者通过官方 `team_task_update` 的 `edit` 更新任务范围，并在完成后核对归属与 revision；插件不会因范围编辑放行或拒绝写工具，门禁只看任务是否为本人 `in_progress`。任务 `complete`/`release`/改派/删除后下一次非豁免写调用即被拒；执行者可自行 `claim`/edit，范围自律由任务单约束。
+- **写域变化**：不再向 `orch_mode` 登记。`write_scopes` 仅 advisory，可由 Lead 或执行者通过官方 `team_task_update` 的 `edit` 更新任务范围，并在完成后核对归属与 revision；插件不会因范围编辑放行或拒绝写工具，门禁按本人 `in_progress`、任务 id 高于边界水位且同 Team root 判定。任务 `complete`/`release`/改派/删除后下一次非豁免写调用即被拒；执行者可自行 `claim`/edit，范围自律由任务单约束。
 - **开工后不 grill**：只在验收不可达、需要新授权、子代理卡住、事实查不到四类堵塞项或待拍板项上问用户；同一问题只问一次；用户没问进度就不主动汇报过程。
 - **派发后结束回合**：`subagent` 调用会立即返回「started」，子代理完成时 DSH 自动投递 settlement 消息——父会话空闲时该消息开启新回合，忙碌时在下一步送达。当前波次派完后若只剩等结果，直接结束回合让完成消息接力，不要轮询。
 - **不主动阻塞**：协调者工具面已禁用 `wait_agent`，用户随时可以输入新消息。需要查看全局活跃子代理时用 `list_agents`；确需在同一回合收齐结果时，结束回合让完成消息接力，不要把等待塞回工具调用。
 - **追问与纠偏**：子代理汇报缺字段或证据、跑偏或需要补充测试时，优先用 `send_message` 在原会话按对应回报模板续派补齐；明确走错方向且无法挽回时，用 `interrupt_agent` 及时止损。
-- **同步任务板**：建卡用 `team_task_create`（subject/description/write_scopes/blocked_by），写任务由 Lead 用 `team_task_update` 的 `reassign` 给具名执行者，或由执行者自建/claim 获得本人 `in_progress` 任务；`team_task_*` 始终豁免写任务门禁。状态、完成/释放/改派/依赖用官方动作与 `expected_revision` CAS 维护，不把 status/owner/revision 写进 subject/description；每次派发/完成/失败后同步任务板，任务完成/释放/改派后下一次非豁免写调用被拒，新波次重新 create/claim/reassign 获得 `in_progress` 任务。
+- **同步任务板**：建卡用 `team_task_create`（subject/description/write_scopes/blocked_by），写任务由 Lead 用 `team_task_update` 的 `reassign` 给具名执行者，或由执行者自建/claim 获得本人 `in_progress` 任务；`team_task_*` 始终豁免写任务门禁。状态、完成/释放/改派/依赖用官方动作与 `expected_revision` CAS 维护，不把 status/owner/revision 写进 subject/description；每次派发/完成/失败后同步任务板，任务完成/释放/改派后下一次非豁免写调用被拒，新波次在当前边界后重新 create/claim/reassign 获得高于水位的新 `in_progress` 任务。
 - **严防主会话 `read-only` 沙箱误伤**：若 `orch-executor` 回报 `sandbox: file access denied under read-only mode`，说明当前会话被切到了只读权限预设，请立刻提示用户将主会话切回 `workspace-write`（协调者自身只读由预设不挂写工具保证）。
 - **沙箱拒绝不是代码失败**：执行者或验收者回报 `EPERM`、`Access is denied`、命名管道等拒绝时，不要重试或改代码绕过；用 `ask_user_question` 让用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，再复验。

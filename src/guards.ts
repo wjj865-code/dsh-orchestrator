@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PostToolDecision, ToolDispatchExecution, ToolErrorInfo, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { effectivePresetOf } from './agents.ts'
 import type { Context } from './context.ts'
@@ -14,8 +15,8 @@ import {
   evidenceFileForRoot, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
   violationsFileForRoot,
 } from './state.ts'
-import type { Evidence, OrchState, Violation } from './state.ts'
-import { invoke, writableTaskOf } from './team.ts'
+import type { Evidence, OrchState, TaskBoundary, Violation } from './state.ts'
+import { advanceTaskBoundary, invoke, teamProjectionOf, writableTaskOf } from './team.ts'
 
 export const COORDINATOR_PRESET = 'orch-coordinator'
 export const EXECUTOR_PRESET = 'orch-executor'
@@ -47,6 +48,8 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read', 'glob', 'grep'])
 const WRITABLE_PRESETS: ReadonlySet<string> = new Set([EXECUTOR_PRESET])
 const hasWriteCapability = (preset: string | undefined): preset is string =>
   preset !== undefined && WRITABLE_PRESETS.has(preset)
+/** 需要任务边界水位的编排角色：协调者进入 worktree 建边界，执行者进入/切换 worktree 也建边界；其他角色不落盘。 */
+const ENTRY_BOUNDARY_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET])
 
 /** 无合格写任务时仍放行的非写控制工具（精确名；team_task_* 另按前缀放行），其余一律 fail-closed。 */
 const TASK_GATE_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
@@ -327,8 +330,46 @@ const startOf = (origin: CallOrigin, options: WriteGuardOptions): CallStart => (
   ...origin, active: readStateAt(origin.statePath).active, protectionOn: options.protectDefaultBranch?.() ?? true,
 })
 
-const taskGateReasonOf = (detail: string): string =>
-  `【编排写任务门禁】本次写工具已拒绝且未执行：${detail}。请先通过官方 team_task_create / team_task_update 自建、claim 或 reassign 获得本人名下 in_progress 任务后再重试；write_scopes 仅作官方 advisory，不限制写入路径，插件不按路径拦截。`
+const taskGateReasonOf = (failure: { readonly reason: string; readonly hint: string }): string =>
+  `【编排写任务门禁】本次写工具已拒绝且未执行：${failure.reason}。${failure.hint} write_scopes 仅作官方 advisory，不限制写入路径，插件不按路径拦截。`
+
+const boundaryAt = (ctx: Context, agent: GuardAgent | undefined, warn: (message: string) => void): TaskBoundary | undefined => {
+  try {
+    const cwd = workingDirectoryOf(ctx, agent as Agent | undefined) ?? cwdOf(agent)
+    return readStateAt(stateFileForRoot(findStateRoot(cwd))).taskBoundary
+  } catch (error) {
+    warn(`读取任务边界失败：${describeError(error)}`)
+    return undefined
+  }
+}
+
+/**
+ * enter/create 成功后仅由需要边界的编排角色在目标检出根记下本 Team 根的任务水位；目标根取工具返回 path，
+ * 回退当前 worktree 根。同 Team 水位单调不减；目标已有其他 Team 根的 active 编排边界时不覆盖。
+ */
+const recordEntryBoundary = (ctx: Context, exec: GuardExecution, result: ToolExecutionResult, preset: string | undefined, warn: (message: string) => void): void => {
+  if (preset === undefined || !ENTRY_BOUNDARY_PRESETS.has(preset)) return
+  try {
+    const value = result.value
+    const returned = value !== null && typeof value === 'object' && !Array.isArray(value) ? Reflect.get(value, 'path') : undefined
+    const target = typeof returned === 'string' && returned !== '' ? returned : workingDirectoryOf(ctx, exec.agent as Agent | undefined) ?? cwdOf(exec.agent)
+    const projection = teamProjectionOf(ctx, exec.agent)
+    const rootId = projection.ok ? projection.rootSessionId : undefined
+    const tasks = projection.ok ? projection.tasks : undefined
+    if (rootId === undefined || tasks === undefined) return
+    const path = stateFileForRoot(findStateRoot(target)), current = readStateAt(path)
+    if (current.active && current.taskBoundary !== undefined && current.taskBoundary.teamRoot !== rootId) {
+      warn('目标检出根已被其他 Team 根的 active 编排占用，未覆盖任务边界；请先让占用 Team 结束（complete/cancel）后再建立本 Team 边界，不能用 enter/create 覆盖 active 他 Team 边界')
+      return
+    }
+    updateStateAt(path, state => {
+      if (state.active && state.taskBoundary !== undefined && state.taskBoundary.teamRoot !== rootId) return state
+      return { ...state, taskBoundary: advanceTaskBoundary(state.taskBoundary, rootId, tasks) }
+    })
+  } catch (error) {
+    warn(`记录任务边界失败：${describeError(error)}`)
+  }
+}
 
 /** worktree 导航策略：协调者只进一次、活动编排期间不得退出；任何角色 enter/create 前先确保全局 ignore。 */
 const worktreeNavigationOf = async (ctx: Context, exec: ToolDispatchExecution, preset: string | undefined): Promise<ToolExecutionResult | undefined> => {
@@ -425,9 +466,9 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
   ctx.on('tools/pre-execute', async (exec, next) => {
     const preset = presetOf(ctx, exec.agent)
     if (!hasWriteCapability(preset) || taskGateExempt(exec.name)) return await next()
-    const gate = writableTaskOf(ctx, exec.agent)
+    const gate = writableTaskOf(ctx, exec.agent, boundaryAt(ctx, exec.agent, warn))
     if (gate.ok) return await next()
-    return { kind: 'deny', reason: taskGateReasonOf(gate.reason), info: TASK_REQUIRED_INFO }
+    return { kind: 'deny', reason: taskGateReasonOf(gate), info: TASK_REQUIRED_INFO }
   })
 
   ctx.on('tools/execute', async (exec, next) => {
@@ -440,10 +481,11 @@ export function createWriteGuard(ctx: Context, options: WriteGuardOptions = {}):
     }
     const navigation = await worktreeNavigationOf(ctx, exec, preset)
     if (navigation !== undefined) return navigation
-    if (exec.parent !== undefined) return await next()
-    if (!isManagedPreset(preset)) return await next()
-    if (READ_ONLY_TOOLS.has(exec.name)) return await next()
-    return await handleRoot(exec, next, preset)
+    const result = exec.parent !== undefined || !isManagedPreset(preset) || READ_ONLY_TOOLS.has(exec.name)
+      ? await next()
+      : await handleRoot(exec, next, preset)
+    if (WORKTREE_ENTER_TOOLS.has(exec.name) && exec.parent === undefined && !result.isError) recordEntryBoundary(ctx, exec, result, preset, warn)
+    return result
   })
 
   ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {

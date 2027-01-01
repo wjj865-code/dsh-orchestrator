@@ -24,6 +24,12 @@ const violationSchema = z.object({
 })
 export type Violation = z.infer<typeof violationSchema>
 
+const taskBoundarySchema = z.object({
+  teamRoot: z.string().min(1),
+  watermark: z.number().int().nonnegative(),
+})
+export type TaskBoundary = z.infer<typeof taskBoundarySchema>
+
 const stateSchema = z.object({
   version: z.literal(1),
   active: z.boolean(),
@@ -31,6 +37,7 @@ const stateSchema = z.object({
   requireWorktreeOnParallel: z.boolean(),
   evidence: z.array(evidenceSchema),
   violations: z.array(violationSchema).default([]),
+  taskBoundary: taskBoundarySchema.optional(),
   lastWriteAt: z.number().int().nonnegative().optional(),
   lastSubagentEndAt: z.number().int().nonnegative().optional(),
   updatedAt: z.number().int().nonnegative(),

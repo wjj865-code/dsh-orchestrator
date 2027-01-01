@@ -198,6 +198,7 @@
       "coordinator/grill-me",
       "coordinator/orch-execute",
       "coordinator/orch-memory",
+      "coordinator/orch-model-routing",
       "coordinator/orch-plan",
       "coordinator/orch-verify",
       "planner/plan-protocol",

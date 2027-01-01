@@ -84,7 +84,7 @@ node scripts/check-metrics.ts --update
 - `cordis.patch.yml` 的 group 只增不减地复用官方插件；新增共享服务时不要加 `isolate`。
 - 新增预设行要同步 `preset-tools` 的 `deny` 与 `scripts/check-contracts.ts` 的工具提及清单。
 - 状态 schema 变更必须兼容旧文件：新字段给默认值，不能直接让旧 `state.json` 解析失败。
-- 写任务门禁与写后守卫：`tools/pre-execute` 对当前有效 executor 的非豁免工具通过 `subagents.rootOf` → `root.session` → `sessionProjections.getProjections(root.session, ['agentTeam'])` 读取公开投影，只要求本人有 `in_progress` 官方任务（`write_scopes` 不参与、不查路径、不要求 active/enabled，投影异常 fail-closed，`team_task_*`/控制/只读工具豁免）。`tools/execute` 依次为程序工具守卫/worktree 导航策略/ensure → 现有 parent/preset 直通 → `read`/`glob`/`grep` 只读白名单直接 `next()` → 其余受管工具 `handleRoot` 取前后快照，按检出根串行，并通过 `tools/post-execute` 的 `block` 把结果改成失败；违规条目只记录 `protected-branch`。除现有 `workingDirectory` 投影读取、按检出根串行锁、导航状态读取与 `receipts` 回执外，不要新增网络或额外宿主服务调用。`.dsh-orch` 无条件豁免，其它忽略文件按用户 Git ignore 口径豁免；状态/证据按当前检出根隔离，不折回主仓。
+- 写任务门禁与写后守卫：`tools/pre-execute` 对当前有效 executor 的非豁免工具通过 `subagents.rootOf` → `root.session` → `sessionProjections.getProjections(root.session, ['agentTeam'])` 读取公开投影，要求本人有 `in_progress` 官方任务且数字 task id 高于当前检出根任务水位、边界 Team 根一致（`write_scopes` 不参与、不查路径、不要求 active/enabled，缺边界/旧任务/Team 根不一致 fail-closed，由当前执行者所属 Team 的协调者用自身当前 Team root 调 orch_mode start/cancel 重建边界（旧边界 Team 重建无效；目标被他 Team active 占用先结束占用 Team），投影异常 fail-closed，`team_task_*`/控制/只读工具豁免）。`tools/execute` 依次为程序工具守卫/worktree 导航策略/ensure → 现有 parent/preset 直通 → `read`/`glob`/`grep` 只读白名单直接 `next()` → 其余受管工具 `handleRoot` 取前后快照，按检出根串行，并通过 `tools/post-execute` 的 `block` 把结果改成失败；违规条目只记录 `protected-branch`。除现有 `workingDirectory` 投影读取、按检出根串行锁、导航状态读取与 `receipts` 回执外，不要新增网络或额外宿主服务调用。`.dsh-orch` 无条件豁免，其它忽略文件按用户 Git ignore 口径豁免；状态/证据按当前检出根隔离，不折回主仓。
 - 改了文档里的 `.js` / `.mjs` 路径后跑 `check:docrefs`（不校验 `.ts` 路径与符号；源码符号引用靠人工与类型检查同步）。
 
 ## 发版
