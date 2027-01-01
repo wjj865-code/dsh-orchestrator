@@ -425,6 +425,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       if (orchState === undefined || !orchState.active) continue
 
       const sourceEvents = await readSessionEvents(ctx, binding.sourceSessionId)
+      if (cur.cancelled || stopped || !enabled()) return
       if (sourceEvents === undefined) {
         warnOnce(`source:${binding.sourceSessionId}`, `orchestrator sentinel: 暂时读不到来源会话 ${binding.sourceSessionId} 的原始日志，本轮跳过`)
         continue
@@ -438,6 +439,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       if (!wasExisting) { store.targets[targetId] = target; dirty = true }
 
       const targetEvents = await readSessionEvents(ctx, targetId)
+      if (cur.cancelled || stopped || !enabled()) return
       if (targetEvents === undefined) {
         warnOnce(`target:${targetId}`, `orchestrator sentinel: 暂时读不到目标会话 ${targetId} 的原始日志，本轮跳过`)
         continue
@@ -549,7 +551,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
 
       // 结果回来后重新核实：目标仍精确在线、仍是协调者、绑定未换、源目标版本未改、active 仍为 true。
       const revalidated = await (async (): Promise<{ ok: true; agent: AgentLike } | { ok: false; reason: string }> => {
-        if (stopped || !enabled()) return { ok: false, reason: 'disabled' }
+        if (cur.cancelled || stopped || !enabled()) return { ok: false, reason: 'disabled' }
         const live = agentById(agentRegistry, targetId)
         if (live === undefined || live === null || followupOf(live) === undefined) return { ok: false, reason: 'target-gone' }
         if (effectivePresetOf(ctx, live) !== COORDINATOR_PRESET) return { ok: false, reason: 'preset-changed' }
@@ -558,6 +560,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
           return { ok: false, reason: 'binding-changed' }
         }
         const sourceNow = await readSessionEvents(ctx, binding.sourceSessionId)
+        if (cur.cancelled || stopped || !enabled()) return { ok: false, reason: 'disabled' }
         if (sourceNow === undefined) return { ok: false, reason: 'source-unreadable' }
         const revisionNow = goalRevisionOf(binding.bindingId, humanSourceEvents(sourceNow).map(item => item.seq))
         if (revisionNow !== goalRevision) return { ok: false, reason: 'goal-revised' }
