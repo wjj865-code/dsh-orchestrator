@@ -1,6 +1,7 @@
 // 设置页「预设模型」：七预设展示，五预设可编辑（提供商/模型/思考强度），assistant/coordinator 如实锁定。
 // 复用 orchestrator 根行的 ConfigForm：读取快照、草稿校验、经 mutate 以 set/unset 保存；模型目录仅作建议，失败仍可手填。
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type { ChangeEvent } from 'react'
 import type { ConfigForm } from '../types.ts'
 import { isConflict, messageOf } from './model.ts'
 import {
@@ -8,13 +9,18 @@ import {
   PRESET_MODELS,
   PRESET_MODEL_IDS,
   UNSUPPORTED_PRESET_TEXT,
+  catalogEfforts,
   catalogNotice,
   catalogNoticeFailed,
   catalogSuggestions,
+  effortLabel,
+  modelLabel,
   parsePresetDraft,
   presetFieldError,
+  providerLabel,
   readPresetModels,
   savePresetOps,
+  selectPresetValue,
 } from './preset-models.ts'
 import type {
   CatalogState,
@@ -34,6 +40,7 @@ export interface PresetModelsFormProps {
 
 const LOADING_CATALOG: CatalogState = { status: 'loading', groups: [], failures: [] }
 const EMPTY_FIELDS: PresetModelFields = { provider: '', model: '', reasoningEffort: '' }
+const MANUAL_VALUE = '__manual__'
 
 const blankDraft = (): PresetModelDraft => {
   const draft = {} as Record<PresetModelId, PresetModelFields>
@@ -48,11 +55,13 @@ interface PresetRowProps {
   readonly disabled: boolean
   readonly errors: PresetFieldErrors
   readonly onUpdate: (field: PresetField, value: string) => void
+  readonly onSelect: (field: PresetField, value: string) => void
   readonly onInherit: () => void
 }
 
-function PresetRow({ preset, fields, catalog, disabled, errors, onUpdate, onInherit }: PresetRowProps) {
+function PresetRow({ preset, fields, catalog, disabled, errors, onUpdate, onSelect, onInherit }: PresetRowProps) {
   const id = `orch-preset-${preset.id}`
+  const [manual, setManual] = useState<Partial<Record<PresetField, boolean>>>({})
   const label = (
     <span className="orch-settings-label">
       {preset.label}
@@ -83,6 +92,51 @@ function PresetRow({ preset, fields, catalog, disabled, errors, onUpdate, onInhe
   const effortId = `${id}-reasoningEffort`
   const modelOptions = catalogSuggestions(catalog, 'model', { provider: fields.provider })
   const effortOptions = catalogSuggestions(catalog, 'reasoningEffort', { provider: fields.provider, model: fields.model })
+  const catalogReady = catalog.status === 'ready'
+  const providerValue = fields.provider.trim()
+  const modelValue = fields.model.trim()
+  const effortValue = fields.reasoningEffort.trim()
+  const providerGroups = catalog.groups.filter((group, index, list) => list.findIndex(item => item.id === group.id) === index)
+  const providerGroup = providerGroups.find(group => group.id === providerValue)
+  const modelChoices = (providerGroup?.models ?? []).filter((model, index, list) => list.findIndex(item => item.id === model.id) === index)
+  const effortChoices = catalogEfforts(catalog, providerValue, modelValue)
+  const providerSelect = catalogReady && manual.provider !== true
+  const modelSelect = catalogReady && manual.model !== true
+  const effortSelect = catalogReady && manual.reasoningEffort !== true
+  const handleSelect = (field: PresetField, event: ChangeEvent<HTMLSelectElement>): void => {
+    const value = event.target.value
+    if (value === MANUAL_VALUE) setManual(previous => ({ ...previous, [field]: true }))
+    else onSelect(field, value)
+  }
+  const inputControl = (field: PresetField, controlId: string, listId: string | undefined, placeholder: string, fieldError: string | undefined) => (
+    <>
+      <input
+        id={controlId}
+        className="orch-settings-input orch-settings-presetInput"
+        type="text"
+        {...(listId === undefined ? {} : { list: listId })}
+        value={fields[field]}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={manual[field] === true && catalogReady}
+        disabled={disabled}
+        aria-invalid={fieldError === undefined ? undefined : true}
+        aria-describedby={fieldError === undefined ? undefined : errorId}
+        onChange={(event) => { onUpdate(field, event.target.value) }}
+      />
+      {manual[field] === true && catalogReady ? (
+        <button
+          type="button"
+          className="orch-settings-link"
+          disabled={disabled}
+          onClick={() => { setManual(previous => ({ ...previous, [field]: false })) }}
+        >
+          从目录选择
+        </button>
+      ) : null}
+    </>
+  )
   const allEmpty = fields.provider === '' && fields.model === '' && fields.reasoningEffort === ''
   return (
     <div className="orch-settings-preset">
@@ -104,54 +158,76 @@ function PresetRow({ preset, fields, catalog, disabled, errors, onUpdate, onInhe
       <div className="orch-settings-presetGrid">
         <label className="orch-settings-presetField" htmlFor={providerId}>
           <span className="orch-settings-presetLabel">提供商</span>
-          <input
-            id={providerId}
-            className="orch-settings-input orch-settings-presetInput"
-            type="text"
-            list="orch-preset-provider-list"
-            value={fields.provider}
-            placeholder="跟随默认"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={disabled}
-            aria-invalid={providerError === undefined ? undefined : true}
-            aria-describedby={providerError === undefined ? undefined : errorId}
-            onChange={(event) => { onUpdate('provider', event.target.value) }}
-          />
+          {providerSelect ? (
+            <select
+              id={providerId}
+              className="orch-settings-input orch-settings-presetInput"
+              value={providerValue}
+              disabled={disabled}
+              aria-invalid={providerError === undefined ? undefined : true}
+              aria-describedby={providerError === undefined ? undefined : errorId}
+              onChange={(event) => { handleSelect('provider', event) }}
+            >
+              <option value="">跟随默认</option>
+              {providerGroups.map(group => (
+                <option key={group.id} value={group.id}>{providerLabel(group)}</option>
+              ))}
+              {providerValue !== '' && !providerGroups.some(group => group.id === providerValue) ? (
+                <option value={providerValue}>{providerValue}</option>
+              ) : null}
+              <option value={MANUAL_VALUE}>手动填写…</option>
+            </select>
+          ) : inputControl('provider', providerId, 'orch-preset-provider-list', '跟随默认', providerError)}
         </label>
         <label className="orch-settings-presetField" htmlFor={modelId}>
           <span className="orch-settings-presetLabel">模型</span>
-          <input
-            id={modelId}
-            className="orch-settings-input orch-settings-presetInput"
-            type="text"
-            list={`${id}-models`}
-            value={fields.model}
-            placeholder="跟随默认"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={disabled}
-            aria-invalid={modelError === undefined ? undefined : true}
-            aria-describedby={modelError === undefined ? undefined : errorId}
-            onChange={(event) => { onUpdate('model', event.target.value) }}
-          />
+          {modelSelect ? (
+            <select
+              id={modelId}
+              className="orch-settings-input orch-settings-presetInput"
+              value={modelValue}
+              disabled={disabled}
+              aria-invalid={modelError === undefined ? undefined : true}
+              aria-describedby={modelError === undefined ? undefined : errorId}
+              onChange={(event) => { handleSelect('model', event) }}
+            >
+              <option value="">{providerValue === '' ? '跟随默认' : '请选择模型'}</option>
+              {providerGroup !== undefined && modelChoices.length > 0 ? (
+                <optgroup label={providerLabel(providerGroup)}>
+                  {modelChoices.map(model => (
+                    <option key={model.id} value={model.id}>{modelLabel(model)}</option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {modelValue !== '' && !modelChoices.some(model => model.id === modelValue) ? (
+                <option value={modelValue}>{modelValue}</option>
+              ) : null}
+              <option value={MANUAL_VALUE}>手动填写…</option>
+            </select>
+          ) : inputControl('model', modelId, `${id}-models`, '跟随默认', modelError)}
         </label>
         <label className="orch-settings-presetField" htmlFor={effortId}>
           <span className="orch-settings-presetLabel">思考强度</span>
-          <input
-            id={effortId}
-            className="orch-settings-input orch-settings-presetInput"
-            type="text"
-            list={`${id}-efforts`}
-            value={fields.reasoningEffort}
-            placeholder="模型默认"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={disabled}
-            aria-invalid={effortError === undefined ? undefined : true}
-            aria-describedby={effortError === undefined ? undefined : errorId}
-            onChange={(event) => { onUpdate('reasoningEffort', event.target.value) }}
-          />
+          {effortSelect ? (
+            <select
+              id={effortId}
+              className="orch-settings-input orch-settings-presetInput"
+              value={effortValue}
+              disabled={disabled}
+              aria-invalid={effortError === undefined ? undefined : true}
+              aria-describedby={effortError === undefined ? undefined : errorId}
+              onChange={(event) => { handleSelect('reasoningEffort', event) }}
+            >
+              <option value="">模型默认</option>
+              {effortChoices.map(effort => (
+                <option key={effort.id} value={effort.id}>{effortLabel(effort)}</option>
+              ))}
+              {effortValue !== '' && !effortChoices.some(effort => effort.id === effortValue) ? (
+                <option value={effortValue}>{effortValue}</option>
+              ) : null}
+              <option value={MANUAL_VALUE}>手动填写…</option>
+            </select>
+          ) : inputControl('reasoningEffort', effortId, `${id}-efforts`, '模型默认', effortError)}
         </label>
       </div>
       <datalist id={`${id}-models`}>
@@ -212,6 +288,18 @@ export function PresetModelsForm({ form, loadCatalog }: PresetModelsFormProps) {
       return {
         revision: previous?.revision ?? snapshot.revision,
         draft: { ...current, [id]: { ...current[id], [field]: value } },
+      }
+    })
+  }
+
+  const select = (id: EditablePresetId, field: PresetField, value: string): void => {
+    if (!editable || !(EDITABLE_PRESET_IDS as readonly string[]).includes(id)) return
+    setNotice(undefined)
+    setEdit((previous) => {
+      const current = previous?.draft ?? draft
+      return {
+        revision: previous?.revision ?? snapshot.revision,
+        draft: { ...current, [id]: selectPresetValue(catalog, current[id], field, value) },
       }
     })
   }
@@ -307,6 +395,7 @@ export function PresetModelsForm({ form, loadCatalog }: PresetModelsFormProps) {
                 disabled={!editable}
                 errors={errors}
                 onUpdate={(field, value) => { update(preset.id as EditablePresetId, field, value) }}
+                onSelect={(field, value) => { select(preset.id as EditablePresetId, field, value) }}
                 onInherit={() => { inherit(preset.id as EditablePresetId) }}
               />
             ))}

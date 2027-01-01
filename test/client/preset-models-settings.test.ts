@@ -5,16 +5,21 @@ import {
   PRESET_MODELS,
   PRESET_MODEL_IDS,
   UNSUPPORTED_PRESET_TEXT,
+  catalogEfforts,
   catalogNotice,
   catalogNoticeFailed,
   catalogSuggestions,
+  effortLabel,
   loadModelCatalog,
+  modelLabel,
   parsePresetDraft,
   presetFieldError,
+  providerLabel,
   readPresetModels,
   savePresetOps,
+  selectPresetValue,
 } from '../../client/src/settings-panel/preset-models.ts'
-import type { PresetModelDraft, PresetModelId } from '../../client/src/settings-panel/preset-models.ts'
+import type { CatalogState, PresetModelDraft, PresetModelId } from '../../client/src/settings-panel/preset-models.ts'
 
 // 键名必须与运行端 src/preset-models.ts 的 PRESET_MODEL_IDS / 宿主 agentPreset 全名一致，否则 UI 保存的配置不会生效。
 const ASSISTANT = 'orch-assistant'
@@ -262,6 +267,11 @@ test('模型目录：groups/failures 归一化为可选建议，支持提供商�
   const state = await loadModelCatalog(remote)
   assert.equal(state.status, 'ready')
   assert.deepEqual(state.groups.map(group => group.id), ['deepseek', 'acme'])
+  assert.deepEqual(
+    state.groups[0]?.models[1]?.reasoning?.efforts.map(effort => [effort.id, effort.name]),
+    [['low', '低'], ['high', '高'], ['high', '重复']],
+    '思考强度显示名在归一化时保留',
+  )
   assert.deepEqual(state.failures.map(failure => failure.id), ['broken'])
   assert.equal(catalogNoticeFailed(state), false)
   assert.match(catalogNotice(state) ?? '', /Broken Provider/)
@@ -350,4 +360,83 @@ test('模型目录降级：未注入/不可用/调用抛错/失败响应/畸形�
   const loading = { status: 'loading' as const, groups: [], failures: [] }
   assert.match(catalogNotice(loading) ?? '', /正在读取/)
   assert.equal(catalogNoticeFailed(loading), false)
+})
+
+test('显示名：使用目录 group/model/effort name，deepseek-account 本地化，缺名回退 raw id', () => {
+  assert.equal(providerLabel({ id: 'deepseek-account', name: 'DeepSeek', models: [] }), 'DeepSeek 账号')
+  assert.equal(providerLabel({ id: 'acme', name: 'Acme', models: [] }), 'Acme')
+  assert.equal(providerLabel({ id: 'acme', models: [] }), 'acme')
+  assert.equal(modelLabel({ id: 'fast', name: 'Fast Model' }), 'Fast Model')
+  assert.equal(modelLabel({ id: 'fast' }), 'fast')
+  assert.equal(effortLabel({ id: 'high', name: ' High ' }), 'High')
+  assert.equal(effortLabel({ id: 'high' }), 'high')
+
+  const state: CatalogState = {
+    status: 'ready', failures: [],
+    groups: [{
+      id: 'acme', name: 'Acme',
+      models: [{ id: 'fast', reasoning: { efforts: [{ id: 'low', name: '低' }, { id: 'plain' }, { id: 'low', name: '重复' }] } }],
+    }],
+  }
+  assert.deepEqual(catalogEfforts(state, ' acme ', ' fast ').map(effort => [effort.id, effortLabel(effort)]), [
+    ['low', '低'], ['plain', 'plain'],
+  ])
+})
+
+test('select 写回 raw id：provider/model 成对、改 provider/model 清理不兼容值，保存不含显示名', () => {
+  const state: CatalogState = {
+    status: 'ready', failures: [],
+    groups: [
+      {
+        id: 'deepseek-account', name: 'DeepSeek',
+        models: [
+          { id: 'fast', name: 'Fast Model', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+          { id: 'plain', name: 'Plain Model' },
+          { id: 'keep', name: 'Keep Model', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+        ],
+      },
+      {
+        id: 'other', name: 'Other',
+        models: [
+          { id: 'fast', name: 'Fast Model' },
+          { id: 'keep', name: 'Keep Model', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+        ],
+      },
+    ],
+  }
+  const route = { provider: 'deepseek-account', model: 'fast', reasoningEffort: 'high' }
+  assert.deepEqual(selectPresetValue(state, route, 'model', 'plain'), {
+    provider: 'deepseek-account', model: 'plain', reasoningEffort: '',
+  }, '换到不支持 effort 的模型时清空思考强度')
+  assert.deepEqual(selectPresetValue(state, { ...route, model: 'plain', reasoningEffort: '' }, 'model', 'fast'), {
+    provider: 'deepseek-account', model: 'fast', reasoningEffort: '',
+  })
+  assert.deepEqual(selectPresetValue(state, { provider: 'deepseek-account', model: 'plain', reasoningEffort: '' }, 'provider', 'other'), {
+    provider: 'other', model: '', reasoningEffort: '',
+  }, '新 provider 没有原模型时清空 model，不保存孤立路由')
+  assert.deepEqual(selectPresetValue(state, route, 'provider', 'other'), {
+    provider: 'other', model: 'fast', reasoningEffort: '',
+  }, '新 provider 有同 id 模型时保留 model，清理不兼容 effort')
+  assert.deepEqual(selectPresetValue(state, { ...route, model: 'keep' }, 'provider', 'other'), {
+    provider: 'other', model: 'keep', reasoningEffort: 'high',
+  }, 'model 与 effort 在新 provider 下均可用时保留 raw id')
+  assert.deepEqual(selectPresetValue(state, route, 'provider', ''), EMPTY, 'provider 跟随默认时整条路由清空')
+  assert.deepEqual(selectPresetValue(state, route, 'reasoningEffort', ''), { ...route, reasoningEffort: '' })
+  assert.deepEqual(selectPresetValue(state, route, 'reasoningEffort', 'high'), route)
+
+  const custom = { provider: 'custom-provider', model: 'legacy-model', reasoningEffort: 'legacy-effort' }
+  assert.deepEqual(selectPresetValue(state, custom, 'provider', 'custom-provider'), custom)
+  assert.deepEqual(selectPresetValue(state, custom, 'model', 'legacy-model'), custom)
+
+  const providerOnly = selectPresetValue(state, EMPTY, 'provider', 'deepseek-account')
+  assert.deepEqual(providerOnly, { provider: 'deepseek-account', model: '', reasoningEffort: '' })
+  const paired = selectPresetValue(state, providerOnly, 'model', 'fast')
+  const base = emptyDraft()
+  const draft = emptyDraft()
+  draft[EXPLORER] = paired
+  assert.deepEqual(savePresetOps(base, draft), [
+    { op: 'set', path: ['presetModels', EXPLORER, 'provider'], value: 'deepseek-account' },
+    { op: 'set', path: ['presetModels', EXPLORER, 'model'], value: 'fast' },
+  ])
+  assert.equal(JSON.stringify(savePresetOps(base, draft)).includes('Fast Model'), false)
 })
