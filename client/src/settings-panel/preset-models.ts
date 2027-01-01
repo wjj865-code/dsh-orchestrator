@@ -149,7 +149,7 @@ export const savePresetOps = (base: PresetModelDraft, draft: PresetModelDraft): 
   return ops
 }
 
-interface ModelReasoningEffort { readonly id: string }
+interface ModelReasoningEffort { readonly id: string; readonly name?: string }
 interface ModelReasoning { readonly efforts: readonly ModelReasoningEffort[]; readonly defaultEffort?: string }
 export interface ModelCatalogModel { readonly id: string; readonly name?: string; readonly reasoning?: ModelReasoning }
 export interface ModelProviderGroup { readonly id: string; readonly name?: string; readonly models: readonly ModelCatalogModel[] }
@@ -176,7 +176,8 @@ const normalizeModel = (value: unknown): ModelCatalogModel | undefined => {
     for (const raw of reasoningRaw.efforts) {
       if (!isRecord(raw)) continue
       const effortId = trimmed(raw.id)
-      if (effortId !== '') efforts.push({ id: effortId })
+      const effortName = trimmed(raw.name)
+      if (effortId !== '') efforts.push({ id: effortId, ...(effortName === '' ? {} : { name: effortName }) })
     }
   }
   const defaultEffort = reasoningRaw === undefined ? '' : trimmed(reasoningRaw.defaultEffort)
@@ -278,6 +279,55 @@ export const catalogNotice = (state: CatalogState): string | undefined => {
 export const catalogNoticeFailed = (state: CatalogState): boolean => state.status === 'error'
 
 const unique = (items: readonly string[]): string[] => [...new Set(items)]
+
+/** 目录显示名：只改展示，不改变原始 id；缺名/旧值/自定义值由调用方回退 raw id。 */
+export const providerLabel = (group: ModelProviderGroup): string =>
+  group.id === 'deepseek-account' ? 'DeepSeek 账号' : trimmed(group.name) || group.id
+export const modelLabel = (model: ModelCatalogModel): string => trimmed(model.name) || model.id
+export const effortLabel = (effort: { readonly id: string; readonly name?: string }): string => trimmed(effort.name) || effort.id
+
+/** 当前 provider + model 在目录中的思考强度（按 id 去重，保留宿主顺序）。 */
+export const catalogEfforts = (state: CatalogState, provider: string, model: string): readonly ModelReasoningEffort[] => {
+  const target = state.groups.find(group => group.id === trimmed(provider))?.models.find(item => item.id === trimmed(model))
+  const seen = new Set<string>()
+  const efforts: ModelReasoningEffort[] = []
+  for (const effort of target?.reasoning?.efforts ?? []) {
+    if (seen.has(effort.id)) continue
+    seen.add(effort.id)
+    efforts.push(effort)
+  }
+  return efforts
+}
+
+/** 原生 select 写回原始 id：换 provider 清掉不兼容 model/effort，换 model 清掉不兼容 effort。 */
+export const selectPresetValue = (
+  state: CatalogState,
+  fields: PresetModelFields,
+  field: CatalogField,
+  value: string,
+): PresetModelFields => {
+  const next = trimmed(value)
+  const provider = trimmed(fields.provider)
+  const model = trimmed(fields.model)
+  const effort = trimmed(fields.reasoningEffort)
+  if (field === 'provider') {
+    if (next === provider) return fields
+    if (next === '') return { provider: '', model: '', reasoningEffort: '' }
+    const target = state.groups.find(group => group.id === next)?.models.find(item => item.id === model)
+    if (target === undefined) return { provider: next, model: '', reasoningEffort: '' }
+    const keepEffort = effort === '' || target.reasoning?.efforts.some(item => item.id === effort) === true
+    return { provider: next, model, reasoningEffort: keepEffort ? effort : '' }
+  }
+  if (field === 'model') {
+    if (next === model) return fields
+    if (next === '') return { ...fields, model: '', reasoningEffort: '' }
+    const target = state.groups.find(group => group.id === provider)?.models.find(item => item.id === next)
+    const keepEffort = effort === '' || target?.reasoning?.efforts.some(item => item.id === effort) === true
+    return { ...fields, model: next, reasoningEffort: keepEffort ? effort : '' }
+  }
+  if (next === effort) return fields
+  return { ...fields, reasoningEffort: next }
+}
 
 /** 手动输入框的建议值（去重）：提供商列全部目录；模型按已填提供商联动；思考强度按已填提供商+模型联动。 */
 export const catalogSuggestions = (
