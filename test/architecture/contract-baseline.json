@@ -202,6 +202,7 @@
       "coordinator/orch-plan",
       "coordinator/orch-verify",
       "planner/plan-protocol",
+      "principles/engineering-principles",
       "worker/create-verification-skill",
       "worker/executor-protocol",
       "worker/karpathy-guidelines",

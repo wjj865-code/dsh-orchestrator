@@ -667,7 +667,7 @@ export function apply(ctx) {
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
       const coordMissingReadTools = ['read', 'glob', 'grep'].filter(name => !coord.toolNames.includes(name))
       const coordLeakedRootTools = leakedRootTools(coord)
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory', 'engineering-principles']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
       const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
@@ -919,14 +919,14 @@ export function apply(ctx) {
         if (role === 'assistant' && leakedWorktree.length > 0) report.errors.push('assistant exposes worktree tools: ' + leakedWorktree.join(', '))
       }
       if (!coordHasEnterWorktree) report.errors.push('coordinator missing worktree navigation tool (enter_worktree / create_worktree)')
-      const plannerMissingSkills = ['plan-protocol'].filter(s => !planner.skillNames.includes(s))
+      const plannerMissingSkills = ['plan-protocol', 'engineering-principles'].filter(s => !planner.skillNames.includes(s))
       report.checks.planner.missingSkills = plannerMissingSkills
       if (plannerMissingSkills.length > 0) report.errors.push('missing planner skills: ' + plannerMissingSkills.join(', '))
-      const workerSkillsExpected = ['karpathy-guidelines', 'refactor', 'executor-protocol']
+      const workerSkillsExpected = ['karpathy-guidelines', 'refactor', 'executor-protocol', 'engineering-principles']
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      const missingVerifierSkills = ['karpathy-guidelines'].filter(s => !verifier.skillNames.includes(s))
+      const missingVerifierSkills = ['karpathy-guidelines', 'engineering-principles'].filter(s => !verifier.skillNames.includes(s))
       report.checks.verifier.missingSkills = missingVerifierSkills
       if (missingVerifierSkills.length > 0) report.errors.push('missing verifier skills: ' + missingVerifierSkills.join(', '))
       const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-karpathy-guidelines', { name: 'karpathy-guidelines' })
