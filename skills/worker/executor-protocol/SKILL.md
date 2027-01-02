@@ -24,7 +24,9 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备修改文
 
 - 修 bug→`bug-fix`，重构→`refactor`，性能→`perf-issue`，一次性原型→`prototype`；其他行为变更写明场景级可观察检查（在哪个入口做什么、看到什么可观察结果）。
 - 开工前按任务加载对应工作流技能，按工作流取证与自测；任务卡或任务显式指定流程时以指定为准。
-- 通用工程原则定义见 `engineering-principles` 索引与对应 `principle-*` 叶子技能。
+- **优先加载 brief 点名技能**：任务 brief/任务卡点名的技能优先 `skill` 加载（含匹配工作流、真正相关的 `principle-*` 叶子、项目 `verify-<app>`）；未点名再按触发场景自选，不硬套不相关技能。
+- **原则加载顺序**：先 `skill` 加载 `engineering-principles` 索引，命中触发场景或 brief 点名再 `skill` 加载对应 `principle-<slug>` 叶子后应用；只引用本会话已加载过叶子的原则（索引/本文件的摘要只是路由指针，不当作已读定义），影响做法时按下方「依据的原则」约定署名。
+- **项目验收技能复用与生成**：仓库已有 `verify-<app>`（`.dsh/skills/verify-<app>`）时先 `skill` 加载并按其配方与门禁主命令自测；brief 点名 `create-verification-skill`，或任务确需项目级端到端验收（可复用的真实 UI/CLI/服务用户旅程证明）且仓库尚无对应驱动技能时，先加载 `create-verification-skill` 按其规则生成并实跑（普通小改以场景级检查为准，不强制生成；生成物与证据位置、门禁主命令遵循该生成器正文）。
 
 ## 阻塞与取舍纪律
 
