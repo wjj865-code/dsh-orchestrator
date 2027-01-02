@@ -59,7 +59,7 @@ jobs:
 
       - name: Test
         # pretest 链路：typecheck → build:client → check:client → build:server（lib/，发布产物）→
-        # check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，
+        # check:metrics → check:boundaries → check:contracts → check:tests → check:docs → check:docrefs，
         # 然后才是 node --test。
         shell: bash
         run: |

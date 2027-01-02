@@ -6,12 +6,13 @@
 
 | 命令 | 作用 | 判据 |
 |---|---|---|
-| `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，然后 `node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning "test/**/*.test.ts"` | 0 fail，无挂起 |
+| `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:tests → check:docs → check:docrefs，然后 `node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning "test/**/*.test.ts"` | 0 fail，无挂起 |
 | `pnpm run test:tool-failure-advice` | `packages/tool-failure-advice` 的独立测试，不在 `pnpm test` 里，CI 单独一步 | 0 fail |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.client.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
 | `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
+| `pnpm run check:tests` | 测试卫生：`test.skip`/`test.only`/TODO 占位、白名单外读取 `src/`/`skills/`/`cordis.patch.yml` 源码文本 | exit 0 |
 | `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达 | exit 0 |
 | `pnpm run check:docrefs` | 文档中反引号/链接里的 `.js` / `.mjs` 文件路径与仓库根目录开头的 `.ts` 路径仍存在（支持行号后缀；上游包路径、裸文件名与符号不检查） | exit 0 |
 | `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
@@ -31,7 +32,7 @@ test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面；独立入口/热更新/旧配置兼容迁移见 test/kernel/sentinel-plugin.test.ts
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
-test/platform/      cordis 补丁、preset-tools、版本口径、文档门禁、镜像
+test/platform/      cordis 补丁、preset-tools、版本口径、文档门禁、测试卫生、镜像
 test/release/       tarball 冒烟（打包后加载入口）
 ```
 
@@ -42,6 +43,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 - 修复 bug 或改变可观察行为且现有覆盖确有缺口时，先扩已有 owner 用例或写一条会红的用例；若因耦合难测、需要大量 fixture/mock，先造真实生产接缝（优先复用真实宿主服务；采用真实调用方使用的清晰接口/注入点或纯函数边界），再继续实现与修复；不新增 test-only 导出/开关，不在测试里重实现平台语义。
 - 用例不读写真实 `~`；状态类用 `tempDir`，全局 ignore/进入 worktree 用例用 `withIsolatedGitEnv`（临时 HOME/GIT_CONFIG_GLOBAL/XDG）。
 - 不加 `test.skip` / `test.only` / TODO 占位；无法验证的路径要么实现，要么在报告里标为未验证。
+- 精简测试按 owner 与证据，不按配额：重复证明、自证 mock、读源码文本的实现锁、提示词逐字与字符数锁、test-only 导出按审计证据清理；合并重叠场景为表驱动或单次宿主生命周期时，每个独立断言必须保留，删用例要写明留下的等价证明；用 `node scripts/check-metrics.ts` 报告的断言数核对可靠性没有回退。
 
 ## 3. 门禁语义
 
@@ -50,6 +52,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 | `check:boundaries` | 内核反向依赖脚本/测试、根模块 import `src` 之外的东西 |
 | `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、代码/类型棘轮；断言数只报告，不作下限 |
 | `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
+| `check:tests` | 测试被跳过或占位、白名单外读源码文本做实现锁 |
 | `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404 |
 | `check:docrefs` | 文档引用了已删除的 `.js` / `.mjs` 文件或仓库根目录开头的 `.ts` 路径（上游包路径与裸文件名除外；符号不在自动检查范围，靠人工/类型检查） |
 | `check:version` | README 与 CHANGELOG 落后于 `package.json` |
