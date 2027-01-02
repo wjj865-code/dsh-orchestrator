@@ -1,50 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  ENDPOINT, UPSTREAM, cacheBust, describeUnknown, main, parseArgs, probeVersion, syncUrl, versionUrl,
-} from '../../scripts/mirror-sync.ts'
+import { ENDPOINT, UPSTREAM, cacheBust, describeUnknown, main, parseArgs, probeVersion, syncUrl, versionUrl } from '../../scripts/mirror-sync.ts'
 import type { MirrorFetch, MirrorFetchResponse } from '../../scripts/mirror-sync.ts'
+
 const NAME = '@wjj865-code/dsh-orchestrator'
 const ARGS = ['--package', NAME, '--version', '0.34.0']
-/** 记录下来的 fetch 调用。 */
-interface FetchCall {
-  url: string
-  init: { method?: string; headers?: Record<string, string> } | undefined
-}
-// 假 fetch：记录调用，按 handler 回响应（不碰网络）。
-const stubFetch = (handler: (url: string, init?: FetchCall['init']) => MirrorFetchResponse | Promise<MirrorFetchResponse>): { impl: MirrorFetch; calls: FetchCall[] } => {
+interface FetchCall { url: string; init: { method?: string; headers?: Record<string, string> } | undefined }
+const statusResponse = (status: number, body = ''): MirrorFetchResponse => ({ ok: status >= 200 && status < 300, status, text: async () => body, json: async () => ({}) })
+
+/** 记录 fetch 调用：镜像与上游各按顺序回状态码（用完重复最后一个），PUT 恒成功。 */
+function routedFetch(mirrorSequence: number[], upstreamSequence: number[] = [200]): { impl: MirrorFetch; calls: FetchCall[] } {
   const calls: FetchCall[] = []
-  return { impl: async (url, init) => { calls.push({ url, init }); return handler(url, init) }, calls }
-}
-// 拦 console.log / console.error，把 main() 的输出拿来断言（跑完立刻还原）。
-async function captureConsole<T>(run: () => Promise<T>): Promise<{ result: T; logs: string[]; errors: string[] }> {
-  const logs: string[] = []
-  const errors: string[] = []
-  const originalLog = console.log
-  const originalError = console.error
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  console.error = (...args: unknown[]) => errors.push(args.join(' '))
-  try {
-    const result = await run()
-    return { result, logs, errors }
-  } finally {
-    console.log = originalLog
-    console.error = originalError
-  }
-}
-// 假时钟 + 假 sleep：sleep 只推进时钟，测试里不真的等。
-function fakeClock(): { now: () => number; sleep: (ms: number) => Promise<void> } {
-  let time = 0
-  return { now: () => time, sleep: async ms => { time += ms } }
-}
-const statusResponse = (status: number, body = ''): MirrorFetchResponse => ({
-  ok: status >= 200 && status < 300, status, text: async () => body, json: async () => ({}),
-})
-// 镜像与上游各按顺序回状态码（用完之后一直重复最后一个），PUT 恒成功。
-function routedFetch(
-  mirrorSequence: number[],
-  { upstreamSequence = [200], calls = [] }: { upstreamSequence?: number[]; calls?: FetchCall[] } = {},
-): { impl: MirrorFetch; calls: FetchCall[] } {
   let mirrorHits = 0
   let upstreamHits = 0
   const impl: MirrorFetch = async (url, init) => {
@@ -52,155 +18,78 @@ function routedFetch(
     if (init?.method === 'PUT') return statusResponse(200, '{}')
     const upstream = url.startsWith(UPSTREAM)
     const sequence = upstream ? upstreamSequence : mirrorSequence
-    const hits = upstream ? upstreamHits++ : mirrorHits++
-    return statusResponse(sequence[Math.min(hits, sequence.length - 1)])
+    return statusResponse(sequence[Math.min(upstream ? upstreamHits++ : mirrorHits++, sequence.length - 1)])
   }
   return { impl, calls }
 }
-// 跑一次 main：注入假 fetch/时钟并收集输出；waiting:false 用「一旦等待就抛」的 sleep 证明没等。
-const run = async (
-  mirrorSequence: number[],
-  args: string[],
-  { upstreamSequence, waiting = true }: { upstreamSequence?: number[]; waiting?: boolean } = {},
-) => {
-  const clock = fakeClock()
-  const { impl, calls } = routedFetch(mirrorSequence, { upstreamSequence })
-  const sleepImpl = waiting ? clock.sleep : async () => { throw new Error('不应该等待') }
-  const output = await captureConsole(() => main(args, { fetchImpl: impl, sleepImpl, now: clock.now }))
+
+/** 拦 console.log / console.error 收集 main() 的输出，跑完立刻还原。 */
+async function captureConsole<T>(run: () => Promise<T>): Promise<{ result: T; logs: string[]; errors: string[] }> {
+  const logs: string[] = []
+  const errors: string[] = []
+  const [originalLog, originalError] = [console.log, console.error]
+  console.log = (...args: unknown[]) => logs.push(args.join(' '))
+  console.error = (...args: unknown[]) => errors.push(args.join(' '))
+  try { return { result: await run(), logs, errors } } finally { console.log = originalLog; console.error = originalError }
+}
+
+/** 跑一次 main：假时钟下 sleep 只推进时间；waiting:false 用「一等待就抛」证明没等。 */
+const run = async (mirrorSequence: number[], args: string[], { upstreamSequence, waiting = true }: { upstreamSequence?: number[]; waiting?: boolean } = {}) => {
+  let time = 0
+  const { impl, calls } = routedFetch(mirrorSequence, upstreamSequence)
+  const sleepImpl = waiting ? async (ms: number) => { time += ms } : async () => { throw new Error('不应该等待') }
+  const output = await captureConsole(() => main(args, { fetchImpl: impl, sleepImpl, now: () => time }))
   return { ...output, calls, text: output.logs.join('\n'), errText: output.errors.join('\n') }
 }
 const putCount = (calls: FetchCall[]): number => calls.filter(call => call.init?.method === 'PUT').length
 
-test('syncUrl：scoped 包名要 URL 编码，路径落在 /-/package/:name/syncs', () => {
-  assert.equal(syncUrl(NAME), `${ENDPOINT}/-/package/%40wjj865-code%2Fdsh-orchestrator/syncs`)
-  assert.equal(syncUrl('plain-pkg'), `${ENDPOINT}/-/package/plain-pkg/syncs`)
-  // 只编码一次：% 不能再被编码成 %25
-  assert.ok(!syncUrl(NAME).includes('%2540'))
-  assert.equal(syncUrl(NAME, 'https://example.test'), 'https://example.test/-/package/%40wjj865-code%2Fdsh-orchestrator/syncs')
+test('镜像 URL：scoped 名称与版本编码正确，支持端点覆盖与已有查询串', () => {
+  assert.deepEqual([syncUrl(NAME), syncUrl('plain-pkg'), syncUrl(NAME, 'https://example.test')], ['https://registry.npmmirror.com/-/package/%40wjj865-code%2Fdsh-orchestrator/syncs', 'https://registry.npmmirror.com/-/package/plain-pkg/syncs', 'https://example.test/-/package/%40wjj865-code%2Fdsh-orchestrator/syncs'])
+  assert.deepEqual([versionUrl(NAME, '0.34.0'), versionUrl(NAME, '0.34.0', UPSTREAM), versionUrl('plain-pkg', '1.2.3'), versionUrl(NAME, '1.0.0-rc.1+build.2')], ['https://registry.npmmirror.com/@wjj865-code%2Fdsh-orchestrator/0.34.0', 'https://registry.npmjs.org/@wjj865-code%2Fdsh-orchestrator/0.34.0', 'https://registry.npmmirror.com/plain-pkg/1.2.3', 'https://registry.npmmirror.com/@wjj865-code%2Fdsh-orchestrator/1.0.0-rc.1%2Bbuild.2'])
+  assert.deepEqual([cacheBust(`${ENDPOINT}/plain-pkg`, 1700000000000), cacheBust(`${ENDPOINT}/plain-pkg?x=1`, 42)], ['https://registry.npmmirror.com/plain-pkg?t=1700000000000', 'https://registry.npmmirror.com/plain-pkg?x=1&t=42'])
 })
 
-test('versionUrl：版本专用端点（scoped 包的 / 编码），版本号单独编码', () => {
-  assert.equal(versionUrl(NAME, '0.34.0'), `${ENDPOINT}/@wjj865-code%2Fdsh-orchestrator/0.34.0`)
-  assert.equal(versionUrl(NAME, '0.34.0', UPSTREAM), `${UPSTREAM}/@wjj865-code%2Fdsh-orchestrator/0.34.0`)
-  assert.equal(versionUrl('plain-pkg', '1.2.3'), `${ENDPOINT}/plain-pkg/1.2.3`)
-  // 版本号里的 + 要编码，否则会被当成 URL 里的空格
-  assert.equal(versionUrl(NAME, '1.0.0-rc.1+build.2'), `${ENDPOINT}/@wjj865-code%2Fdsh-orchestrator/1.0.0-rc.1%2Bbuild.2`)
+test('probeVersion：200 → ready 带缓存穿透与 no-cache；404 → absent；503/429/网络错 ∈ unknown', async () => {
+  const readyFetch = routedFetch([200])
+  const ready = await probeVersion(NAME, '0.34.0', { now: 1700000000000, fetchImpl: readyFetch.impl })
+  assert.deepEqual([ready.state, ready.status], ['ready', 200])
+  assert.deepEqual(readyFetch.calls.map(call => [call.url, call.init?.headers?.['cache-control'], call.init?.headers?.pragma]), [['https://registry.npmmirror.com/@wjj865-code%2Fdsh-orchestrator/0.34.0?t=1700000000000', 'no-cache', 'no-cache']])
+  const probe = (response: number | Error) => probeVersion(NAME, '0.34.0', { fetchImpl: async () => { if (response instanceof Error) throw response; return statusResponse(response) } })
+  const [missing, unavailable, throttled, offline] = await Promise.all([probe(404), probe(503), probe(429), probe(new Error('boom'))])
+  assert.deepEqual([missing.state, missing.status, missing.reason, unavailable.state, unavailable.status, throttled.state, throttled.status, offline.state, offline.status], ['absent', 404, undefined, 'unknown', 503, 'unknown', 429, 'unknown', undefined])
+  assert.match(unavailable.reason ?? '', /HTTP 503/)
+  assert.match(unavailable.hint ?? '', /\?t=\d+/)
+  assert.deepEqual([describeUnknown(unavailable), describeUnknown(throttled), describeUnknown(offline), offline.reason], ['HTTP 503', 'HTTP 429', '请求失败：boom', '请求失败：boom'])
 })
 
-test('cacheBust：追加 ?t= 时间戳；已有查询串用 & 拼接', () => {
-  assert.equal(cacheBust(`${ENDPOINT}/plain-pkg`, 1700000000000), `${ENDPOINT}/plain-pkg?t=1700000000000`)
-  assert.equal(cacheBust(`${ENDPOINT}/plain-pkg?x=1`, 42), `${ENDPOINT}/plain-pkg?x=1&t=42`)
+test('parseArgs：默认触发并等待，全部 flag 生效，非法数值与未知参数给出可读错误', () => {
+  const defaults = parseArgs([])
+  assert.deepEqual([defaults.check, defaults.wait, defaults.timeout, defaults.interval, defaults.retrigger, defaults.version, defaults.packageName], [false, true, 180, 10, 60, undefined, undefined])
+  const all = parseArgs(['--check', '--timeout', '600', '--interval', '5', '--retrigger', '30', '--version', '1.2.3', '--package', 'x'])
+  assert.deepEqual([all.check, all.wait, all.timeout, all.interval, all.retrigger, all.version, all.packageName, all.help], [true, true, 600, 5, 30, '1.2.3', 'x', false])
+  assert.deepEqual([parseArgs(['--no-wait']).wait, parseArgs(['--help']).help], [false, true])
+  for (const [bad, message] of [[['--timeout', 'abc'], /--timeout/], [['--timeout', '0'], /--timeout/], [['--interval', '-1'], /--interval/], [['--retrigger', '0'], /--retrigger/], [['--wat'], /未知参数：--wat/]] as const) assert.throws(() => parseArgs([...bad]), message)
 })
 
-test('probeVersion：200 → ready，URL 带 ?t= 缓存穿透 + no-cache 头', async () => {
-  const { impl, calls } = stubFetch(() => ({ status: 200, ok: true }))
-  const result = await probeVersion(NAME, '0.34.0', { now: 1700000000000, fetchImpl: impl })
-  assert.equal(result.state, 'ready'); assert.equal(result.status, 200)
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, `${ENDPOINT}/@wjj865-code%2Fdsh-orchestrator/0.34.0?t=1700000000000`)
-  assert.equal(calls[0].init?.headers?.['cache-control'], 'no-cache')
-  assert.equal(calls[0].init?.headers?.pragma, 'no-cache')
-})
+type CliRun = Awaited<ReturnType<typeof run>>
+interface CliRow { label: string; mirror: number[]; args?: string[]; upstream?: number[]; waiting?: boolean; code: number; puts: number; logs?: RegExp[]; errors?: RegExp[]; only?: (out: CliRun) => void }
 
-test('probeVersion：404 → absent；503/429/网络错 → unknown（不冒充「有」也不冒充「缺」）', async () => {
-  const missing = await probeVersion(NAME, '9.9.9', { fetchImpl: async () => ({ status: 404, ok: false }) })
-  assert.equal(missing.state, 'absent'); assert.equal(missing.status, 404)
-  const unavailable = await probeVersion(NAME, '0.34.0', { fetchImpl: async () => ({ status: 503, ok: false }) })
-  assert.equal(unavailable.state, 'unknown'); assert.equal(unavailable.status, 503)
-  assert.ok(unavailable.reason !== undefined, 'unknown 要带可读原因'); assert.match(unavailable.reason, /HTTP 503/)
-  assert.ok(unavailable.hint !== undefined, 'unknown 要带复查提示'); assert.match(unavailable.hint, /\?t=\d+/)
-  assert.equal(describeUnknown(unavailable), 'HTTP 503')
-  const throttled = await probeVersion(NAME, '0.34.0', { fetchImpl: async () => ({ status: 429, ok: false }) })
-  assert.equal(throttled.state, 'unknown'); assert.equal(throttled.status, 429)
-  assert.equal(describeUnknown(throttled), 'HTTP 429')
-  const offline = await probeVersion(NAME, '0.34.0', { fetchImpl: async () => { throw new Error('boom') } })
-  assert.equal(offline.state, 'unknown'); assert.equal(offline.status, undefined)
-  assert.ok(offline.reason !== undefined, 'unknown 要带可读原因'); assert.match(offline.reason, /请求失败：boom/)
-  assert.equal(describeUnknown(offline), '请求失败：boom')
-})
+const cliRows: CliRow[] = [
+  { label: '轮询 503 → 503 → 200 继续等到就绪并 exit 0', mirror: [404, 503, 503, 200], args: ['--timeout', '30', '--interval', '10'], code: 0, puts: 1, logs: [/第 1 次轮询：HTTP 503（暂时不可用，继续等）/, /第 2 次轮询：HTTP 503（暂时不可用，继续等）/, /镜像已就绪（第 3 次轮询/], only: out => assert.equal(out.text.match(/暂时不可用，继续等/g)?.length, 2) },
+  { label: '上游 npm 未就绪先等，就绪后才 PUT', mirror: [404, 200], upstream: [404, 200], args: ['--timeout', '30', '--interval', '10'], code: 0, puts: 1, logs: [/上游 npm 还没出现（第 1 次探测：版本端点回 404），继续等/, /上游 npm 已有 0\.34\.0（第 2 次探测）/], only: out => { const firstPut = out.calls.findIndex(call => call.init?.method === 'PUT'); assert.ok(out.calls.findIndex((call, index) => index > 0 && index < firstPut && call.url.startsWith(UPSTREAM)) > 0, 'PUT 之前必须已经打到上游版本端点') } },
+  { label: '同步空跑按间隔重新触发直到版本出现', mirror: [404, 404, 404, 200], args: ['--timeout', '50', '--interval', '10', '--retrigger', '20'], code: 0, puts: 2, logs: [/仍未出现，已重新触发同步（第 2 次）/] },
+  { label: '上游 npm 等到超时仍没有版本：exit 1 且不 PUT', mirror: [404], upstream: [503], args: ['--timeout', '20', '--interval', '10'], code: 1, puts: 0, errors: [/等满 20s 上游 npm 仍没有 0\.34\.0/] },
+  { label: '--no-wait 上游已就绪：只 PUT 一次并立即返回，不等待', mirror: [404], upstream: [200], args: ['--no-wait'], waiting: false, code: 0, puts: 1 },
+  { label: '--no-wait 上游未就绪：exit 1、不 PUT、不等待', mirror: [404], upstream: [404], args: ['--no-wait'], waiting: false, code: 1, puts: 0, errors: [/上游 npm 还没有 0\.34\.0（版本端点回 404）：--no-wait 不等待/] },
+  { label: '--check 镜像缺、上游已有时只报告不触发', mirror: [404], upstream: [200], args: ['--check'], waiting: false, code: 1, puts: 0, errors: [/--check 只查询不触发/] },
+  { label: '--check 遇 503 报状态未知，不冒充缺版本也不触发', mirror: [503], args: ['--check'], waiting: false, code: 1, puts: 0, errors: [/镜像状态未知（HTTP 503）：稍后用 --check 复查/], only: out => { assert.doesNotMatch(out.errText, /镜像缺|镜像已有/); assert.equal(out.calls.length, 1, '状态未知时不该再去读上游 packument') } },
+  { label: '同步模式首次探测遇 503 如实报状态未知，exit 1 且不 PUT', mirror: [503], code: 1, puts: 0, errors: [/镜像状态未知（HTTP 503）：现在判断不了要不要同步/] },
+]
 
-test('parseArgs：默认触发并等待 180s、间隔 10s、重触发 60s', () => {
-  const args = parseArgs([])
-  assert.equal(args.check, false); assert.equal(args.wait, true)
-  assert.equal(args.timeout, 180); assert.equal(args.interval, 10)
-  assert.equal(args.retrigger, 60); assert.equal(args.version, undefined)
-  assert.equal(args.packageName, undefined)
-})
-
-test('parseArgs：--check / --no-wait / --timeout / --interval / --retrigger / --version / --package', () => {
-  const args = parseArgs(['--check', '--timeout', '600', '--interval', '5', '--retrigger', '30', '--version', '1.2.3', '--package', 'x'])
-  assert.equal(args.check, true); assert.equal(args.wait, true)
-  assert.equal(args.timeout, 600); assert.equal(args.interval, 5)
-  assert.equal(args.retrigger, 30); assert.equal(args.version, '1.2.3')
-  assert.equal(args.packageName, 'x'); assert.equal(parseArgs(['--no-wait']).wait, false)
-  assert.equal(parseArgs(['--help']).help, true)
-})
-
-test('parseArgs：非数字/非正数超时与未知参数给可读错误', () => {
-  assert.throws(() => parseArgs(['--timeout', 'abc']), /--timeout/)
-  assert.throws(() => parseArgs(['--timeout', '0']), /--timeout/)
-  assert.throws(() => parseArgs(['--interval', '-1']), /--interval/)
-  assert.throws(() => parseArgs(['--retrigger', '0']), /--retrigger/)
-  assert.throws(() => parseArgs(['--wat']), /未知参数：--wat/)
-})
-
-test('等待循环：503 → 503 → 200 继续等并最终 exit 0，unknown 只记日志', async () => {
-  // 首次探测 404（镜像缺）→ 上游版本端点已有 → PUT 触发 → 循环里 503、503、200
-  const { result, text, calls } = await run([404, 503, 503, 200], [...ARGS, '--timeout', '30', '--interval', '10'])
-  assert.equal(result, 0, '第 3 次轮询拿到 200 就该 exit 0'); assert.match(text, /第 1 次轮询：HTTP 503（暂时不可用，继续等）/)
-  assert.match(text, /第 2 次轮询：HTTP 503（暂时不可用，继续等）/); assert.match(text, /镜像已就绪（第 3 次轮询/)
-  const waitHits = text.match(/暂时不可用，继续等/g)
-  assert.ok(waitHits !== null, '日志里应有「暂时不可用，继续等」'); assert.equal(waitHits.length, 2)
-  assert.equal(putCount(calls), 1)
-})
-
-test('上游 npm 版本端点未就绪时先等，不提前 PUT', async () => {
-  const { result, text, calls } = await run([404, 200], [...ARGS, '--timeout', '30', '--interval', '10'], { upstreamSequence: [404, 200] })
-  assert.equal(result, 0); assert.equal(putCount(calls), 1)
-  assert.match(text, /上游 npm 还没出现（第 1 次探测：版本端点回 404），继续等/); assert.match(text, /上游 npm 已有 0\.34\.0（第 2 次探测）/)
-  const firstPut = calls.findIndex(call => call.init?.method === 'PUT')
-  const firstUpstreamReady = calls.findIndex((call, index) => index > 0 && call.url.startsWith(UPSTREAM) && index < firstPut)
-  assert.ok(firstUpstreamReady > 0, 'PUT 之前必须已经打到了上游版本端点')
-})
-
-test('同步任务空跑（镜像仍 404）时按间隔重新触发，直到版本出现', async () => {
-  const { result, text, calls } = await run([404, 404, 404, 200], [...ARGS, '--timeout', '50', '--interval', '10', '--retrigger', '20'])
-  assert.equal(result, 0); assert.equal(putCount(calls), 2, '首次 PUT 后空跑，应再触发一次')
-  assert.match(text, /仍未出现，已重新触发同步（第 2 次）/)
-})
-
-test('上游 npm 等到超时仍没有版本：exit 1 且不 PUT', async () => {
-  const { result, errText, calls } = await run([404], [...ARGS, '--timeout', '20', '--interval', '10'], { upstreamSequence: [503] })
-  assert.equal(result, 1); assert.match(errText, /等满 20s 上游 npm 仍没有 0\.34\.0/)
-  assert.equal(putCount(calls), 0)
-})
-
-test('--no-wait 上游已就绪：只 PUT 一次并立即返回，不轮询镜像', async () => {
-  const { result, calls } = await run([404], ['--no-wait', ...ARGS], { upstreamSequence: [200], waiting: false })
-  assert.equal(result, 0); assert.equal(putCount(calls), 1)
-})
-
-test('--no-wait 上游未就绪：exit 1、不 PUT、不等待', async () => {
-  const { result, errText, calls } = await run([404], ['--no-wait', ...ARGS], { upstreamSequence: [404], waiting: false })
-  assert.equal(result, 1); assert.match(errText, /上游 npm 还没有 0\.34\.0（版本端点回 404）：--no-wait 不等待/)
-  assert.equal(putCount(calls), 0)
-})
-
-test('--check 在镜像缺、上游已有时只报告不触发', async () => {
-  const { result, errText, calls } = await run([404], ['--check', ...ARGS], { upstreamSequence: [200], waiting: false })
-  assert.equal(result, 1); assert.match(errText, /--check 只查询不触发/)
-  assert.equal(putCount(calls), 0)
-})
-
-test('--check 遇 503：报「镜像状态未知」exit 1，不冒充缺版本也不触发同步', async () => {
-  const { result, errText, calls } = await run([503], ['--check', ...ARGS], { waiting: false })
-  assert.equal(result, 1); assert.match(errText, /镜像状态未知（HTTP 503）：稍后用 --check 复查/)
-  assert.doesNotMatch(errText, /镜像缺|镜像已有/); assert.equal(putCount(calls), 0, '--check 不触发同步')
-  assert.equal(calls.length, 1, '状态未知时不该再去读上游 packument')
-})
-
-test('同步模式首次探测遇 503：不触发 PUT，如实报状态未知并 exit 1', async () => {
-  const { result, errText, calls } = await run([503], ARGS)
-  assert.equal(result, 1); assert.match(errText, /镜像状态未知（HTTP 503）：现在判断不了要不要同步/)
-  assert.equal(putCount(calls), 0)
+for (const row of cliRows) test(`镜像同步 CLI：${row.label}`, async () => {
+  const out = await run(row.mirror, [...(row.args ?? []), ...ARGS], { upstreamSequence: row.upstream, waiting: row.waiting ?? true })
+  assert.deepEqual({ code: out.result, puts: putCount(out.calls) }, { code: row.code, puts: row.puts })
+  for (const pattern of row.logs ?? []) assert.match(out.text, pattern)
+  for (const pattern of row.errors ?? []) assert.match(out.errText, pattern)
+  row.only?.(out)
 })

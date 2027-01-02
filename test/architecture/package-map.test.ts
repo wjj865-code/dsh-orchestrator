@@ -1,28 +1,14 @@
-// 包映射与依赖方向：v1 只有 kernel（src/**）与 root（入口/资产）两层。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PACKAGES, PACKAGE_DEPS, packageOf } from '../../scripts/package-map.ts'
 import type { PackageName } from '../../scripts/package-map.ts'
-
-const expectPackage = (expected: PackageName | undefined, ...paths: string[]): void => {
-  for (const path of paths) assert.equal(packageOf(path), expected, path)
-}
-
-test('src/** 归内核，入口与发布资产归根包', () => {
-  expectPackage('kernel', 'src/index.ts', 'src/guard/state.ts', 'src/guard/guards.ts')
-  expectPackage('root', 'preset-tools.ts', 'cordis.patch.yml', 'package.json',
-    'skills/coordinator/orch-plan/SKILL.md', 'scripts/check-docs.ts', 'test/kernel/index.test.ts', 'docs/ARCHITECTURE.md')
+test('路径归类：src/** 归内核，入口与发布资产归根包，未知路径返回 undefined', () => {
+  const cases: Array<[string, PackageName | undefined]> = [
+    ['src/index.ts', 'kernel'], ['src/guard/state.ts', 'kernel'], ['src/guard/guards.ts', 'kernel'], ['preset-tools.ts', 'root'], ['cordis.patch.yml', 'root'], ['package.json', 'root'], ['skills/coordinator/orch-plan/SKILL.md', 'root'], ['scripts/check-docs.ts', 'root'], ['test/kernel/index.test.ts', 'root'], ['docs/ARCHITECTURE.md', 'root'],
+    ['index.ts', undefined], ['packages/kernel/src/state.ts', undefined], ['client/src/logic.ts', undefined], ['../outside.ts', undefined],
+  ]
+  for (const [path, expected] of cases) assert.equal(packageOf(path), expected, path)
 })
-
-test('未知路径返回 undefined（构建产物、仓库外路径）', () => {
-  expectPackage(undefined, 'index.ts', 'packages/kernel/src/state.ts', 'client/src/logic.ts', '../outside.ts')
-})
-
 test('包依赖层级单调：依赖只指向更早的包', () => {
-  const order = new Map(PACKAGES.map((name, index) => [name, index]))
-  for (const name of PACKAGES) {
-    for (const dep of PACKAGE_DEPS[name]) {
-      assert.ok((order.get(dep) ?? -1) < (order.get(name) ?? -1), `${name} 不得依赖 ${dep}`)
-    }
-  }
+  const order = new Map(PACKAGES.map((name, index) => [name, index])); for (const name of PACKAGES) for (const dep of PACKAGE_DEPS[name]) assert.ok((order.get(dep) ?? -1) < (order.get(name) ?? -1), `${name} 不得依赖 ${dep}`)
 })
