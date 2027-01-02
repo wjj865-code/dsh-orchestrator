@@ -1,6 +1,6 @@
 ---
 name: engineering-principles
-description: 共享工程原则索引与署名约定：条目直接采用 poteto 原版 principle-* 叶子的定义与 description，按触发场景加载叶子并署名。
+description: 共享工程原则索引与署名约定：索引条目采用 poteto 原版 description，叶子正文逐字取自 poteto 原版，按触发场景加载叶子并署名。
 whenToUse: 协调者、计划者、执行者或验收者在计划、实现、重构、验收或交付中需要按名字引用工程原则，或准备写「依据的原则」回报行时按需加载。
 license: MIT
 ---

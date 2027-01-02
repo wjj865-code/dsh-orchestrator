@@ -61,6 +61,7 @@ test('消息模板选择：预设默认、阶段覆盖与显式 id/中文名按�
   ]
   for (const [label, selection, id] of cases) {
     assert.deepEqual(selectMessageTemplate(selection), { id, ...TEMPLATES[id] }, label)
+  }
   const protoKeys = ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf', 'isPrototypeOf'] as const
   for (const key of protoKeys) {
     assert.equal(selectMessageTemplate({ preset: key }).id, 'general-report', `preset=${key}`)
@@ -72,7 +73,6 @@ test('消息模板选择：预设默认、阶段覆盖与显式 id/中文名按�
   for (const [selection, id] of [[{ explicit: '未知模板名', preset: 'orch-planner' }, 'plan-summary'], [{ explicit: '未知模板名', stage: 'verify' }, 'verification-report'], [{ explicit: '未知模板名' }, 'general-report']] as const) assert.equal(selectMessageTemplate(selection).id, id)
   assert.equal(parseGuidance(renderReportInstruction('main-1', { preset: 'toString' })).template, '通用回报')
   assert.equal(parseGuidance(renderReportInstruction('main-1', { preset: 'orch-planner', stage: '__proto__' as MessageStage })).template, '计划摘要')
-  }
 })
 
 
