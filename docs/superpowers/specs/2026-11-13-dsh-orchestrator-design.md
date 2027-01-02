@@ -1,5 +1,7 @@
 # dsh-orchestrator 设计文档（协调者 + 子任务工作台）
 
+> 历史档案，不再维护。本文日期为 2026-11-13，文内标注状态为「待用户审阅」。现行架构见 [docs/ARCHITECTURE.md](../../ARCHITECTURE.md)，现行开发标准见 [docs/DEVELOPMENT-STANDARDS.md](../../DEVELOPMENT-STANDARDS.md)。
+
 - 日期：2026-11-13
 - 状态：待用户审阅
 - 作者：Chief（主 Bot）与用户共同确定

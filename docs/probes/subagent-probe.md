@@ -1,5 +1,7 @@
 # 子代理 `startActivation` 技术验证（直连 subagent、绕开 Team 名册）
 
+> 历史档案，不再维护。本文日期为 2026-11-13，针对 DSH 0.2.2-rc.1 做了源码级探测，未启动完整应用运行真实子代理，原文将运行时结论标为「待 spike」。当前官方机制契约见 [docs/DSH-BUILTINS.md](../DSH-BUILTINS.md)，当前真机探测方法见 [docs/testing.md](../testing.md#4-真机-e2epnpm-run-probe) 第 4 节。
+
 - 日期：2026-11-13
 - 对象：已安装 DeepSeek Harness 0.2.2-rc.1（`C:/Users/72489/AppData/Local/Programs/DeepSeek Harness/resources/app.asar`）
 - 方法：源码级探测（读安装包内实现），没有启动完整 app 跑真实子代理；运行时结论标为「待 spike」。

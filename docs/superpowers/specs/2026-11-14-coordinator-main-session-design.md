@@ -1,5 +1,7 @@
 # dsh-orchestrator 协调者主会话设计（预设开启 + 单协调者）
 
+> 历史档案，不再维护。本文日期为 2026-11-14，文内标注状态为「设计待评审」。现行架构见 [docs/ARCHITECTURE.md](../../ARCHITECTURE.md)，现行开发标准见 [docs/DEVELOPMENT-STANDARDS.md](../../DEVELOPMENT-STANDARDS.md)。
+
 - 日期：2026-11-14
 - 状态：设计待评审
 - 取代：首次 `task_create` 自动绑定协调者的旧机制

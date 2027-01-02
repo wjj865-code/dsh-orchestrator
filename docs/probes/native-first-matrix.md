@@ -1,5 +1,7 @@
 # Native-first 退役矩阵（P4 预算推导）
 
+> 历史档案，不再维护。本文日期为 2026-12-11，是 P4 退役矩阵的预算推导，原文注明 P4.0 探针尚未执行，证据列为待验证探针编号而非已完成结论。当前官方机制契约见 [docs/DSH-BUILTINS.md](../DSH-BUILTINS.md)，当前真机探测方法见 [docs/testing.md](../testing.md#4-真机-e2epnpm-run-probe) 第 4 节。
+
 - 日期：2026-12-11
 - 基线：`cd736e1`，`src/**/*.ts` 代码行 **30,382**（口径见 `test/architecture/metrics-baseline.json`）
 - 用途：P4「原生优先编排」的预算推导与 P3 入口门；**expected 合计 ≥1,000** 才允许启动 P3。

@@ -33,7 +33,7 @@
 - **生效时机**：`presetModels` 是根行 volatile 键（默认 `{}`），设置页保存或宿主热更新后无需重启宿主：协调者指引在同一 `orchestrator:v1-status` 运行时上下文每步按最新根配置重算，下一步生效；哨兵每次 `startActivation` 前重读根行配置，下一次哨兵启动生效；静态已配置的预设按对应值优先；未配置的预设默认继承，也可由协调者按 `orch-model-routing` 技能提示层自评难度并经 `list_subagent_models` 自选，不确定时继承默认。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启。
 - **协调者派发（非强制）**：探索者/规划者/执行者/验收者由协调者经官方 `subagent` 派发。插件只在协调者的 `orchestrator:v1-status` 上下文（状态卡之后；无配置时提示词不变）追加「预设模型路由」段，按固定顺序列出已配置且成对的条目，要求调用 `subagent` 时传 `provider`、`model`、`reasoning_effort`（工具参数为 snake_case；`reasoningEffort` 为空则省略该参数；未列出的预设没有静态路由，可省略三者继承默认，或按 `orch-model-routing` 技能自评任务难度并经 `list_subagent_models` 自选可用路由）。模型可能不遵守；宿主按 `allowedModels`、授权与模型可用性校验，可能拒绝所选路由，插件不能强制，也不自动改选或回退。规程要求动态自选被拒时改选列表内可用路由或回退继承默认后重试，不卡死、不谎称成功；静态已配置角色仍必须按给定值，被拒或未按指定模型启动时如实报告，不得声称已按指定模型成功。
 - **哨兵直传与顶层限制**：`orch-sentinel` 由插件直接启动，每次把解析出的路由作为 `agentOptions`（camelCase：`provider`、`model`、可选 `reasoningEffort`；继承时不传该键）传给 `subagents.startActivation`；未授权或不支持的模型/思考强度会使本次哨兵启动失败并走既有失败记录与退避，不静默成功。`orch-assistant` 与 `orch-coordinator` 在 DSH `0.4.0-rc.2` 的顶层会话不支持按预设指定模型，核心永不为其产生路由，始终跟随部署默认。
-- **模型目录降级与 #77 边界**：设置页经可选宿主模型目录接口给出「提供商 → 模型 → 思考强度」联动选择（模型按 provider 用原生 `<optgroup>` 分组；显示名仅用于展示，保存与派发仍用原始 `provider`/`model`/`reasoningEffort` id），仍可手填任意值；接口缺失、读取失败或响应畸形时提示仍可手动填写，部分提供商失败时其余目录可用，均不阻断保存。保存不校验目录或授权列表，实际可用性由派发/启动时宿主校验。本功能包含按角色预设的静态首选路由（优先）与协调者技能/提示层的难度自选规程（仅未配置角色，由协调者自评并经目录查询自选，插件不强制、不自动改选/回退），不包含插件内置的难度分类或自动路由、硬回退，也不记录/学习各模型速度、质量、稳定性等表现（#7/#8）；因此 issue #77 仅部分覆盖并保持 OPEN（本 PR 只可 `Refs #77`），顶层会话按预设指定模型（原 M2.2 设想）与 assistant 自身按偏好选择亦未实现。
+- **模型目录降级与 #77 边界**：设置页经可选宿主模型目录接口给出「提供商 → 模型 → 思考强度」联动选择（模型按 provider 用原生 `<optgroup>` 分组；显示名仅用于展示，保存与派发仍用原始 `provider`/`model`/`reasoningEffort` id），仍可手填任意值；接口缺失、读取失败或响应畸形时提示仍可手动填写，部分提供商失败时其余目录可用，均不阻断保存。保存不校验目录或授权列表，实际可用性由派发/启动时宿主校验。本功能包含按角色预设的静态首选路由（优先）与协调者技能/提示层的难度自选规程（仅未配置角色，由协调者自评并经目录查询自选，插件不强制、不自动改选/回退），不包含插件内置的难度分类或自动路由、硬回退，也不记录/学习各模型速度、质量、稳定性等表现（#7/#8）；因此 issue #77 仅部分覆盖并保持 OPEN，顶层会话按预设指定模型（原 M2.2 设想）与 assistant 自身按偏好选择亦未实现。
 
 ## 保存与生效
 
@@ -43,7 +43,7 @@
 | 生效方式 | 三张表单的字段都声明为 volatile：各自保存或宿主触发热更新时 loader 直接更新对应行运行中的配置引用，根看门狗/派发并发、presetModels（协调者下一步、哨兵下一次启动）与独立哨兵/心跳各自热读；哨兵新行在事件服务不可用时 warn 降级不创建运行时。手改 YAML 或修改插件行其它字段时，仍按宿主提示重载/重启 |
 | 作用范围 | 只影响本插件的写任务门禁、程序工具守卫、受保护分支写后守卫、看门狗、哨兵（含模型路由透传）、进度心跳、助理派发准入与协调者提示中的预设模型路由指引；不改变官方预设的可见工具面或宿主沙箱。受限预设直接调用 `run_code`/`cua_run_code` 会被执行层拒绝，但模型仍可能看见 `cua_run_code` 的 schema（见[已知限制](LIMITATIONS.md#后检不是沙箱)）。模型调用只在 `sentinel=true` 时发生，心跳只读本地日志；并行上限不是安全或成本硬隔离，只约束助理这一工具入口所在宿主进程 |
 
-示例：
+下面是当前 profile 的 `cordis.patch.yml` 里已有 `id: orchestrator` 行的 `config` 片段，手改时合并进该行，不是独立文件，也不要覆盖该行其它配置：
 
 ```yaml
 - id: orchestrator
@@ -60,7 +60,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `<当前检出根>/.dsh-orch/state.json` | `active` / `phase` / `evidence` / `violations` / `lastWriteAt` / `updatedAt`；不再含写域。旧文件里的 `writeScopes` 读取时忽略、下次写入丢弃；`requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不更新/返回/参与判定 |
+| `<当前检出根>/.dsh-orch/state.json` | `version` / `active` / `phase` / `evidence` / `violations` / `taskBoundary` / `lastWriteAt` / `updatedAt`；`taskBoundary` 可选，形如 `{ teamRoot, watermark }`；不再含写域。旧文件里的 `writeScopes` 读取时忽略、下次写入丢弃；`requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不更新/返回/参与判定 |
 | `<当前检出根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
 | `<当前检出根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
 | `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本（派发侧中性模块 `src/dispatch-ledger.ts` 所有，助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账；独立哨兵插件只读，文件名与格式沿用旧版） |

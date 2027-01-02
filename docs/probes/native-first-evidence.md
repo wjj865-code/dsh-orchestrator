@@ -1,5 +1,7 @@
 # Native-first 证据台账（P4）
 
+> 历史档案，不再维护。本文日期为 2026-12-11，原文状态为「未验证」，只定义 P4 证据阈值、探针与记录格式，探针尚未执行。当前官方机制契约见 [docs/DSH-BUILTINS.md](../DSH-BUILTINS.md)，当前真机探测方法见 [docs/testing.md](../testing.md#4-真机-e2epnpm-run-probe) 第 4 节。
+
 - 日期：2026-12-11（骨架；探针尚未执行）
 - 配套矩阵：[native-first-matrix.md](native-first-matrix.md)
 - 状态：**未验证**。本文件只定义证据阈值、探针与记录格式；在 E1–E12 跑完并落表前，任何 `retire` 都不得执行。

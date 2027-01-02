@@ -6,7 +6,8 @@
 
 | 命令 | 作用 | 判据 |
 |---|---|---|
-| `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，然后 `node --test "test/**/*.test.ts"` | 0 fail，无挂起 |
+| `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，然后 `node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning "test/**/*.test.ts"` | 0 fail，无挂起 |
+| `pnpm run test:tool-failure-advice` | `packages/tool-failure-advice` 的独立测试，不在 `pnpm test` 里，CI 单独一步 | 0 fail |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.client.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
 | `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |

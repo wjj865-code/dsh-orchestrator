@@ -1,5 +1,7 @@
 # DSH Orchestrator 轻量化架构改造正式方案（Cordis Group + 官方内置底座 + Hook 编排核）
 
+> 历史档案，不再维护。本文为 2026-12-12 的轻量化架构改造正式方案，文内未标注整体实施状态。现行架构见 [docs/ARCHITECTURE.md](../../ARCHITECTURE.md)，现行开发标准见 [docs/DEVELOPMENT-STANDARDS.md](../../DEVELOPMENT-STANDARDS.md)。
+
 - 日期：2026-12-12
 - 适用基线：`@wjj865-code/dsh-orchestrator@0.55.1`（分支 `main`，`8db5166`）
 - 目标宿主：**DeepSeek Harness (DSH) `>=0.2.2-rc.2 <0.3.0-0`**（已在本地真实 `0.2.2-rc.5` 隔离环境完成 P0 实测）

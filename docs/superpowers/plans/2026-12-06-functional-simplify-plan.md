@@ -1,5 +1,7 @@
 # dsh-orchestrator 函数式简化重构方案（待评审）
 
+> 历史档案，不再维护。本文起于 2026-12-06，文首原状态为「待评审，未改任何代码」，正文 §14–§26 后续补记了 Wave 1–5 的执行结果与 2026-12-07 最终状态，其中部分 B 项判定不改或撤回。现行架构见 [docs/ARCHITECTURE.md](../../ARCHITECTURE.md)，现行开发标准见 [docs/DEVELOPMENT-STANDARDS.md](../../DEVELOPMENT-STANDARDS.md)。
+
 > 维护档案（`docs/superpowers/` 不进 `scripts/check-docs.mjs` 行数预算）。
 > 状态：**待评审，未改任何代码**。本文只给判定与切分，不含实施。
 > 与 `2026-12-06-refactor-convergence.md` 的关系：那一轮是「行为严格不变」的结构收敛，

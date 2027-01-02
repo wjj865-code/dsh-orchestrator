@@ -102,13 +102,18 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/progress-watch.ts` | 进度心跳纯逻辑：确认进展/成功对外汇报提取、阶段与卡点判定、冷却上限、四字段短提醒 | `sentinel-state`（无 IO） |
 | `src/sentinel-surface.ts` | 为 `orch-sentinel` 保留旧宿主的继承工具过滤：预设 scope 执行 `tools.restrict({ allow: [] })`，不注册自有工具 | 预设 scope `tools` |
 | `src/agents.ts` | 宿主 `agents` 服务与 `subagent/*` 载荷的通用反查（`agentById` / `parentSessionIdOf`）；共享当前有效 preset 读取 `effectivePresetOf(ctx,agent)`（经 `ctx.get('agentPresets').presetForSession(agent.session)`，异常/缺失/空值降级）与 `livePresetOf(ctx,id)`（`agents.get` 后同一判据，供助理普通复用；守卫与哨兵/心跳复用前者，只有守卫按既有规则回退 header） | 无运行时依赖（duck-typing，惰性 `ctx.get`） |
+| `src/team.ts` | 官方 Agent Teams 任务投影的只读适配：`teamProjectionOf`（`subagents.rootOf` → `root.session` → `sessionProjections.getProjections`）、`advanceTaskBoundary`（同 Team root 水位单调不减）、`writableTaskOf`（写任务门禁合格谓词）；不写、不缓存、不复制 overlap 告警 | `state` 类型 |
+| `src/communication.ts` | 8 种消息模板与 5 型团队任务卡的目录、选择与纯渲染；不解析、不校验、不截断 | 无运行时依赖 |
+| `src/dispatch-limit.ts` | 助理派发并发准入：热读 `maxActiveTaskSessions`，只读官方 `agents` 运行态加启动窗口瞬时 token，满额或运行态不可读 fail-closed | `context` |
+| `src/report-write.ts` | 预设级插件 `dsh-orchestrator-report-write`：只在 explorer / planner / verifier 的 preset scope 注册 `orch_write_report` | `context`、`report-writer` |
+| `src/report-writer.ts` | `orch_write_report` 工具实现：只读三角色独占写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`，校验 slug / 内容 / 大小，临时文件完整写入后同目录硬链接原子发布 | `node:fs` / `node:crypto` / `node:path`、zod、`context`、`guards`、`state` |
 
 内核不注册任何 `task_*`、不写 SQLite、不维护队列、不监听 `agent/steer`；派发并发的瞬时 token 只覆盖 `assistant_create_coordinator` 的启动窗口，不是持久账本或调度器。模块边界：`state` 是 zod 边界与原子读写；`guards` 读公开 `agentTeam` 投影做写前门禁，并用 Git 子进程取前后快照、提交证据/违规，接线三条工具 Hook；`watchdog` / `prompt` 是事件或每步接线；`assistant` / `worktree` / `cabin` 负责异步会话、git 与宿主服务调用。除 `orch_mode`、写任务门禁与写后守卫的 fail-closed 结果外，失败只 `warn`，不阻断宿主工具链。
 
 ## 状态与状态根
 ```text
 <repo>/.dsh-orch/
-  state.json       # 阶段、开关、证据、违规、lastWriteAt
+  state.json       # 版本、阶段、开关、任务边界、证据、违规、lastWriteAt
   evidence.jsonl   # verify / stale 审计（追加写，失败 warn）
   violations.jsonl # 违规审计，每条 { time, agent, reason, paths }
 ```
@@ -116,7 +121,7 @@ dsh-orchestrator-bundle (cordis:group)
 ```ts
 { version: 1, active, phase, requireWorktreeOnParallel,
   evidence: [{ command, at, exitCode, stale }],
-  violations: [{ time, agent, reason, paths }], lastWriteAt?, lastSubagentEndAt?, updatedAt }
+  violations: [{ time, agent, reason, paths }], taskBoundary?: { teamRoot, watermark }, lastWriteAt?, lastSubagentEndAt?, updatedAt }
 ```
 
 - `phase`：`idle` / `plan` / `execute` / `verify` / `deliver`。`start` 把 `active` 置真并回到 `plan`，清空证据与 `lastWriteAt`；`complete` 成功后 `active=false, phase=deliver`；`cancel` 重置其余状态。三者都**保留** `violations` 历史。`requireWorktreeOnParallel` 是废弃持久化兼容位：schema/类型/default/读取保留以兼容旧 state，但 `start`/`cancel` 不再更新、`orch_mode status` 不再返回、不驱动保护，也不是保护开关。
@@ -185,7 +190,7 @@ dsh-orchestrator-bundle (cordis:group)
 | 预设 | 挂载要点（非穷举，以 `cordis.patch.yml` 与 `docs/TOOLS.md` 为准） |
 |---|---|
 | `orch-assistant` | persona、time-context、`tool-registry-native`（0.3+ 条件 native 根）、官方 `skill-filesystem` + `tool-skill`（只读技能正文）、`ask_user_question`、本插件 `assistant` 模块（含 `assistant_answer_question`）、`preset-tools` deny（写工具 / Shell / 终端类 / `cua_run_code`[仅继承同名根工具，dsh-cua 私有注册遮不住] / `wait_agent` / `orch_mode` / `team_task_*`） |
-| `orch-coordinator` | persona、agent-instructions、time-context、`tool-registry-native`（0.3+ 条件 native 根）、`ask_user_question`、只读 `tool-fs`（仅 `read`）与 `tool-fs-search`（`glob`/`grep`）、`schedule_*`、`present`、官方 `tool-session-control`（`session_send_message`）、`subagent`（spawn，允许四个子角色）、`subagent-control`、官方 `tool-worktree`（`enter_worktree`/`exit_worktree` 或 0.2.x `create_worktree`）、技能目录 `skills/coordinator`、`skills/planner`（含 `orch-model-routing`）、`skills/principles` 与 `skills/workflows`、compaction、`preset-tools` deny 名单 |
+| `orch-coordinator` | persona、agent-instructions、time-context、`tool-registry-native`（0.3+ 条件 native 根）、`ask_user_question`、只读 `tool-fs`（仅 `read`）与 `tool-fs-search`（`glob`/`grep`）、`schedule_*`、`present`、官方 `tool-session-control`（`session_send_message`）、`subagent`（spawn，允许四个子角色）、`subagent-control`、官方 `tool-worktree`（`enter_worktree`/`exit_worktree` 或 0.2.x `create_worktree`）、技能目录 `skills/coordinator`（含 `orch-model-routing`）、`skills/planner`、`skills/principles` 与 `skills/workflows`、compaction、`preset-tools` deny 名单 |
 | `orch-explorer` | persona、agent-instructions、time-context、`tool-registry-native`（0.3+ 条件 native 根）、`ask_user_question`、`tool-fs` 只读（`read: true`；`write`/`edit`/`applyPatch: false`）、平台 Shell（`enableRunInBackground: false`、`promoteOnTimeout: false`）、`tool-fs-search`、`tool-web`、`tool-session-control`、`preset-tools` 窄 deny（`&managedRootDeny`）、compaction |
 | `orch-planner` | persona、agent-instructions、time-context、`tool-registry-native`（0.3+ 条件 native 根）、`ask_user_question`、`tool-fs` 只读（仅 `read`）、平台 Shell（后台与 promote 关闭）、`tool-fs-search`、`tool-web`、技能目录 `skills/planner`、`skills/principles`、`skills/workflows`、`tool-skill`、`preset-tools` 窄 deny、compaction |
 | `orch-executor` | persona、agent-instructions、time-context、`ask_user_question`、`tool-fs` 全开（`read`/`write`/`edit`/`applyPatch`）、平台 Shell（后台与 promote 关闭）、`tool-fs-search`、`tool-worktree`（`enter_worktree`/`exit_worktree` 或 0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`skills/principles`、`skills/workflows`、`tool-skill`、`present`、`tool-session-control`、`preset-tools` 窄 deny、compaction；有意不挂 `tool-registry-native`，继承宿主根 |
@@ -198,14 +203,14 @@ dsh-orchestrator-bundle (cordis:group)
 
 | 目录 | 技能 |
 |---|---|
-| `skills/coordinator` | `grill-me`（需求澄清）、`orch-memory`（仅当前模型看得到相应 `memory_*` 工具时用）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、派发硬规则、任务 description 与回报格式）、`orch-verify`（按证据验收，必要时独立复核） |
+| `skills/coordinator` | `grill-me`（需求澄清）、`orch-memory`（仅当前模型看得到相应 `memory_*` 工具时用）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、派发硬规则、任务 description 与回报格式）、`orch-model-routing`（未配置静态路由时按任务难度自选模型与思考强度）、`orch-verify`（按证据验收，必要时独立复核） |
 | `skills/planner` | `plan-protocol`（机制分析、不变量与入口矩阵、计划草稿与报告格式） |
 | `skills/worker` | `executor-protocol`（执行者写任务门禁、隔离、自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines`（写码纪律） |
 | `skills/principles`、`skills/workflows` | `engineering-principles`（原则索引与署名约定）与 24 个 `principle-*` 叶子原则；`bug-fix`、`perf-issue`、`prototype`、`throughput-checkpoint`、`refactor`、`create-verification-skill`（按任务或需要加载） |
 
 技能通过官方 `skill-filesystem` 的 `customSkillDirs` 指向包内目录，由 `tool-skill` 加载；插件不再自己解析 SKILL.md、不注册 `ctx.skills`。其中 `skills/principles` 与 `skills/workflows` 由协调者、计划者、执行者与验收者四个角色通过各自的 `customSkillDirs` 共享挂载。
 
-七预设的 persona 只保留影响核心决策的必要信息与安全不变量，细节下放：assistant 不随包专属技能（仅挂官方 `skill-filesystem`+`tool-skill` 读用户/项目技能正文，无 `tool-fs`/任意 `read`/写/Shell，不能打开 `resourceBase` 下附件），分级、工作区/base 选择、isolation 与续派/汇报细则在 `src/assistant.ts` 的工具 description 与 schema；coordinator 的流程在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-verify`，planner 在 `plan-protocol` 及共享的 `skills/principles`（原则索引与叶子原则）、`skills/workflows`（任务工作流）按需技能，executor 在 `executor-protocol` 及共享的 `skills/principles`、`skills/workflows` 按需技能；explorer 不挂技能，证据分级与只读自含 persona；verifier 的审查项同时由常驻 persona 与运行时状态卡护栏承载（`src/prompt.ts` 的 ROLE_HINT 输出稳定维度 `change-size` / `project-standards`，仅 verifier 携带并由 prompt 测试按渲染结果断言），需要简化与外科手术式改动的判据时按需用 `skill` 加载随包 `karpathy-guidelines`（通用写码准则，提供不了改动量阈值或项目规范清单，项目规范仍以目标项目实际规范为准），也可按需加载共享的 `engineering-principles` 原则索引；sentinel 不挂技能，细则随运行时数据包下发，persona 只留角色、三把尺、证据引用与严格 JSON 纪律。
+七预设的 persona 只保留影响核心决策的必要信息与安全不变量，细节下放：assistant 不随包专属技能（仅挂官方 `skill-filesystem`+`tool-skill` 读用户/项目技能正文，无 `tool-fs`/任意 `read`/写/Shell，不能打开 `resourceBase` 下附件），分级、工作区/base 选择、isolation 与续派/汇报细则在 `src/assistant.ts` 的工具 description 与 schema；coordinator 的流程在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-model-routing` / `orch-verify`，协调者与计划者都用 `plan-protocol` 及共享的 `skills/principles`（原则索引与叶子原则）、`skills/workflows`（任务工作流）按需技能，executor 在 `executor-protocol` 及共享的 `skills/principles`、`skills/workflows` 按需技能；explorer 不挂技能，证据分级与只读自含 persona；verifier 的审查项同时由常驻 persona 与运行时状态卡护栏承载（`src/prompt.ts` 的 ROLE_HINT 输出稳定维度 `change-size` / `project-standards`，仅 verifier 携带并由 prompt 测试按渲染结果断言），需要简化与外科手术式改动的判据时按需用 `skill` 加载随包 `karpathy-guidelines`（通用写码准则，提供不了改动量阈值或项目规范清单，项目规范仍以目标项目实际规范为准），也可按需加载共享的 `engineering-principles` 原则索引；sentinel 不挂技能，细则随运行时数据包下发，persona 只留角色、三把尺、证据引用与严格 JSON 纪律。
 
 ## 失败与降级
 

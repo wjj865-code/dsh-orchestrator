@@ -1,5 +1,7 @@
 # 子会话 settle 的 stopReason：取值与时序（S1 结算闭环的探针依据）
 
+> 历史档案，不再维护。本文日期为 2026-11-15，针对 DSH 0.2.2-rc.3 记录 stopReason 取值与时序，源码级 15 项检查全命中，真机跑了 7 个场景。当前官方机制契约见 [docs/DSH-BUILTINS.md](../DSH-BUILTINS.md)，当前真机探测方法见 [docs/testing.md](../testing.md#4-真机-e2epnpm-run-probe) 第 4 节。
+
 - 日期：2026-11-15
 - 对象：DeepSeek Harness 0.2.2-rc.3（`dsh --version`），安装包 `C:/Users/72489/AppData/Local/Programs/DeepSeek Harness/resources/app.asar`，Node v22.23.2
 - 目的：S1「消费 settle 的 stopReason/output，自动把台账从 running 更新为 done/cancelled/failed/orphaned」需要先确认：平台到底给哪些值、什么时候给、续派后还给不给。
