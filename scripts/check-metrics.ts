@@ -14,9 +14,6 @@
 //   node scripts/check-metrics.ts            # 与基线比较（pretest）
 //   node scripts/check-metrics.ts --json     # 只打印当前值
 //   node scripts/check-metrics.ts --update   # 冻结/更新基线（含未分类 JSON.parse 时拒绝写入）
-//
-// JSON.parse 站点的人工分类（classification + reason）按 (file, snippet) 一对一继承：snippet 是所在语句去多余空白后的文本，
-// 上方增删行只改行号不影响继承；新增或改写语句得到 unclassified，必须人工审核分类后才能 --update，避免旧行号分类被冒领。
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, sep } from 'node:path'
 import { z } from 'zod'
