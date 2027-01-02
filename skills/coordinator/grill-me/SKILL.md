@@ -43,7 +43,7 @@ whenToUse: 判级命中协调者常驻四档表的「先确认」或「先计划
 
 ## 决策记录（三栏）
 
-拷问结束必须产出一张三栏决策记录。决策记录作为任务卡字段的依据，不整表写入 `team_task_create` 的 `description`。任务卡渲染器忽略未知 key，`description` 按对应角色任务卡的纯渲染格式填写，首行声明回报模板，字段口径见 [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md#消息模板与团队任务卡) 的「消息模板与团队任务卡」。派发时把相关结论写进给 `orch-executor` 与 `orch-verifier` 的 prompt，别让子代理再猜一遍；派发 prompt 可用〈任务单〉并注明关联 task id，无则省略：
+拷问结束必须产出一张三栏决策记录。决策记录作为任务卡字段的依据，不整表写入 `team_task_create` 的 `description`。`description` 按对应角色任务卡的书写约定填写（未知 key 忽略，首行声明回报模板），字段口径见 [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md#消息模板与团队任务卡) 的「消息模板与团队任务卡」。派发时把相关结论写进给 `orch-executor` 与 `orch-verifier` 的 prompt，别让子代理再猜一遍；派发 prompt 可用〈任务单〉并注明关联 task id，无则省略：
 
 | 决策点 | 你定的 | 影响 / 后续动作 |
 |---|---|---|

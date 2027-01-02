@@ -88,7 +88,7 @@
 | `team_task_update` | 用原生动作维护状态/owner/依赖：claim、release、complete、edit、set_dependencies、reassign、delete 等；带 `expected_revision` 做 CAS。Lead 用 `reassign`（可先 `edit`）把任务交给具名执行者；执行者可通过官方 claim/create/reassign 自授权，插件不再以 `claim`/`write_scopes` edit 或 Lead 身份拒绝，`team_task_*` 在写任务门禁中豁免。任务 `complete`/`release`/改派/删除后，下一次非豁免写工具调用被 `ORCH_TASK_REQUIRED` 拒绝且不执行。status/owner/ready/revision/writeScopeWarnings 由 Team 板维护，不写进 subject/description |
 | `team_task_list` / `team_task_get` | 读任务板或单任务的任务视图：`id` / `revision` / `subject` / `description` / `status` / `owner` / `blockedBy` / `writeScopes` / `ready` / `writeScopeWarnings`；`blocked_by` 与 `write_scopes` 是写工具入参；插件不镜像任务板 |
 
-任务板是任务图与任务范围的唯一真源；官方 `team_task_*` schema 不改、无自定义字段，任务卡只是 description 的提示层纯渲染草案。`write_scopes` 的官方重叠 warning 只对 pending/in_progress 对照其他 in_progress 动态派生，可能漏报 pending-pending 或大小写等价路径，不阻断、不主动推送、不持久化；插件不复制告警、不按路径拦截、也不以 warning 当授权。写任务门禁只从公开 `agentTeam` 投影检查调用者本人是否有 `in_progress` 任务、任务 id 高于当前边界水位且同 Team root（投影读取链与 fail-closed 见 [ARCHITECTURE](ARCHITECTURE.md#状态与状态根)）；插件 state 只存 `active` / `phase` / 任务边界 `taskBoundary` / 证据与违规。
+任务板是任务图与任务范围的唯一真源；官方 `team_task_*` schema 不改、无自定义字段，任务卡只是 description 的提示层写法约定（没有运行时渲染器）。`write_scopes` 的官方重叠 warning 只对 pending/in_progress 对照其他 in_progress 动态派生，可能漏报 pending-pending 或大小写等价路径，不阻断、不主动推送、不持久化；插件不复制告警、不按路径拦截、也不以 warning 当授权。写任务门禁只从公开 `agentTeam` 投影检查调用者本人是否有 `in_progress` 任务、任务 id 高于当前边界水位且同 Team root（投影读取链与 fail-closed 见 [ARCHITECTURE](ARCHITECTURE.md#状态与状态根)）；插件 state 只存 `active` / `phase` / 任务边界 `taskBoundary` / 证据与违规。
 
 ## 技能
 
