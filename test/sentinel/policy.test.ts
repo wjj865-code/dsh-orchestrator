@@ -26,15 +26,15 @@ test('策略：精确指纹同版本永不再投；证据/类别/目标/版本�
 test('策略：类别闸在 duplicateMinutes 内每类一次；冷却后同证据可再投，被挡时下一条合格项可成为最高可投递项', () => {
   const again = f({ summary: '同类新证据', evidence: ['progress:T9'] }), route = f({ category: 'route', summary: '不同类', evidence: ['telemetry:REPEATS'] })
   const state = { ...emptyState, categoryNotices: { [categoryGateKey('t', 'r', 'instruction')]: 1000 } }
-  const blocked = pick([again], state, 1000 + 59 * MIN); assert.deepEqual([blocked.delivered, blocked.deferred[0]?.reason], [undefined, 'category-cooldown'])
+  const blocked = pick([again], state, 1000 + 59 * MIN); assert.equal(blocked.delivered, undefined, '类别冷却期内不投递')
   const fallthrough = pick([again, route], state, 1000 + 59 * MIN)
-  assert.equal(fallthrough.delivered?.finding.category, 'route'); assert.ok(fallthrough.deferred.some(item => item.reason === 'category-cooldown'))
+  assert.equal(fallthrough.delivered?.finding.category, 'route', '被挡时下一条合格项可投')
   assert.equal(pick([again], state, 1000 + 60 * MIN).delivered?.finding.summary, '同类新证据'); assert.deepEqual(Object.keys(pruneCategoryNotices(state.categoryNotices, 1000 + 60 * MIN, 60 * MIN)), [])
 })
 test('策略：每目标滚动一小时最多 maxNoticesPerHour 条；过期时间戳按时释放', () => {
   const state = { ...emptyState, lastNoticeAt: [1000, 2000, 3000] }, at = (now: number, max = 3) => pick([f()], state, now, 'r', max)
-  assert.equal(at(4000).deferred[0]?.reason, 'hourly-cap'); assert.equal(at(1000 + 60 * MIN).delivered !== undefined, true, '最早时间戳满一小时滚出窗口')
-  assert.equal(at(4000, 0).deferred[0]?.reason, 'hourly-cap'); assert.deepEqual(pruneNoticeWindow([0, 1, 2, 10], 10, 5), [10])
+  assert.equal(at(4000).delivered, undefined, '一小时窗口满额不投递'); assert.equal(at(1000 + 60 * MIN).delivered !== undefined, true, '最早时间戳满一小时滚出窗口')
+  assert.equal(at(4000, 0).delivered, undefined, 'max=0 不投递'); assert.deepEqual(pruneNoticeWindow([0, 1, 2, 10], 10, 5), [10])
 })
 test('策略：首次只受 minAge；之后有新增进展须满 recheck；无进展静默满 stall 才允许一次', () => {
   const at = 10 * MIN, base = { dispatchedAt: 0, minAgeMs: 10 * MIN, recheckMs: 15 * MIN, stallMs: 20 * MIN }

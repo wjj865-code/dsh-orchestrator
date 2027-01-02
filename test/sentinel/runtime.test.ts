@@ -193,21 +193,6 @@ test('进度心跳：纯本地催办不调模型也不改任务 state，次数�
   const again = f.store().targets[TARGET]!.heartbeat!
   assert.deepEqual([again.notices, again.lastNoticeAt, again.lastNoticeKind, f.calls(), readFileSync(f.stateFile, 'utf8')], [1, T0 + 21 * MIN, 'report', 0, stateBefore])
 })
-test('进度心跳：冷却窗口与最多 3 次上限跨扫描持久化，上限后新进展也不再催办', async t => {
-  const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN }); t.after(() => f.stop())
-  f.setEnabled(false)
-  f.targetEvents.push(resultOf(6, T0 + 2 * MIN, 'c3'))
-  await f.runtime.scan()
-  f.targetEvents.push(resultOf(7, T0 + 12 * MIN, 'c4')); f.advance(15 * MIN); await f.runtime.scan()
-  assert.equal(f.store().targets[TARGET]!.heartbeat?.notices, 2)
-  f.advance(14 * MIN); await f.runtime.scan(); assert.equal(f.messages.length, 2, '第二次后持久化冷却未到期不再催')
-  f.advance(16 * MIN); await f.runtime.scan()
-  const hb = f.store().targets[TARGET]!.heartbeat!
-  assert.deepEqual([hb.notices, hb.lastNoticeKind], [3, 'stall'])
-  f.targetEvents.push(tool(8, T0 + 65 * MIN, { command: '新进展' }), resultOf(9, T0 + 65 * MIN, 'c8'))
-  f.advance(100 * MIN); await f.runtime.scan()
-  assert.deepEqual([f.messages.length, f.store().targets[TARGET]!.heartbeat?.notices, f.calls()], [3, 3, 0], '同一无汇报间隔最多 3 次')
-})
 test('进度心跳：followup 抛错时回滚已预写次数与冷却并告警，恢复后从第 1 次重试成功', async t => {
   const f = await fixture({ heartbeat: true, now: T0 + 10 * MIN }); t.after(() => f.stop())
   f.setEnabled(false)

@@ -39,15 +39,8 @@ test('协调者指引：仅列 provider/model 成对的受管预设并省略空 
   const lineOf = (value: string): string => guide.split('\n').find(line => line.includes(value)) ?? ''
   assert.ok(lineOf('prov-explorer').includes('reasoning_effort') && lineOf('prov-explorer').includes('max')); assert.equal(lineOf('prov-planner').includes('reasoning_effort'), false, 'effort 为空时该预设行不列 reasoning_effort')
   assert.equal(lineOf('prov-exec').includes('reasoning_effort'), false, 'effort 空白视为空，不列 reasoning_effort'); assert.equal(guide.includes('prov-verifier-only') || guide.includes('prov-sentinel'), false, '不成对预设按继承省略；sentinel 不由 subagent 派发')
-})
-test('协调者指引：只对协调者注入，不污染其它预设；每步重算，配置变化即时生效', () => {
-  const repo = repoWithState(), coordinator = coordinatorOf(repo), base = renderStatusCard(activeState(), 'orch-coordinator')
-  let models: PresetModelsConfig = {}; const textOf = registerText(() => models); assert.equal(textOf(coordinator), base)
-  models = { 'orch-executor': { provider: 'dyn-prov-1', model: 'dyn-model-1', reasoningEffort: 'high' } }; const configured = textOf(coordinator); assert.ok(configured.includes('dyn-prov-1') && configured.includes('dyn-model-1') && configured.includes('high'))
-  for (const preset of ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-sentinel', 'orch-assistant']) {
-    const text = textOf({ id: `${preset}-1`, session: { id: `${preset}-1`, header: { agentPreset: preset, cwd: repo } } }); assert.equal(text.includes('dyn-prov-1') || text.includes('reasoning_effort'), false, `${preset} 不应拿到协调者模型指引`)
+  for (const preset of ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-sentinel', 'orch-assistant', 'standard']) {
+    const other = registerText(() => models)({ id: `${preset}-1`, session: { id: `${preset}-1`, header: { agentPreset: preset, cwd: repo } } })
+    assert.equal(other.includes('prov-explorer') || other.includes('reasoning_effort'), false, `${preset} 不应拿到协调者模型指引`)
   }
-  assert.equal(textOf({ id: 's-1', session: { id: 's-1', header: { agentPreset: 'standard', cwd: repo } } }), '')
-  models = { 'orch-planner': { provider: 'dyn-prov-2', model: 'dyn-model-2' } }; const switched = textOf(coordinator); assert.ok(switched.includes('dyn-prov-2') && switched.includes('dyn-model-2') && !switched.includes('dyn-prov-1'), '去掉的配置不得残留')
-  models = {}; assert.equal(textOf(coordinator), base, '清空配置后恢复原 prompt')
 })

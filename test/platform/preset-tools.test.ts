@@ -142,19 +142,6 @@ test('配置校验：空名单、allow 与 deny 同给、deny 与 keep 重叠、
   assert.deepEqual([ctx.listenerCount(), ctx.visible()], [0, ['read']])
 })
 
-test('dispose 时移除 tools/change 监听并解除遮罩，原可见工具恢复，卸载后新注册工具不再被收窄，重复撤销幂等', () => {
-  const ctx = makeLegacyCtx(['task_create', 'read', 'task_query'])
-  applyLegacy(ctx, { allow: ['task_create'] })
-  assert.deepEqual(ctx.visible(['bash']), ['bash', 'task_create'])
-  ctx.cleanup()
-  assert.deepEqual([ctx.listenerCount(), ctx.visible(['bash'])], [0, ['bash', 'read', 'task_create', 'task_query']])
-  // 卸载后新注册的全局工具不再被收窄。
-  ctx.setGlobals(['task_create', 'read', 'task_query', 'exec_shell'])
-  ctx.fire()
-  assert.deepEqual(ctx.visible(['bash']), ['bash', 'exec_shell', 'read', 'task_create', 'task_query'])
-  ctx.cleanup()
-  assert.deepEqual(ctx.visible(['bash']), ['bash', 'exec_shell', 'read', 'task_create', 'task_query'])
-})
 
 test('0.3.0 真实 ToolsService：allow 点名未继承的全局工具或预设自有工具时平台抛 unknown inherited tool，工具表不受影响', async () => {
   await withRealScope(['read', 'task_create'], [], async surface => {

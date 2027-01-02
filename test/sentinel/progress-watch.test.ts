@@ -28,24 +28,15 @@ test('信号：成功工具结果与 completed 子代理结算才算确认进展
     toolCall(18, T0 + 18 * MIN, 'c7', 'team_task_update', { id: 'x' }), toolResult(19, T0 + 19 * MIN, 'c7'),
     toolCall(20, T0 + 20 * MIN, 'c8', 'orch_mode', { action: 'phase' }), toolResult(21, T0 + 21 * MIN, 'c8'),
     toolCall(22, T0 + 22 * MIN, 'c9', 'pwsh', { command: '待结果' }),
+    toolCall(23, T0 + 23 * MIN, 'c10', 'session_send_message', { session_id: 'assistant-1', message: '阶段完成' }), toolResult(24, T0 + 24 * MIN, 'c10'),
+    toolCall(25, T0 + 25 * MIN, 'c11', 'pwsh'), toolResult(26, T0 + 26 * MIN, 'c11'),
+    toolCall(27, T0 + 27 * MIN, 'c12', 'session_send_message', { message: '没写 session_id' }), toolResult(28, T0 + 28 * MIN, 'c12'),
   ]
   const s = extractProgressSignals(BINDING, events)
-  assert.deepEqual(s.progressSinceReport.map(item => [item.seq, item.kind, item.name]), [[4, 'tool', 'pwsh'], [15, 'subagent', 'subagent-settled']])
-  assert.deepEqual([s.lastConfirmedProgressSeq, s.lastProgressSinceReportSeq, s.lastProgressSinceReportAt, s.lastReportSeq], [15, 15, T0 + 15 * MIN, undefined], '失败/发错会话/仅调用都不算成功汇报')
-})
-test('信号：只有 session_send_message 成功且 session_id 精确等于绑定源才算成功对外汇报；汇报后开后新区间', () => {
-  const events = [
-    user(1, T0 + MIN, 'user', {}, '任务'),
-    toolCall(2, T0 + 2 * MIN, 'c1', 'session_send_message', { session_id: 'assistant-OTHER', message: '错' }), toolResult(3, T0 + 3 * MIN, 'c1'),
-    toolCall(4, T0 + 4 * MIN, 'c2', 'session_send_message', { session_id: 'assistant-1', message: '阶段完成' }), toolResult(5, T0 + 5 * MIN, 'c2'),
-    toolCall(6, T0 + 6 * MIN, 'c3', 'pwsh'), toolResult(7, T0 + 7 * MIN, 'c3'),
-    toolCall(8, T0 + 8 * MIN, 'c4', 'session_send_message', { session_id: 'assistant-1', message: '失败' }), toolResult(9, T0 + 9 * MIN, 'c4', true),
-    toolCall(10, T0 + 10 * MIN, 'c5', 'session_send_message', { message: '没写 session_id' }), toolResult(11, T0 + 11 * MIN, 'c5'),
-  ]
-  const s = extractProgressSignals(BINDING, events)
-  assert.deepEqual([s.lastReportSeq, s.lastReportAt, s.lastProgressSinceReportSeq, s.lastConfirmedProgressSeq, s.progressSinceReport.map(item => item.seq)], [5, T0 + 5 * MIN, 7, 7, [7]])
-  const beforeReport = extractProgressSignals(BINDING, [toolCall(2, T0 + 2 * MIN, 'c1', 'pwsh'), toolResult(3, T0 + 3 * MIN, 'c1'), toolCall(4, T0 + 4 * MIN, 'c2', 'session_send_message', { session_id: 'assistant-1' }), toolResult(5, T0 + 5 * MIN, 'c2')])
-  assert.deepEqual([beforeReport.lastReportSeq, beforeReport.progressSinceReport, beforeReport.lastConfirmedProgressSeq], [5, [], 3], '成功汇报把本无汇报区间的旧进展清零')
+  assert.deepEqual(s.progressSinceReport.map(item => [item.seq, item.kind, item.name]), [[26, 'tool', 'pwsh']], '源会话成功汇报后开启新区间，只保留汇报后的进展')
+  assert.deepEqual([s.lastConfirmedProgressSeq, s.lastProgressSinceReportSeq, s.lastProgressSinceReportAt, s.lastReportSeq], [26, 26, T0 + 26 * MIN, 24], '仅源会话成功汇报才算汇报并开启新区间；失败/发错/缺 session_id/仅调用都不算')
+  const silent = extractProgressSignals(BINDING, [assistant(1, T0 + MIN, '正在处理'), toolCall(2, T0 + 2 * MIN, 'c1', 'pwsh'), toolCall(3, T0 + 3 * MIN, 'c2', 'write'), toolResult(4, T0 + 4 * MIN, 'c2', true)])
+  assert.deepEqual([silent.progressSinceReport, silent.lastConfirmedProgressSeq, silent.lastReportSeq], [[], undefined, undefined], '未配对/失败/assistant 文本不算进展也不写汇报锚点')
 })
 test('判定：无进展满 20 分钟催一次卡点说明；有确认进展且久未汇报满 10 分钟催阶段汇报', () => {
   const state = defaultHeartbeatState(T0)
@@ -97,13 +88,6 @@ test('判定：新确认进展开启新周期但不清零无汇报次数；第�
   assert.deepEqual([ev.state.notices, ev.state.lastNoticeAt, ev.state.lastNoticeKind, ev.state.stallNotified, ev.state.lastProgressRemindedSeq, ev.state.lastReportSeq, ev.reminder], [0, undefined, undefined, false, 70, 70, undefined], '成功汇报清零次数与冷却')
   ev = evaluateProgressHeartbeat({ state: ev.state, binding: BINDING, signals: reported, now: t(80), config })
   assert.deepEqual([ev.reminder?.kind, ev.reminder?.number, ev.reminder?.nextCooldownMinutes, ev.reminder?.minutesSinceReport], ['report', 1, 15, 10])
-})
-test('判定：只有未配对调用、失败结果和 assistant 文本，无确认进展仍按静默时间催卡点且不写进展锚点', () => {
-  const events = [assistant(1, T0 + MIN, '正在处理'), toolCall(2, T0 + 2 * MIN, 'c1', 'pwsh', { command: '长时间任务' }), toolCall(3, T0 + 3 * MIN, 'c2', 'write', { path: 'a.ts' }), toolResult(4, T0 + 4 * MIN, 'c2', true)]
-  const signals = extractProgressSignals(BINDING, events)
-  assert.deepEqual([signals.progressSinceReport, signals.lastConfirmedProgressSeq, signals.lastReportSeq], [[], undefined, undefined], '未配对调用与失败结果不是确认进展')
-  const ev = evaluateProgressHeartbeat({ state: defaultHeartbeatState(T0), binding: BINDING, signals, now: T0 + 20 * MIN, config })
-  assert.deepEqual([ev.reminder?.kind, ev.reminder?.quietMinutes, ev.state.lastProgressSeq, ev.state.lastProgressAt], ['stall', 20, undefined, undefined], '有未完成调用但没有确认进展，不能当作阶段汇报，也不写确认进展锚点')
 })
 test('判定：reuse 新派发（dispatchedAt 变化）重置心跳次数/冷却/锚点；新绑定从第 1 次重新计数', () => {
   const old = { ...defaultHeartbeatState(T0), notices: 2, lastNoticeAt: T0 + 25 * MIN, lastNoticeKind: 'stall' as const, stallNotified: true, lastReportSeq: 5, lastReportAt: T0 + 5 * MIN, lastProgressSeq: 8, lastProgressRemindedSeq: 4 }

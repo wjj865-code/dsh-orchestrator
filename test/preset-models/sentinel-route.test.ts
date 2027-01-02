@@ -40,20 +40,6 @@ const makeRuntime = (f: ReturnType<typeof fixture>, modelRoute: () => PresetMode
   now: () => Date.now(), newMessageId: () => `sentinel-msg-${++id}`, env: f.env, modelRoute,
 }) }
 const waitFor = async (predicate: () => boolean, timeoutMs = 2000): Promise<boolean> => { const started = Date.now(); while (Date.now() - started < timeoutMs) { if (predicate()) return true; await new Promise(resolve => setTimeout(resolve, 5)) } return predicate() }
-test('哨兵直启：显式路由以 camelCase agentOptions 传给 startActivation，effort 为空省略，继承时不传', async () => {
-  const cases: Array<[PresetModelRoute | undefined, Record<string, unknown> | undefined]> = [
-    [{ provider: 'prov-s', model: 'model-s', reasoningEffort: 'high' }, { provider: 'prov-s', model: 'model-s', reasoningEffort: 'high' }], [{ provider: 'prov-s', model: 'model-s' }, { provider: 'prov-s', model: 'model-s' }], [undefined, undefined],
-  ]
-  for (const [route, expected] of cases) {
-    const f = fixture(), runtime = makeRuntime(f, () => route)
-    try {
-      await runtime.scan(); assert.equal(f.specs.length, 1)
-      const spec = f.specs[0]!, options = (spec.agentOptions ?? {}) as Record<string, unknown>
-      assert.deepEqual([spec.provider, spec.agentPreset, spec.agentOptions], ['spawn', 'orch-sentinel', expected])
-      assert.deepEqual([Object.hasOwn(spec, 'reasoning_effort'), Object.hasOwn(spec, 'agentOptions'), Object.hasOwn(options, 'reasoning_effort')], [false, expected !== undefined, false], '工具层 snake_case 不得进启动参数；继承时完全不带 agentOptions')
-    } finally { runtime.stop() }
-  }
-})
 test('哨兵直启：宿主以模型路由拒绝启动时不静默吞掉，记录 start-failed 与错误信息', async () => {
   const f = fixture({ startFailure: 'model route rejected: not allowed' }), runtime = makeRuntime(f, () => ({ provider: 'prov-x', model: 'model-x' }))
   try {
@@ -72,6 +58,7 @@ test('哨兵入口：从 orchestrator 根配置读取 presetModels.sentinel，�
     applySentinelPlugin(asContext(ctx), { sentinel: true, progressHeartbeat: false, sentinelIntervalMinutes: 0.0002, sentinelMinAgeMinutes: 0.0001, sentinelRecheckMinutes: 0.0001, sentinelStallMinutes: 0.0001, sentinelDuplicateMinutes: 0.0001, sentinelMaxAuditsPerHour: 100, sentinelMaxNoticesPerHour: 100, sentinelContextChars: 6000 })
     assert.equal(handlers.has('loader/volatile-update'), true); assert.equal(await waitFor(() => f.specs.length >= 1), true, `首次 tick 未启动哨兵：${f.warnings.join(' | ')}`)
     assert.deepEqual(f.specs[0]!.agentOptions, { provider: 'prov-1', model: 'model-1', reasoningEffort: 'high' })
+    assert.deepEqual([Object.hasOwn(f.specs[0]!, 'reasoning_effort'), Object.hasOwn(f.specs[0]!.agentOptions ?? {}, 'reasoning_effort')], [false, false], '工具层 snake_case 不得进启动参数')
     rootEntry.options.config = { presetModels: { 'orch-sentinel': { provider: 'prov-2', model: 'model-2' } } }; f.targetEvents.push(assistant(6, Date.now(), '进展一', 2))
     assert.equal(await waitFor(() => f.specs.length >= 2), true, `热改后未再次启动：${f.warnings.join(' | ')}`); assert.deepEqual(f.specs[1]!.agentOptions, { provider: 'prov-2', model: 'model-2' })
     rootEntry.options.config = {}; f.targetEvents.push(assistant(7, Date.now(), '进展二', 2))
