@@ -12,7 +12,7 @@
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
 //        解析出的新会话工具表仍直接包含它，并由该 explorer 实际调用它向 assistant 会话回传成功
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator、skills/planner、skills/worker（executor-protocol）及共享原则/工作流目录；executor 发现 executor-protocol 与随包 poteto 工作流/原则；verifier 发现随包 principles 与 workflows 并实际调用 skill 加载 principle-laziness-protocol
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator、skills/planner、skills/worker（executor-protocol / verifier-protocol）及共享原则/工作流目录；executor 发现 executor-protocol 与随包 poteto 工作流/原则；verifier 发现随包 worker（verifier-protocol）/principles/workflows 并实际调用 skill 加载 principle-laziness-protocol
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 宿主登记指挥舱与目标工作区，助理实际列举并按 ID 派发；根工具 workspace_active_branches 仍对非哨兵六个预设可见，协调者按目标 workspace_id 查询得到目标仓库的 main 分支
 //      - 隔离安装的 loader 不含 auto-memory 行
@@ -667,7 +667,7 @@ export function apply(ctx) {
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
       const coordMissingReadTools = ['read', 'glob', 'grep'].filter(name => !coord.toolNames.includes(name))
       const coordLeakedRootTools = leakedRootTools(coord)
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'executor-protocol', 'architect', 'orch-memory', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'verifier-protocol', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'executor-protocol', 'architect', 'orch-memory', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
       const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
@@ -926,7 +926,7 @@ export function apply(ctx) {
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      const missingVerifierSkills = ['principle-laziness-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works'].filter(s => !verifier.skillNames.includes(s))
+      const missingVerifierSkills = ['verifier-protocol', 'principle-laziness-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works'].filter(s => !verifier.skillNames.includes(s))
       report.checks.verifier.missingSkills = missingVerifierSkills
       if (missingVerifierSkills.length > 0) report.errors.push('missing verifier skills: ' + missingVerifierSkills.join(', '))
       const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-principle-laziness', { name: 'principle-laziness-protocol' })

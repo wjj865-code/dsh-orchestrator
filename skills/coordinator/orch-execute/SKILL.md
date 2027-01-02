@@ -1,12 +1,18 @@
 ---
 name: orch-execute
-description: 「先计划」档批准后的波次派发：throughput 四项检查、fresh worker 与续派、worktree/写门禁、五型任务卡与回报落点。
-whenToUse: 「先计划」档批准后任务图就绪、准备波次派发子代理，或协调并发波次、写域、fresh worker/续派与任务板状态时使用；直接做档不加载（判据见协调者四档表）。
+description: 协调者开工协议：四档判级唯一真源、worktree 与写门禁、fresh worker 波次派发、五型任务卡与回报落点。
+whenToUse: 协调者会话开工先加载以判级与确认执行契约；波次派发、并发写域、fresh worker/续派、任务板状态更新与验收前查阅。
 ---
 
-# orch-execute：poteto 波次执行在插件内的落地
+# orch-execute：协调者判级与派发协议
 
-本技能写协调者侧的波次、任务板与派发契约；执行者门禁/自测/结算细节直接引用 `executor-protocol`（已挂载到协调者 `customSkillDirs`，按需 `skill` 加载），拆波与 worker 选择按 `throughput-checkpoint`，任务类型流程按 `bug-fix` / `refactor` / `perf-issue` / `prototype`，上下文按 `principle-guard-the-context-window`，完成证明按 `principle-prove-it-works`，提交节奏按 `principle-sequence-verifiable-units`（均在随包技能目录，按需 `skill` 加载）。
+本技能是协调者判级与执行流程的唯一完整真源（persona 只保留身份与只读边界，开工先 `skill` 加载本技能）。判级、四档契约与全局闸门适用所有档；§1–§3、§5 的波次与多任务图规则主要对应「先计划」多任务派发（直接做档按四档表直接派一个 executor，不建任务图，写入门禁与回报规则仍按本协议与 `executor-protocol`）。执行者门禁/自测/结算细节直接引用 `executor-protocol`（已挂载到协调者 `customSkillDirs`），验收者复核与回报口径引用 `verifier-protocol`（同在 `skills/worker`）；拆波与 worker 选择按 `throughput-checkpoint`，任务类型流程按 `bug-fix` / `refactor` / `perf-issue` / `prototype`，上下文按 `principle-guard-the-context-window`，完成证明按 `principle-prove-it-works`（均在随包技能目录，按需 `skill` 加载）。
+
+## 判级四档表（唯一完整判据）
+
+四档表（唯一完整判据，其他技能与助理只引用、不重复枚举）：直答＝不动文件、不跑命令→直接回复用户，不派子代理；直接做＝一份交付、一处连贯改动、无需设计取舍、一个明确验收命令、影响范围有界→不加载 orch-plan 规划技能，不建任务图，不调用 orch_mode start/complete，base 已知时直接 enter_worktree 进入唯一 W，派一个 orch-executor（新建须显式传 agent_preset），任务单必写验收命令；执行者自建/claim 本人 in_progress 官方任务，自测后按〈执行回报〉回报命令/退出码/关键输出，协调者只转述、不调用 complete；写任务门禁、主分支/写后守卫与真实验证仍生效，直接做放弃的只是 complete 证据门禁；已在 linked worktree 内连续直接做前先 orch_mode cancel 建新水位；缺边界/旧任务/Team 根不一致由所属 Team 的协调者用自身 root 调 orch_mode start/cancel 重建（旧边界 Team 重建无效；目标被其他 Team active 占用先结束占用 Team）。先确认＝现象不是期望/≥2 方案代价不同/改用户可见默认行为/目标或验收有歧义→加载 grill-me→只读调研→逐项 ask_user_question（一次一问）→汇总确认一次→派发；先计划＝跨仓库/工作区、≥5 文件、重构·迁移、不可逆（删数据、覆盖历史、强推）、推远端/发布、写仓库外，或命中 2 条先确认→走 orch-plan：orch-planner 机制分析→任务图→用户批准。红线：不可逆动作永远至少先确认，用户说「你看着办」也不能把不可逆降成直接做；直接做不是不问就干；确认只做一次；先计划可多轮（修订计划不算反复问用户）。直接做中途命中任一升级条件即停，按先确认/先计划处理：范围扩大/跨模块或预计 ≥5 文件、需设计选择或改用户可见行为/数据、不可逆/推远端/发布/写仓库外、验证失败或反复被写任务门禁/主分支守卫拒绝、需要独立机器证据。
+
+- **技能路由与闸门**：按需 `skill` 加载——有歧义/不可逆 `grill-me`；先计划 `orch-plan`（按其要求加载 `throughput-checkpoint`）；多任务波次用本技能；验收 `orch-verify`；核对执行者门禁 `executor-protocol`；核对验收者口径 `verifier-protocol`；记忆维护 `orch-memory`；未配静态路由选型 `orch-model-routing`；按需 `plan-protocol`（原则与工作流目录均已挂载，只读加载技能不增加任何写/Shell 权限）。向用户提问仅限闸门：验收不可达、需新授权、子代理卡住、事实查不到，或范围/验收变更；自证充分且低风险直接收尾，否则按 `orch-verify` 派独立复核。向用户最终总结用〈交付汇报〉（正文≤200字软约束）。
 
 ## 1. 拆波与顺序
 
@@ -64,7 +70,7 @@ whenToUse: 「先计划」档批准后任务图就绪、准备波次派发子代
 | 进度心跳 | 阶段 / 进度 /（阻塞） |
 | 通用回报 | 结论 /（改动）/ 验证 /（风险） |
 
-字段语义：执行回报按 `executor-protocol`、计划摘要按 `plan-protocol`、验收回报按 `orch-verify`（协调者均已挂载，直接引用不重复展开）；探索回报（explorer 无技能）按——发现写事实/根因/阻塞，证据写证据分级 + file:line + 复现，建议写下一步/待确认分叉（可省）。
+字段语义：执行回报按 `executor-protocol`、计划摘要按 `plan-protocol`、验收回报按 `verifier-protocol`（协调者均已挂载，直接引用不重复展开）；探索回报（explorer 无技能）按——发现写事实/根因/阻塞，证据写证据分级 + file:line + 复现，建议写下一步/待确认分叉（可省）。
 - 子代理结束消息即报告，默认不落盘；超短消息承载的详细版：explorer/planner/verifier 用 `orch_write_report({slug,content})` 写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`（slug 不含角色前缀，参数约束见工具 description），executor 用常规写文件工具写 `executor-<slug>.md`（小写 kebab、同 W 唯一）。报告目录已 gitignore、豁免快照守卫、不进 commit/tag/tarball、不刷新 `lastWriteAt`/不使证据 stale、不记违规；禁写 `src/`、`docs/`、`reports/`。消息只留短字段并引相对路径；planner 完整计划草稿与 verifier 完整验收报告是交付物例外（不受 200 字限制，先给短摘要，不为字数删证据）；assistant/coordinator/sentinel 不写盘，只引用已有报告并按需 `present`（协调者引用前确认路径存在于当前 W）。原则署名与子代理署名行的汇总保留按 `engineering-principles`「使用约定」。
 
 ## 7. 执行期管理与阻塞

@@ -60,6 +60,14 @@
     {
       "label": "随包技能名",
       "reason": "经用户明确授权删除 karpathy-guidelines（与 poteto principle-laziness-protocol 重复且冲突）；随包原样打包 poteto architect、tdd、benchmark-checklist、why、typescript-best-practices 供原则/playbooks 引用，create-verification-skill 更新为 poteto 原版"
+    },
+    {
+      "label": "随包技能名",
+      "reason": "抽取共享验收协议技能 skills/worker/verifier-protocol，供验收者与协调者加载同一份验收口径，把验收者常驻 persona 细节下沉到技能"
+    },
+    {
+      "label": "cordis 工具挂载",
+      "reason": "协调者判级/fresh 续派/选 base 流程从常驻 persona 下沉到 orch-execute 技能后，cordis.patch.yml 文本不再出现 list_agents、send_message、workspace_active_branches 字面量；这三个工具的插件行与权限挂载完全未变"
     }
   ]
 }

@@ -16,9 +16,9 @@ import { invoke } from '../guard/team.ts'
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, ...MANAGED_PRESETS])
 
 const ROLE_HINT: Record<string, string> = {
-  [COORDINATOR_PRESET]: '只读；判级、fresh worker/续派与指针规则按 persona；任务板与波次按 orch-execute 与 throughput-checkpoint，回报模板见上。',
+  [COORDINATOR_PRESET]: '只读；判级、派发、续派与任务板规则按 orch-execute（开工先加载），回报模板见上。',
   [EXECUTOR_PRESET]: '写入门禁见下行；隔离、自测与回报结算按 executor-protocol，模板见上。',
-  [VERIFIER_PRESET]: '只读复查改动面与直接依赖；审查维度、证明底线与回报模板按 persona 与已加载原则/工作流。',
+  [VERIFIER_PRESET]: '只读复查改动面与直接依赖；审查、证明与回报口径按 verifier-protocol。',
 }
 
 export function renderStatusCard(state: OrchState, preset: string | undefined): string {
