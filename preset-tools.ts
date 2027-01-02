@@ -1,6 +1,6 @@
 // 预设内的工具收窄：按 config 选 `allow`（保留式，仅兼容旧 profile）或 `deny`（遮挡式，当前静态预设都用它）。
 //
-// 平台契约（docs/probes/preset-scope-restrict.mjs，真机 ToolsService 实验可复现）：
+// 平台契约（真机 ToolsService 实验可复现）：
 // - 预设 scope 里 `tools.restrict({ allow })` 会把**同一 scope 注册的工具**（如
 //   `ask_user_question`）一起遮掉：agent 视图沿 scope 链取交集，预设自己的工具也在链上。
 // - 同一 scope 里 `restrict` 又不允许 allow 出现非全局工具名（抛 `unknown global tool`）。
@@ -9,8 +9,8 @@
 //
 // 两种形态（config 里二选一）：
 //   1. `allow`（保留式）：deny 掉不在名单里的已注册全局工具。allow 必须显式非空。
-//      0.26.0 起**本插件的静态预设都不再用它**（协调者改为遮挡式，见下）；保留形态只为兼容旧 profile
-//      与 docs/probes 的语义实验，别再往新配置里用。
+//      0.26.0 起**本插件的静态预设都不再用它**（协调者改为遮挡式，见下）；保留形态只为兼容旧 profile，
+//      别再往新配置里用。
 //   2. `deny`（遮挡式）：只 deny 点名的全局工具，其余原样继承。
 //      - 助理保留自己的原完整名单（相对 &readOnlyDeny 不含 multiedit / working_directory / plugin_manager，
 //        另加 orch_mode、team_task_*）；协调者保留 &readOnlyDeny（写与 Shell 工具、终端类、
