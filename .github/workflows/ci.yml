@@ -46,7 +46,7 @@ jobs:
         run: node scripts/check-version.ts
 
       - name: Docs budget & consistency
-        # 文档行数预算（README + docs 顶层总行数硬顶与增长规则见 docs/testing.md）+ README 首屏四要素 + 包内文档与内链可达。
+        # 文档行数预算（README + docs 顶层总行数硬顶与增长规则见 docs/testing.md）+ README 首屏四要素 + 包内文档与内链可达 + 无被跟踪的阶段产物目录。
         # pretest 也会跑一遍（本地 `pnpm test` 同样挡住），这里单独一步让 CI 红点直接指向文档。
         shell: bash
         run: node scripts/check-docs.ts
@@ -59,7 +59,7 @@ jobs:
 
       - name: Test
         # pretest 链路：typecheck → build:client → check:client → build:server（lib/，发布产物）→
-        # check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，
+        # check:metrics → check:boundaries → check:contracts → check:tests → check:docs → check:docrefs，
         # 然后才是 node --test。
         shell: bash
         run: |

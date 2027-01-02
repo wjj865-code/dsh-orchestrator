@@ -4,12 +4,13 @@
 // 这里把三件事变成 CI 断言：
 //   1. README + 顶层 docs/*.md 总行数 ≤ DOC_LINE_BUDGET（超了直接说改哪篇）；
 //   2. README 首屏（前 60 行）必须能「3 分钟看懂 + 跑通」；
-//   3. package.json.files 里的 docs 都存在，文档内相对链接（含锚点）都可达。
+//   3. package.json.files 里的 docs 都存在，文档内相对链接（含锚点）都可达；
+//   4. 仓库里没有被跟踪的阶段产物目录（docs/superpowers、docs/probes、reports）。
 //
-// 口径：预算只算 README.md + docs/ 顶层 *.md。docs/superpowers/（历史计划/规格）与
-// docs/probes/（探针脚本与说明）是维护档案，不进预算——它们只增不改，收进去等于逼人删证据。
+// 口径：预算只算 README.md + docs/ 顶层 *.md。
 //
 // 用法：`node scripts/check-docs.ts`（有问题退出码 1）；`pnpm run check:docs`（pretest 会跑）。
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
@@ -22,10 +23,37 @@ import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
  * 2026-12-14：预算定为 1,200，并删掉 check-metrics 里「文档行只降不升」的棘轮——
  * 那条实际卡在 759 行，正常补文档都要先删行。文档预算只留这一处；代码行棘轮仍在 check-metrics。
  * 2026-12-17：为解零余量、又不让文档快速膨胀，一次性上调到 1,250（+50）；此后只在发布评审时显式提额，
- * 每个 minor 至多 +25 行（major 同按一档，patch 不提），未用额度不结转、不累积；提额须写明新增内容与为何不能删并/下沉，
+ * 每个 minor 至多 +25 行（major 同按一档，patch 不提），未用额度不结转、不累积；提额须写明新增内容与为何不能删并，
  * 并记入该版本 CHANGELOG。不随提交、tag、版本、日期或环境变量自动增长；完整规则见 docs/testing.md，本常量仍是唯一硬上限。
  */
 const DOC_LINE_BUDGET = 1250
+
+/**
+ * 阶段产物目录：带日期的计划/规格、探针报告、生成证据与验收截图。
+ *
+ * 2027-01-02 清掉 3.6 万行这类档案（实现代码的 7 倍多）后改成硬门禁：它们只描述已删除或已重写的代码，
+ * 留在仓库里会让后续迭代读到过期事实。要留档就放被忽略的 `.dsh-orch/reports/` 或 PR 评论。
+ */
+const ARCHIVE_DIRS = ['docs/superpowers', 'docs/probes', 'reports'] as const
+
+/** 纯函数：被跟踪的归档目录文件 → 问题清单（空数组 = 通过）。 */
+export function archiveProblems(tracked: readonly string[]): string[] {
+  const hits = tracked.filter(file => ARCHIVE_DIRS.some(dir => file === dir || file.startsWith(`${dir}/`)))
+  if (hits.length === 0) return []
+  return [
+    `仓库内仍有 ${hits.length} 个被跟踪的阶段产物（${ARCHIVE_DIRS.join('、')}）：带日期的计划、规格、探针报告、生成证据与验收截图放被忽略的 .dsh-orch/reports/ 或 PR 评论，不入库；例如 ${hits.slice(0, 3).join('、')}`,
+  ]
+}
+
+/** 当前检出根里被 git 跟踪的归档目录文件；不是 git 仓库或 git 不可用时返回空数组。 */
+function trackedArchiveFiles(root: string): string[] {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', ...ARCHIVE_DIRS], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return out.split('\0').filter(Boolean)
+  } catch {
+    return []
+  }
+}
 
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
 const README_FIRST_SCREEN_LINES = 60
@@ -135,7 +163,7 @@ export function collectProblems(root: string = ROOT): DocProblems {
     const heaviest = [...counts].sort((a, b) => b.lines - a.lines).slice(0, 4)
       .map(item => `${item.file}（${item.lines} 行）`).join('、')
     problems.push(
-      `文档总行数 ${total} 超过预算 ${DOC_LINE_BUDGET}（多 ${over} 行）——先删/并重复段；只有带日期的历史计划与规格才放 docs/superpowers/（该目录不做引用检查，不收当前细节），当前细节留在归属文档；确有新增只在发布评审时显式提额（每个 minor 至多 25 行，见 docs/testing.md），别为过门禁临时抬预算；`
+      `文档总行数 ${total} 超过预算 ${DOC_LINE_BUDGET}（多 ${over} 行）——先删/并重复段；当前细节留在归属文档；确有新增只在发布评审时显式提额（每个 minor 至多 25 行，见 docs/testing.md），别为过门禁临时抬预算；`
       + `最大的几篇：${heaviest}`,
     )
   }
@@ -157,6 +185,9 @@ export function collectProblems(root: string = ROOT): DocProblems {
       problems.push(`README 首屏（前 ${README_FIRST_SCREEN_LINES} 行）缺少${label}：首屏要能 3 分钟看懂 + 跑通，维护细节下沉到 docs/`)
     }
   }
+
+  // —— 1.6 阶段产物不入库 ——
+  problems.push(...archiveProblems(trackedArchiveFiles(root)))
 
   // —— 2. package.json.files 里的 docs 都在 ——
   const pkg = readPackageJsonSync(root)
