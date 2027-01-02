@@ -79,7 +79,7 @@ test('安装态入口 / preset-tools / 角色插件都可加载，导出与 inje
 })
 test('随包技能目录非空、源码子树不残留旧运行时', () => {
   assert.ok(readdirSync(join(unpacked.dir, 'skills')).length > 0)
-  for (const group of ['coordinator', 'planner', 'worker', 'principles']) {
+  for (const group of ['coordinator', 'planner', 'worker', 'principles', 'workflows']) {
     const nested = readdirSync(join(unpacked.dir, 'skills', group)); assert.ok(nested.length > 0, `技能组 ${group} 不能为空`)
     for (const child of nested) assert.ok(statSync(join(unpacked.dir, 'skills', group, child, 'SKILL.md')).isFile(), `技能 ${group}/${child} 缺 SKILL.md`)
   }
