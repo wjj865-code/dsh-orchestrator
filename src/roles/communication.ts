@@ -24,7 +24,7 @@ export interface MessageTemplateSelection {
   readonly preset?: string | undefined
 }
 
-export const MESSAGE_TEMPLATES = [
+const MESSAGE_TEMPLATES = [
   { id: 'task-brief', name: '任务单', fields: ['任务', '目标', '范围', '验收', '边界'], optionalFields: ['任务'] },
   { id: 'exploration-report', name: '探索回报', fields: ['任务', '发现', '证据', '建议'], optionalFields: ['任务', '建议'] },
   { id: 'plan-summary', name: '计划摘要', fields: ['任务', '判断', '依据', '方案', '待定'], optionalFields: ['任务', '待定'] },
@@ -91,85 +91,4 @@ export function renderReportInstruction(sessionId: string, selection: MessageTem
   return (selection.preset !== undefined && SESSION_SEND_MESSAGE_PRESETS.has(selection.preset)
     && `【回报要求】完成后必须调用 session_send_message({ session_id: "${sessionId}", message: "【${template.name}】${body}" }) 向主会话汇报。`)
     || `【回报要求】按〈${template.name}〉模板给出结论：${body}`
-}
-
-export type TaskCardId = 'explore' | 'plan' | 'execute' | 'verify' | 'general'
-
-export type TaskCardWriteScopes = 'none' | 'scoped' | 'optional'
-
-export interface TaskCard {
-  readonly id: TaskCardId
-  readonly name: string
-  readonly report: MessageTemplateId
-  readonly fields: readonly string[]
-  readonly optionalFields: readonly string[]
-  readonly writeScopes: TaskCardWriteScopes
-}
-
-export interface TaskCardSelection {
-  readonly explicit?: string | undefined
-  readonly preset?: string | undefined
-  readonly stage?: MessageStage | undefined
-}
-
-export const TEAM_TASK_CARDS = [
-  { id: 'explore', name: '探索任务', report: 'exploration-report', fields: ['问题', '范围', '证据要求', '边界'], optionalFields: ['边界'], writeScopes: 'none' },
-  { id: 'plan', name: '计划任务', report: 'plan-summary', fields: ['决策', '约束', '交付', '边界'], optionalFields: ['边界'], writeScopes: 'none' },
-  { id: 'execute', name: '执行任务', report: 'execution-report', fields: ['目标', '交付', '验收', '边界'], optionalFields: ['边界'], writeScopes: 'scoped' },
-  { id: 'verify', name: '验收任务', report: 'verification-report', fields: ['复核对象', '通过标准', '复现要求', '边界'], optionalFields: ['边界'], writeScopes: 'none' },
-  { id: 'general', name: '通用任务', report: 'general-report', fields: ['目标', '范围', '验收', '边界'], optionalFields: ['边界'], writeScopes: 'optional' },
-] as const satisfies readonly TaskCard[]
-
-const STAGE_TASK_CARDS: Readonly<Partial<Record<MessageStage, TaskCardId>>> = {
-  explore: 'explore',
-  plan: 'plan',
-  execute: 'execute',
-  verify: 'verify',
-}
-
-const PRESET_TASK_CARDS: Readonly<Record<string, TaskCardId>> = {
-  'orch-explorer': 'explore',
-  'orch-planner': 'plan',
-  'orch-executor': 'execute',
-  'orch-verifier': 'verify',
-}
-
-const GENERAL_TASK_CARD: TaskCardId = 'general'
-
-function taskCardById(id: TaskCardId): TaskCard {
-  const found = TEAM_TASK_CARDS.find(card => card.id === id)
-  if (found === undefined) throw new Error(`unknown task card: ${id}`)
-  return found
-}
-
-/** 纯任务卡选择器：有效显式 id/中文名 > 阶段覆盖 > 预设默认 > general。 */
-export function selectTaskCard(selection: TaskCardSelection = {}): TaskCard {
-  const explicit = selection.explicit?.trim()
-  if (explicit !== undefined && explicit !== '') {
-    const byName = TEAM_TASK_CARDS.find(card => card.id === explicit || card.name === explicit)
-    if (byName !== undefined) return byName
-  }
-  const stageId = selection.stage !== undefined && Object.hasOwn(STAGE_TASK_CARDS, selection.stage)
-    ? STAGE_TASK_CARDS[selection.stage]
-    : undefined
-  if (stageId !== undefined) return taskCardById(stageId)
-  const presetId = selection.preset !== undefined && Object.hasOwn(PRESET_TASK_CARDS, selection.preset)
-    ? PRESET_TASK_CARDS[selection.preset]
-    : undefined
-  if (presetId !== undefined) return taskCardById(presetId)
-  return taskCardById(GENERAL_TASK_CARD)
-}
-
-/** 渲染持久 description 草案：首行声明任务卡与默认回报模板，按字段顺序输出，空可选/未知 key 省略。 */
-export function renderTaskCard(kind: TaskCardId, values: Readonly<Record<string, string>>): string {
-  const card = taskCardById(kind)
-  const report = templateById(card.report)
-  const lines = [`【${card.name}｜回报：${report.name}（${report.id}）】`]
-  for (const field of card.fields) {
-    const value = values[field] ?? ''
-    const optional = card.optionalFields.some(item => item === field)
-    if (optional && value === '') continue
-    lines.push(`${field}：${value}`)
-  }
-  return lines.join('\n')
 }

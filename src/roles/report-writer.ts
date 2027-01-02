@@ -9,8 +9,8 @@ import { workingDirectoryOf } from '../host/context.ts'
 import { cwdOf, presetOf } from '../guard/guards.ts'
 import { findRepoRoot } from '../guard/state.ts'
 
-export const REPORT_WRITER_TOOL = 'orch_write_report'
-export const MAX_REPORT_BYTES = 256 * 1024
+const REPORT_WRITER_TOOL = 'orch_write_report'
+const MAX_REPORT_BYTES = 256 * 1024
 
 export type ReportWriterErrorCode =
   | 'ORCH_REPORT_ROLE_DENIED'

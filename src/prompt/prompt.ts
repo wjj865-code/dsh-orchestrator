@@ -40,8 +40,8 @@ export function renderStatusCard(state: OrchState, preset: string | undefined): 
   return lines.join('\n')
 }
 
-export const PROMPT_NAME = 'orchestrator:v1-status'
-export const PROMPT_ORDER = 134
+const PROMPT_NAME = 'orchestrator:v1-status'
+const PROMPT_ORDER = 134
 
 export function registerPrompt(ctx: Context, getPresetModels?: () => PresetModelsConfig | undefined): void {
   const systemPrompt = ctx.systemPrompt
