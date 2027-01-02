@@ -86,7 +86,7 @@
 |---|---|
 | `team_task_create` | 建任务：`subject` / `description` / `blocked_by` / `write_scopes` 等原生字段（schema 不改）；`subject` 写动作开头短标题；`description` 按角色五型任务卡（explore 问题/范围/证据要求/边界→探索回报；plan 决策/约束/交付/边界→计划摘要；execute 目标/交付/验收/边界→执行回报；verify 复核对象/通过标准/复现要求/边界→验收回报；general 目标/范围/验收/边界→通用回报）用 `renderTaskCard` 纯渲染，首行 `【中文卡名｜回报：模板名（report id）】`，边界可省、未知 key 忽略；`write_scopes` 是官方任务范围声明，仅 advisory（不是锁，也不是插件授权来源），探索/计划/验收建议 `[]`，执行/通用按任务填写；`blocked_by` 只放前置 task id；派发消息仍≤200字软约束 |
 | `team_task_update` | 用原生动作维护状态/owner/依赖：claim、release、complete、edit、set_dependencies、reassign、delete 等；带 `expected_revision` 做 CAS。Lead 用 `reassign`（可先 `edit`）把任务交给具名执行者；执行者可通过官方 claim/create/reassign 自授权，插件不再以 `claim`/`write_scopes` edit 或 Lead 身份拒绝，`team_task_*` 在写任务门禁中豁免。任务 `complete`/`release`/改派/删除后，下一次非豁免写工具调用被 `ORCH_TASK_REQUIRED` 拒绝且不执行。status/owner/ready/revision/writeScopeWarnings 由 Team 板维护，不写进 subject/description |
-| `team_task_list` / `team_task_get` | 读任务板或单任务的原生字段（含任务卡 description、write_scopes、blocked_by、status/owner/revision）；插件不镜像任务板 |
+| `team_task_list` / `team_task_get` | 读任务板或单任务的任务视图：`id` / `revision` / `subject` / `description` / `status` / `owner` / `blockedBy` / `writeScopes` / `ready` / `writeScopeWarnings`；`blocked_by` 与 `write_scopes` 是写工具入参；插件不镜像任务板 |
 
 任务板是任务图与任务范围的唯一真源；官方 `team_task_*` schema 不改、无自定义字段，任务卡只是 description 的提示层纯渲染草案。`write_scopes` 的官方重叠 warning 只对 pending/in_progress 对照其他 in_progress 动态派生，可能漏报 pending-pending 或大小写等价路径，不阻断、不主动推送、不持久化；插件不复制告警、不按路径拦截、也不以 warning 当授权。写任务门禁只从公开 `agentTeam` 投影检查调用者本人是否有 `in_progress` 任务、任务 id 高于当前边界水位且同 Team root（投影读取链与 fail-closed 见 [ARCHITECTURE](ARCHITECTURE.md#状态与状态根)）；插件 state 只存 `active` / `phase` / 任务边界 `taskBoundary` / 证据与违规。
 
