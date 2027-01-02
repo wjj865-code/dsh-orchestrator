@@ -1,7 +1,7 @@
 // 主会话平台契约探测：解析已安装 app.asar 的文件表，按包路径取源码取证；不启动 app。
 // 用法：node docs/probes/main-session-probe.mjs [app.asar 路径]
 import { readFileSync } from 'node:fs'
-import { matchesPhrase } from './lib/phrase-match.mjs'
+import { matchesPhrase } from '../../scripts/lib/phrase-match.mjs'
 
 const ASAR = process.argv[2] ?? 'C:/Users/72489/AppData/Local/Programs/DeepSeek Harness/resources/app.asar'
 const bytes = readFileSync(ASAR)

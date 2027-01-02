@@ -1,7 +1,7 @@
 // 契约探针的双版本短语判定：rc.1 / rc.3 两种写法都必须被接受，错写法与 absent 语义不能被改坏。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchesPhrase } from '../../docs/probes/lib/phrase-match.mjs'
+import { matchesPhrase } from '../../scripts/lib/phrase-match.mjs'
 // 取自 rc.1 与 rc.3 的真实源码原文（见 docs/probes/main-session-probe.md 的摘录）。
 const RC1 = 'composition: { agentPreset: request.agentPreset }'
 const RC3 = 'composition: { agentPreset: spec.agentPreset }'

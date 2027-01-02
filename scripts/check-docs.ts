@@ -135,7 +135,7 @@ export function collectProblems(root: string = ROOT): DocProblems {
     const heaviest = [...counts].sort((a, b) => b.lines - a.lines).slice(0, 4)
       .map(item => `${item.file}（${item.lines} 行）`).join('、')
     problems.push(
-      `文档总行数 ${total} 超过预算 ${DOC_LINE_BUDGET}（多 ${over} 行）——先删/并重复段，再把维护细节下沉到 docs/superpowers/；确有必要的新增只在发布评审时显式提额（每个 minor 至多 25 行，见 docs/testing.md），别为过门禁临时抬预算；`
+      `文档总行数 ${total} 超过预算 ${DOC_LINE_BUDGET}（多 ${over} 行）——先删/并重复段；只有带日期的历史计划与规格才放 docs/superpowers/（该目录不做引用检查，不收当前细节），当前细节留在归属文档；确有新增只在发布评审时显式提额（每个 minor 至多 25 行，见 docs/testing.md），别为过门禁临时抬预算；`
       + `最大的几篇：${heaviest}`,
     )
   }
