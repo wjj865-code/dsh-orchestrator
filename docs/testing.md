@@ -19,7 +19,7 @@
 | `pnpm run probe:layout` | 手动渲染真实设置组件，在无头 Chrome/Edge 量测预设模型表单在桌面实测内容宽 559/487/455/387px 下的布局几何、44px 点按高度、焦点环与对比度（需本机浏览器，不纳入 `pnpm test`） | exit 0 且自报 PASS；无浏览器时提示 skipped 并退出 2 |
 | `pnpm run prepublishOnly` | typecheck + test + version + docs | exit 0 |
 
-文档预算增长规则：1,250 是硬上限，只在发布评审时显式上调，每个 minor 至多 +25 行（major 同按一档，patch 不提）；提额须写明新增了什么、为何不能删并或下沉到 `docs/superpowers/`，经评审后改 `scripts/check-docs.ts` 的 `DOC_LINE_BUDGET` 并记入该版本 CHANGELOG。未用额度不结转、不累积；不随提交次数、tag、日期或环境变量自动上涨，也不为过门禁临时提额。
+文档预算增长规则：1,250 是硬上限。超预算先删/并重复段；只有带日期的历史计划与规格才放 `docs/superpowers/`（该目录不做引用检查，不收当前细节），当前细节留在归属文档。新增只在发布评审时显式提额，每个 minor 至多 +25 行（major 同按一档，patch 不提）；提额须写明新增了什么、为何不能删并，经评审后改 `scripts/check-docs.ts` 的 `DOC_LINE_BUDGET` 并记入该版本 CHANGELOG。未用额度不结转、不累积；不随提交次数、tag、日期或环境变量自动上涨，也不为过门禁临时提额。
 
 `pnpm install` 必须先跑；`node_modules/` 不入库。Windows 上 `workspace-write` 会拒绝 tsgo 命名管道与管道 stdio；`pnpm test` 需在 `danger-full-access` 或本地终端运行，`Access is denied` / `EPERM` 是环境阻塞，不是测试失败。
 
