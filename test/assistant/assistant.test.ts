@@ -2,7 +2,7 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply } from '../../src/roles/assistant.ts'
 import { apply as applyKernel } from '../../src/index.ts'
-import { renderReportInstruction } from '../../src/roles/communication.ts'
+import { renderReportInstruction, selectMessageTemplate } from '../../src/roles/communication.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { readSentinelBindings, sentinelBindingsPath } from '../../src/guard/dispatch-ledger.ts'
 import { tempDir } from '../helpers.ts'
@@ -180,11 +180,24 @@ const oneToolCall = (text: string, name: string, label = ''): ToolCall => {
   return call
 }
 
-const assertReport = (text: string, preset: string | undefined, label = ''): ToolCall => {
-  assert.ok(text.includes(renderReportInstruction('assistant-1', preset === undefined ? {} : { preset })), label)
-  const report = oneToolCall(text, 'session_send_message', label)
-  assert.equal(report.args.session_id, 'assistant-1', label)
-  return report
+const REPORTING_PRESETS = new Set(['orch-coordinator', 'orch-explorer', 'orch-executor'])
+
+const assertReport = (text: string, preset: string | undefined, label = ''): { index: number } => {
+  const selection = preset === undefined ? {} : { preset }
+  const instruction = renderReportInstruction('assistant-1', selection)
+  assert.ok(text.includes(instruction), label)
+  if (preset !== undefined && REPORTING_PRESETS.has(preset)) {
+    assert.match(instruction, /^【回报要求】完成后必须调用 session_send_message\(/, `${label}: 挂载工具的预设应收到必须调用句`)
+    const report = oneToolCall(text, 'session_send_message', label)
+    assert.equal(report.args.session_id, 'assistant-1', label)
+    return report
+  }
+  assert.equal(toolCalls(text, 'session_send_message').length, 0, `${label}: 未挂载工具的预设不得收到 session_send_message 调用要求`)
+  assert.equal(instruction.includes('session_send_message'), false, `${label}: 未挂载工具的预设不得收到 session_send_message 要求`)
+  const template = selectMessageTemplate(selection)
+  const fields = template.fields.map(field => `${field}：…`).join('；')
+  assert.ok(instruction.includes(`按〈${template.name}〉模板给出结论：${fields}。`), `${label}: 未挂载工具时应只给${template.name}模板字段说明`)
+  return { index: text.indexOf(instruction) }
 }
 
 const RETRY_MARKER_PREFIX = '[dsh-orch-retry:v1:'
@@ -329,7 +342,7 @@ test('assistant_create_coordinator 用 reuse_session_id 复用已有会话，不
   assert.equal(prompts[0]?.request.sessionId, 'coordinator-old')
   const text = promptText(prompts)
   assert.ok(text.startsWith('继续修'))
-  assert.ok(text.includes('【通用回报】'))
+  assert.ok(text.includes('按〈通用回报〉模板给出结论：'))
   const report = assertReport(text, undefined)
   assert.ok(text.indexOf('继续修') < report.index)
   assert.equal(toolCalls(text, 'enter_worktree').length, 0)
@@ -955,19 +968,19 @@ test('显式补投仍失败：本次只尝试一次且返回仍可复用的同�
   assert.equal(toolCalls(retriedText, 'enter_worktree').length, 1)
 })
 
-test('普通复用按 live 当前有效 preset 选回报模板：五角色与 assistant/未知/异常值均渲染对应模板，旧 header 不参与，且永不注入隔离', async () => {
+test('普通复用按 live 当前有效 preset 选回报模板：挂载三预设保留必须调用句，planner/verifier/assistant/未知/异常值只给模板字段说明，旧 header 不参与且永不注入隔离', async () => {
   const task = '继续处理 "既有" 任务\n保留反斜杠 C:\\work\\x'
-  const rows: Array<{ label: string; preset: unknown; template: string }> = [
-    { label: 'coordinator', preset: 'orch-coordinator', template: '交付汇报' },
-    { label: 'explorer', preset: 'orch-explorer', template: '探索回报' },
-    { label: 'executor', preset: 'orch-executor', template: '执行回报' },
-    { label: 'planner', preset: 'orch-planner', template: '计划摘要' },
-    { label: 'verifier', preset: 'orch-verifier', template: '验收回报' },
-    { label: 'assistant', preset: 'orch-assistant', template: '交付汇报' },
-    { label: 'unknown', preset: 'orch-alien', template: '通用回报' },
-    { label: 'prototype key', preset: '__proto__', template: '通用回报' },
-    { label: 'empty', preset: '', template: '通用回报' },
-    { label: 'non-string', preset: 42, template: '通用回报' },
+  const rows: Array<{ label: string; preset: unknown; template: string; reporting: boolean }> = [
+    { label: 'coordinator', preset: 'orch-coordinator', template: '交付汇报', reporting: true },
+    { label: 'explorer', preset: 'orch-explorer', template: '探索回报', reporting: true },
+    { label: 'executor', preset: 'orch-executor', template: '执行回报', reporting: true },
+    { label: 'planner', preset: 'orch-planner', template: '计划摘要', reporting: false },
+    { label: 'verifier', preset: 'orch-verifier', template: '验收回报', reporting: false },
+    { label: 'assistant', preset: 'orch-assistant', template: '交付汇报', reporting: false },
+    { label: 'unknown', preset: 'orch-alien', template: '通用回报', reporting: false },
+    { label: 'prototype key', preset: '__proto__', template: '通用回报', reporting: false },
+    { label: 'empty', preset: '', template: '通用回报', reporting: false },
+    { label: 'non-string', preset: 42, template: '通用回报', reporting: false },
   ]
   for (const row of rows) {
     const s = setup()
@@ -978,8 +991,8 @@ test('普通复用按 live 当前有效 preset 选回报模板：五角色与 as
     assert.equal(s.prompts.length, 1, row.label)
     const text = promptText(s.prompts)
     assert.ok(text.startsWith(task), row.label)
-    assert.ok(text.includes(`【${row.template}】`), row.label)
-    assert.equal(text.includes('【交付汇报】'), row.template === '交付汇报', `${row.label}: 旧 header 不参与`)
+    assert.ok(text.includes(row.reporting ? `【${row.template}】` : `按〈${row.template}〉模板给出结论：`), row.label)
+    assert.equal(text.includes('【交付汇报】'), row.reporting && row.template === '交付汇报', `${row.label}: 旧 header 不参与`)
     assertReport(text, row.preset as string | undefined, row.label)
     assert.equal(text.includes('【隔离要求】'), false, `${row.label}: 普通复用不注入隔离块`)
     assert.equal(toolCalls(text, 'enter_worktree').length, 0, row.label)
@@ -1034,7 +1047,7 @@ test('普通复用降级：agentPresets 或渲染前 agents.get 缺失/抛错/�
     if (row.renderGet !== undefined) assert.equal(gets, 2, `${row.label}: 准入读一次、渲染前只读一次`)
     const text = promptText(s.prompts)
     assert.ok(text.startsWith(task), row.label)
-    assert.ok(text.includes('【通用回报】'), row.label)
+    assert.ok(text.includes('按〈通用回报〉模板给出结论：'), row.label)
     assertReport(text, undefined, row.label)
     assert.equal(text.includes('【隔离要求】'), false, row.label)
     assert.equal(toolCalls(text, 'enter_worktree').length, 0, row.label)

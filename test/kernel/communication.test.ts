@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MESSAGE_TEMPLATES, TEAM_TASK_CARDS, renderReportInstruction, renderTaskCard, selectMessageTemplate, selectTaskCard,
-  type MessageStage, type MessageTemplateId, type TaskCardId, type TaskCardWriteScopes,
+  type MessageStage, type MessageTemplateId, type MessageTemplateSelection, type TaskCardId, type TaskCardWriteScopes,
 } from '../../src/roles/communication.ts'
 
 const EXPECTED: ReadonlyArray<{ id: MessageTemplateId; name: string; fields: readonly string[]; optionalFields: readonly string[] }> = [
@@ -27,6 +27,7 @@ const EXPECTED_CARDS: ReadonlyArray<{
 ]
 
 const REPORT = /^【回报要求】完成后必须调用 session_send_message\(\{ session_id: "([^"]+)", message: "([^"]*)" \}\) 向主会话汇报。$/
+const GUIDANCE = /^【回报要求】按〈([^〉]+)〉模板给出结论：(.+)$/
 
 function parseReport(text: string): { sessionId: string; message: string } {
   const match = REPORT.exec(text)
@@ -34,6 +35,14 @@ function parseReport(text: string): { sessionId: string; message: string } {
   const [, sessionId, message] = match
   assert.ok(sessionId !== undefined && message !== undefined)
   return { sessionId, message }
+}
+
+function parseGuidance(text: string): { template: string; guidance: string } {
+  const match = GUIDANCE.exec(text)
+  assert.ok(match, `未挂载 session_send_message 的预设只能得到模板字段说明：${text}`)
+  const [, template, guidance] = match
+  assert.ok(template !== undefined && guidance !== undefined)
+  return { template, guidance }
 }
 
 test('消息模板目录：恰好 8 种，id/名称/字段顺序/可选项准确，首字段为可选任务且字段互异', () => {
@@ -121,10 +130,10 @@ test('原型键安全：preset/stage/explicit 为 Object.prototype 属性或未�
   assert.equal(selectMessageTemplate({ explicit: unknownChinese, preset: 'orch-planner' }).id, 'plan-summary')
   assert.equal(selectMessageTemplate({ explicit: unknownChinese, stage: 'verify' }).id, 'verification-report')
   assert.equal(selectMessageTemplate({ explicit: unknownChinese }).id, 'general-report')
-  const fromProtoPreset = parseReport(renderReportInstruction('main-1', { preset: 'toString' }))
-  assert.ok(fromProtoPreset.message.startsWith('【通用回报】'))
-  const fromProtoStage = parseReport(renderReportInstruction('main-1', { preset: 'orch-planner', stage: '__proto__' as MessageStage }))
-  assert.ok(fromProtoStage.message.startsWith('【计划摘要】'))
+  const fromProtoPreset = parseGuidance(renderReportInstruction('main-1', { preset: 'toString' }))
+  assert.equal(fromProtoPreset.template, '通用回报')
+  const fromProtoStage = parseGuidance(renderReportInstruction('main-1', { preset: 'orch-planner', stage: '__proto__' as MessageStage }))
+  assert.equal(fromProtoStage.template, '计划摘要')
 })
 
 test('团队任务卡目录：5 型 id/中文名/report/字段/可选项/writeScopes 准确，report 均在模板目录', () => {
@@ -223,9 +232,9 @@ test('renderTaskCard：首行声明中文卡名/回报模板名与 id，按字�
   assert.ok(!explore.includes('交付：'))
 })
 
-test('renderer：单条可解析 session_send_message，含所选模板名、任务首字段/提示、软约束与落盘路径', () => {
-  // renderer 只供 assistant_create_coordinator 实际可创建的 coordinator/explorer/executor 使用；
-  // planner/verifier 不经此尾部 session_send_message 指令，只在目录默认选择与状态卡测试验证字段。
+test('renderer：挂载 session_send_message 的三个预设生成单条可解析调用，含所选模板名、任务首字段/提示、软约束与落盘路径', () => {
+  // 只有实际挂载 session_send_message 的 coordinator/explorer/executor 得到必须调用句；
+  // planner/verifier/assistant 等未挂载工具的预设只走模板字段说明，由下方 renderer 用例断言。
   const presets = ['orch-coordinator', 'orch-explorer', 'orch-executor'] as const
   const sampleByPreset = new Map<string, string>()
   for (const preset of presets) {
@@ -265,16 +274,44 @@ test('renderer：阶段/显式覆盖生效，含 explore 探索阶段，可省�
   const progress = parseReport(renderReportInstruction('main-1', { preset: 'orch-coordinator', stage: 'progress' }))
   assert.ok(progress.message.startsWith('【进度心跳】任务：…；阶段：…；进度：…；阻塞：…。'))
   assert.match(progress.message, /可选项（任务、阻塞）整项省略/)
-  const explore = parseReport(renderReportInstruction('main-1', { stage: 'explore' }))
-  assert.ok(explore.message.startsWith('【探索回报】任务：…；发现：…；证据：…；建议：…。'))
-  assert.match(explore.message, /可选项（任务、建议）整项省略/)
+  const explore = parseGuidance(renderReportInstruction('main-1', { stage: 'explore' }))
+  assert.equal(explore.template, '探索回报')
+  assert.ok(explore.guidance.startsWith('任务：…；发现：…；证据：…；建议：…。'))
+  assert.match(explore.guidance, /可选项（任务、建议）整项省略/)
   const execution = parseReport(renderReportInstruction('main-1', { preset: 'orch-executor' }))
   assert.ok(execution.message.startsWith('【执行回报】任务：…；改动：…；验证：…；风险：…。'))
   assert.match(execution.message, /可选项（任务、风险）整项省略/)
-  const delivery = parseReport(renderReportInstruction('main-1', { preset: 'orch-assistant' }))
-  assert.ok(delivery.message.startsWith('【交付汇报】任务：…；交付：…；验证：…；风险：…；后续：…。'))
-  assert.match(delivery.message, /可选项（任务、风险、后续）整项省略/)
-  const taskBrief = parseReport(renderReportInstruction('main-1', { stage: 'task' }))
-  assert.ok(taskBrief.message.startsWith('【任务单】任务：…；目标：…；范围：…；验收：…；边界：…。'))
-  assert.match(taskBrief.message, /可选项（任务）整项省略/)
+  const delivery = parseGuidance(renderReportInstruction('main-1', { preset: 'orch-assistant' }))
+  assert.equal(delivery.template, '交付汇报')
+  assert.ok(delivery.guidance.startsWith('任务：…；交付：…；验证：…；风险：…；后续：…。'))
+  assert.match(delivery.guidance, /可选项（任务、风险、后续）整项省略/)
+  const taskBrief = parseGuidance(renderReportInstruction('main-1', { stage: 'task' }))
+  assert.equal(taskBrief.template, '任务单')
+  assert.ok(taskBrief.guidance.startsWith('任务：…；目标：…；范围：…；验收：…；边界：…。'))
+  assert.match(taskBrief.guidance, /可选项（任务）整项省略/)
+})
+
+test('renderer：未挂载 session_send_message 的预设与缺省只给模板字段说明，不含必须调用句', () => {
+  const cases: ReadonlyArray<{ label: string; selection: MessageTemplateSelection; template: MessageTemplateId }> = [
+    { label: 'planner', selection: { preset: 'orch-planner' }, template: 'plan-summary' },
+    { label: 'verifier', selection: { preset: 'orch-verifier' }, template: 'verification-report' },
+    { label: 'assistant', selection: { preset: 'orch-assistant' }, template: 'delivery-report' },
+    { label: 'sentinel', selection: { preset: 'orch-sentinel' }, template: 'general-report' },
+    { label: 'unknown', selection: { preset: 'orch-alien' }, template: 'general-report' },
+    { label: 'undefined', selection: {}, template: 'general-report' },
+  ]
+  for (const { label, selection, template } of cases) {
+    const instruction = renderReportInstruction('main-1', selection)
+    assert.equal(instruction.includes('session_send_message'), false, `${label}: 未挂载工具不得出现调用要求`)
+    assert.equal(instruction.includes('必须调用'), false, label)
+    const parsed = parseGuidance(instruction)
+    const selected = selectMessageTemplate(selection)
+    assert.equal(selected.id, template, label)
+    assert.equal(parsed.template, selected.name, label)
+    const fields = selected.fields.map(field => `${field}：…`).join('；')
+    assert.ok(parsed.guidance.startsWith(`${fields}。正文尽量≤200字；`), `${label}: 缺少${selected.name}模板字段说明`)
+    assert.ok(parsed.guidance.includes('可选项（'), `${label}: 缺少可选字段提示`)
+    assert.match(parsed.guidance, /orch_write_report/, label)
+    assert.match(parsed.guidance, /\.dsh-orch\/reports\/<role>-<slug>\.md/, label)
+  }
 })
