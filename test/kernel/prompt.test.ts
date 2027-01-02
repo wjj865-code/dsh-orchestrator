@@ -65,6 +65,17 @@ test('状态卡：呈现阶段与互异证据数；仅 executor 带静态写任�
   assert.equal(fieldsOf(planner).get('阶段'), 'execute')
 })
 
+test('状态卡：有新鲜证据时不提示重新验证，没有新鲜证据且写入过才提示', () => {
+  const freshCard = renderStatusCard(active(), 'orch-executor')
+  assert.equal(freshCard.includes('需重新验证'), false)
+
+  const noFreshCard = renderStatusCard({ ...active(), lastWriteAt: 10 }, 'orch-executor')
+  assert.equal(noFreshCard.includes('需重新验证'), true)
+
+  const neverWritten = renderStatusCard({ ...active(), evidence: [], lastWriteAt: undefined }, 'orch-executor')
+  assert.equal(neverWritten.includes('需重新验证'), false)
+})
+
 test('状态卡：写任务提示是静态规则，不读取 Team 投影或派生有效写域；未开启编排不注入', () => {
   const state = active()
   const card = renderStatusCard(state, 'orch-executor')
