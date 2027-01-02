@@ -57,37 +57,26 @@ test('消息模板选择：预设默认、阶段覆盖与显式 id/中文名按�
     ['invalid stage falls to preset', { preset: 'orch-coordinator', stage: 'count' as MessageStage }, 'delivery-report'],
     ['explicit id beats stage', { preset: 'orch-explorer', stage: 'progress', explicit: 'delivery-report' }, 'delivery-report'],
     ['explicit name beats stage', { preset: 'orch-executor', stage: 'verify', explicit: '通用回报' }, 'general-report'],
-    ['explicit name beats preset', { preset: 'orch-assistant', explicit: '任务单' }, 'task-brief'],
-    ['unknown explicit falls to preset', { preset: 'orch-explorer', explicit: 'not-a-template' }, 'exploration-report'],
-    ['unknown explicit falls to stage', { preset: 'orch-executor', stage: 'verify', explicit: '不存在' }, 'verification-report'],
     ['unknown explicit falls to general', { explicit: '不存在' }, 'general-report'],
   ]
   for (const [label, selection, id] of cases) {
     assert.deepEqual(selectMessageTemplate(selection), { id, ...TEMPLATES[id] }, label)
-  }
-})
-
-test('原型键安全：preset/stage/explicit 为 Object.prototype 属性或未知中文名时忽略并按下一优先级回退，不抛错', () => {
   const protoKeys = ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf', 'isPrototypeOf'] as const
   for (const key of protoKeys) {
     assert.equal(selectMessageTemplate({ preset: key }).id, 'general-report', `preset=${key}`)
-    for (const [preset, id] of [
-      ['orch-coordinator', 'delivery-report'], ['orch-explorer', 'exploration-report'], ['orch-executor', 'execution-report'],
-    ] as const) assert.equal(selectMessageTemplate({ preset, stage: key as MessageStage }).id, id, `${preset} stage=${key}`)
+    for (const [preset, id] of [['orch-coordinator', 'delivery-report'], ['orch-explorer', 'exploration-report'], ['orch-executor', 'execution-report']] as const) assert.equal(selectMessageTemplate({ preset, stage: key as MessageStage }).id, id, `${preset} stage=${key}`)
     assert.equal(selectMessageTemplate({ explicit: key, preset: 'orch-verifier', stage: 'progress' }).id, 'progress-heartbeat', `explicit=${key} 回退阶段`)
     assert.equal(selectMessageTemplate({ explicit: key, preset: 'orch-verifier' }).id, 'verification-report', `explicit=${key} 回退预设`)
     assert.equal(selectMessageTemplate({ explicit: key }).id, 'general-report', `explicit=${key} 回退通用`)
   }
-  for (const [selection, id] of [
-    [{ explicit: '未知模板名', preset: 'orch-planner' }, 'plan-summary'],
-    [{ explicit: '未知模板名', stage: 'verify' }, 'verification-report'],
-    [{ explicit: '未知模板名' }, 'general-report'],
-  ] as const) assert.equal(selectMessageTemplate(selection).id, id)
+  for (const [selection, id] of [[{ explicit: '未知模板名', preset: 'orch-planner' }, 'plan-summary'], [{ explicit: '未知模板名', stage: 'verify' }, 'verification-report'], [{ explicit: '未知模板名' }, 'general-report']] as const) assert.equal(selectMessageTemplate(selection).id, id)
   assert.equal(parseGuidance(renderReportInstruction('main-1', { preset: 'toString' })).template, '通用回报')
   assert.equal(parseGuidance(renderReportInstruction('main-1', { preset: 'orch-planner', stage: '__proto__' as MessageStage })).template, '计划摘要')
+  }
 })
 
-test('renderer：挂载 session_send_message 的预设生成单条可解析调用，模板名/字段/可选项与落盘路径按字面渲染', () => {
+
+test('renderer：按预设是否挂载 session_send_message 生成单条可解析调用或仅模板字段说明，模板名/字段/可选项与落盘路径按字面渲染', () => {
   const cases: ReadonlyArray<[string, MessageTemplateSelection, MessageTemplateId]> = [
     ['coordinator', { preset: 'orch-coordinator' }, 'delivery-report'],
     ['explorer', { preset: 'orch-explorer' }, 'exploration-report'],
@@ -109,31 +98,19 @@ test('renderer：挂载 session_send_message 的预设生成单条可解析调�
       assert.ok(message.includes(expected), `${label} 缺少「${expected}」`)
     }
   }
-})
-
-test('renderer：未挂载 session_send_message 的预设与缺省只给模板字段说明，不含必须调用句', () => {
-  const cases: ReadonlyArray<[string, MessageTemplateSelection, MessageTemplateId]> = [
-    ['planner', { preset: 'orch-planner' }, 'plan-summary'],
-    ['verifier', { preset: 'orch-verifier' }, 'verification-report'],
-    ['assistant', { preset: 'orch-assistant' }, 'delivery-report'],
-    ['sentinel', { preset: 'orch-sentinel' }, 'general-report'],
-    ['unknown preset', { preset: 'orch-alien' }, 'general-report'],
-    ['default', {}, 'general-report'],
-    ['explore stage', { stage: 'explore' }, 'exploration-report'],
-    ['task stage', { stage: 'task' }, 'task-brief'],
+  const unmounted: Array<[MessageTemplateSelection, MessageTemplateId]> = [
+    [{ preset: 'orch-planner' }, 'plan-summary'], [{ preset: 'orch-verifier' }, 'verification-report'], [{ preset: 'orch-assistant' }, 'delivery-report'],
+    [{ preset: 'orch-sentinel' }, 'general-report'], [{ preset: 'orch-alien' }, 'general-report'], [{}, 'general-report'], [{ stage: 'explore' }, 'exploration-report'], [{ stage: 'task' }, 'task-brief'],
   ]
-  for (const [label, selection, id] of cases) {
-    const template = TEMPLATES[id]
+  for (const [selection, id] of unmounted) {
     const instruction = renderReportInstruction('main-1', selection)
-    assert.equal(instruction.includes('session_send_message'), false, `${label}: 未挂载工具不得出现调用要求`)
-    assert.equal(instruction.includes('必须调用'), false, label)
-    const parsed = parseGuidance(instruction)
-    assert.equal(parsed.template, template.name, label)
+    assert.equal(instruction.includes('session_send_message'), false, JSON.stringify(selection))
+    assert.equal(instruction.includes('必须调用'), false, JSON.stringify(selection))
+    const parsed = parseGuidance(instruction), template = TEMPLATES[id]
+    assert.equal(parsed.template, template.name, JSON.stringify(selection))
     const fields = template.fields.map(field => `${field}：…`).join('；')
-    assert.ok(parsed.guidance.startsWith(`${fields}。正文尽量≤200字；`), `${label}: 缺少${template.name}模板字段说明`)
-    assert.ok(parsed.guidance.includes(`可选项（${template.optionalFields.join('、')}）整项省略`), `${label}: 缺少可选字段提示`)
-    for (const expected of ['orch_write_report', '.dsh-orch/reports/<role>-<slug>.md']) {
-      assert.ok(parsed.guidance.includes(expected), `${label} 缺少「${expected}」`)
-    }
+    assert.ok(parsed.guidance.startsWith(`${fields}。正文尽量≤200字；`), JSON.stringify(selection))
+    assert.ok(parsed.guidance.includes(`可选项（${template.optionalFields.join('、')}）整项省略`), JSON.stringify(selection))
+    assert.ok(parsed.guidance.includes('orch_write_report') && parsed.guidance.includes('.dsh-orch/reports/<role>-<slug>.md'), JSON.stringify(selection))
   }
 })

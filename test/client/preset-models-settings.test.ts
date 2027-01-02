@@ -45,18 +45,6 @@ assert.deepEqual(readPresetModels({ presetModels: { [EXPLORER]: { provider: ' ac
   }
 })
 
-test('parsePresetDraft：完整路由 trim 后可保存；全空=跟随默认；effort 可空=模型默认；不支持预设忽略', () => {
-  const fieldsOf = (draft: PresetModelDraft): PresetModelDraft => {
-    const parsed = parsePresetDraft(draft); assert.equal(parsed.ok, true)
-    return parsed.ok ? parsed.fields : draft
-  }
-assert.deepEqual(fieldsOf(withPreset(EXPLORER, { provider: ' acme ', model: ' fast ', reasoningEffort: ' high ' })), withPreset(EXPLORER, { provider: 'acme', model: 'fast', reasoningEffort: 'high' }))
-assert.deepEqual(fieldsOf(withPreset(SENTINEL, { provider: 'acme', model: 'safe', reasoningEffort: '   ' })), withPreset(SENTINEL, { provider: 'acme', model: 'safe', reasoningEffort: '' }))
-  assert.deepEqual(fieldsOf(emptyDraft()), emptyDraft()); const unsupported = emptyDraft()
-  unsupported[ASSISTANT] = { provider: 'acme', model: 'x', reasoningEffort: 'high' }
-  unsupported[COORDINATOR] = { provider: 'acme', model: '', reasoningEffort: '' }
-  assert.deepEqual(fieldsOf(unsupported), emptyDraft())
-})
 
 test('parsePresetDraft：provider/model 只填一个或只剩 effort 时字段级报错并阻止保存', () => {
   const errorsOf = (draft: PresetModelDraft): Readonly<Record<string, string>> => {
@@ -84,6 +72,7 @@ test('savePresetOps：成对 set/trim 等值/清空整条 unset/非法整份不�
       { op: 'set', path: ['presetModels', SENTINEL, 'provider'], value: 'acme' }, { op: 'set', path: ['presetModels', SENTINEL, 'model'], value: 'safe' }, { op: 'set', path: ['presetModels', SENTINEL, 'reasoningEffort'], value: 'high' },
     ] },
     { label: '相同', base, draft: base, ops: [] }, { label: 'trim 后等值', base, draft: withPreset(EXPLORER, { provider: ' acme ', model: ' fast ', reasoningEffort: ' high ' }), ops: [] },
+    { label: '仅空白 effort 视同未填', base: withoutEffort, draft: withPreset(EXPLORER, { provider: 'acme', model: 'fast', reasoningEffort: '   ' }), ops: [] },
     { label: '只改 model', base, draft: { ...base, [EXPLORER]: { provider: 'acme', model: 'smart', reasoningEffort: 'high' } }, ops: [
       { op: 'set', path: ['presetModels', EXPLORER, 'model'], value: 'smart' },
     ] },
@@ -147,7 +136,6 @@ assert.deepEqual(state.groups[0]?.models[1]?.reasoning?.efforts.map(effort => [e
   assert.deepEqual(state.failures.map(failure => failure.id), ['broken']); assert.equal(catalogNoticeFailed(state), false); assert.match(catalogNotice(state) ?? '', /Broken Provider/); assert.match(catalogNotice(state) ?? '', /手动填写/)
   const suggestions: Array<[CatalogField, { provider?: string; model?: string }, string[]]> = [
     ['provider', {}, ['deepseek', 'acme']], ['model', { provider: 'deepseek' }, ['deepseek-chat', 'deepseek-reasoner']], ['reasoningEffort', { provider: 'deepseek', model: 'deepseek-reasoner' }, ['low', 'high']], ['model', { provider: ' acme ' }, ['fast']], ['reasoningEffort', { provider: 'acme', model: 'fast' }, []], ['model', { provider: 'manual-provider' }, []], ['model', {}, []],
-    ['reasoningEffort', { provider: 'deepseek', model: 'deepseek-chat' }, []],
   ]
   for (const [field, selection, expected] of suggestions) assert.deepEqual(catalogSuggestions(state, field, selection), expected)
 

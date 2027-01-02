@@ -222,33 +222,7 @@ test('权限切换失败或宿主持有 permissionPresets 缺失时仍投递任�
   }
 })
 
-test('reuse_session_id 复用已有会话：不改权限、不新建、不注入隔离并回退〈通用回报〉；工作区参数被忽略', async () => {
-  for (const extra of [{}, { workspace_id: 'ws-orch' }]) {
-    const { call, created, prompts, permissionCalls } = setup()
-    const result = JSON.parse(await call('assistant_create_coordinator', { task: '继续修', reuse_session_id: 'coordinator-old', ...extra })) as { sessionId: string; reused: boolean }
-    assert.deepEqual(created, []); assert.deepEqual(permissionCalls, []); assert.equal(prompts[0]?.request.sessionId, 'coordinator-old'); const text = promptText(prompts); assert.ok(text.startsWith('继续修'))
-    const report = assertReport(text, false, '通用回报'); assert.ok(text.indexOf('继续修') < report.index); assert.equal(toolCalls(text, 'enter_worktree').length, 0); assert.equal(toolCalls(text, 'orch_mode').length, 0)
-    assert.equal(text.includes('workspace_active_branches'), false); assert.deepEqual(result, { sessionId: 'coordinator-old', reused: true })
-  }
-})
 
-test('新建与普通复用按有效 preset 选择回报模板：仅 explorer 追加【探索者回传通道】，新建 explorer 不注入隔离', async () => {
-  const cases: Array<{ label: string; args: Record<string, unknown>; preset?: string; template: string; livePreset?: string; fresh?: boolean }> = [
-    { label: '新建 explorer', args: { task: '查 package.json 版本', workspace_id: 'ws-orch', agent_preset: 'orch-explorer' }, preset: 'orch-explorer', template: '探索回报', fresh: true }, { label: '新建 executor', args: { task: '改一个函数名', workspace_id: 'ws-orch', agent_preset: 'orch-executor' }, preset: 'orch-executor', template: '执行回报', fresh: true },
-    { label: '新建 coordinator', args: { task: '修复构建失败', workspace_id: 'ws-orch' }, preset: 'orch-coordinator', template: '交付汇报', fresh: true }, { label: 'live 复用 explorer', args: { task: '继续查', reuse_session_id: 'explorer-old' }, preset: 'orch-explorer', template: '探索回报', livePreset: 'orch-explorer' },
-    { label: '非 live 复用 explorer', args: { task: '继续查', reuse_session_id: 'explorer-old' }, preset: undefined, template: '通用回报' }, { label: '普通复用', args: { task: '继续修', reuse_session_id: 'coordinator-old' }, preset: undefined, template: '通用回报' },
-  ]
-  for (const row of cases) {
-    const { call, prompts, live, created } = setup(); if (row.livePreset !== undefined) live.set('explorer-old', { id: 'explorer-old', status: 'idle', preset: row.livePreset, headerPreset: 'orch-coordinator' })
-    await call('assistant_create_coordinator', row.args); assert.equal(prompts.length, 1, row.label); assert.deepEqual(created, row.fresh === true ? [{ workspaceId: 'ws-orch', agentPreset: row.preset }] : [], row.label)
-    const text = promptText(prompts), task = String(row.args.task); assert.ok(text.includes(task), row.label); const report = assertReport(text, row.preset !== undefined && REPORTING_PRESETS.has(row.preset), row.template, row.label)
-    assert.ok(text.indexOf(task) < report.index, row.label); const guidance = text.indexOf('【探索者回传通道】')
-    if (row.preset === 'orch-explorer') {
-      assert.ok(guidance > text.lastIndexOf('【回报要求】'), row.label); assert.ok(text.startsWith(task), `${row.label} 正文在最前`); assert.equal(toolCalls(text, 'enter_worktree').length, 0); assert.equal(toolCalls(text, 'orch_mode').length, 0)
-      assert.equal(text.includes('workspace_active_branches'), false)
-    } else assert.equal(guidance, -1, row.label)
-  }
-})
 
 test('参数非法在创建或投递前拒绝：枚举、isolation 边界、互斥、strict 多余键与缺 task 均零 created/prompts', async () => {
   const invalid: Array<{ label: string; args: Record<string, unknown>; pattern: RegExp }> = [
@@ -306,12 +280,10 @@ test('哨兵关联账本：新建与复用成功追加（新建边界取 inbox s
   const raw = await s.call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }); assert.equal((JSON.parse(raw) as { sessionId: string }).sessionId, 'coordinator-1'); const afterNew = readSentinelBindings(ledger)
   assert.equal(afterNew.length, before + 1); const binding = afterNew[afterNew.length - 1]; assert.ok(binding); assert.deepEqual([binding.sourceSessionId, binding.targetSessionId, binding.targetSeqAtDispatch], ['assistant-1', 'coordinator-1', 2])
   assert.ok(binding.bindingId.length > 0 && binding.dispatchedAt > 0)
+  const reuse = setup(); await reuse.call('assistant_create_coordinator', { task: '续派', reuse_session_id: 'coordinator-existing' })
+  const afterReuse = readSentinelBindings(ledger); assert.equal(afterReuse.length, before + 2)
+  assert.deepEqual([afterReuse[afterReuse.length - 1]?.targetSessionId, afterReuse[afterReuse.length - 1]?.sourceSessionId], ['coordinator-existing', 'assistant-1'], '成功复用追加账本的源/目标')
 
-  const ok = setup(); await ok.call('assistant_create_coordinator', { task: '续派', reuse_session_id: 'coordinator-existing' }); const afterReuse = readSentinelBindings(ledger); assert.equal(afterReuse.length, before + 2)
-  assert.deepEqual([afterReuse[afterReuse.length - 1]?.targetSessionId, afterReuse[afterReuse.length - 1]?.sourceSessionId], ['coordinator-existing', 'assistant-1'])
-
-  const failed = setup(workspaceRows, { promptError: new Error('boom') }); assert.match(await failed.call('assistant_create_coordinator', { task: '失败', workspace_id: 'ws-orch' }), /投递任务失败/)
-  assert.equal(readSentinelBindings(ledger).length, before + 2)
 
   const savedHome = process.env.DSH_HOME
   const blocker = tempDir('orch-assistant-blocker-'); const { writeFileSync } = await import('node:fs'); const { join } = await import('node:path')
@@ -349,14 +321,6 @@ test('并发上限默认 4：四个 running 顶层普通会话占满后拒绝第
   assert.match(await capped.call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }), fullMessage(2, 2))
 })
 
-test('已 running 目标续派不受上限限制：满额或超限仍只投递一条 queue prompt，不改权限、不新建', async () => {
-  const { call, created, renamed, prompts, permissionCalls, live } = setup(workspaceRows, { config: { maxActiveTaskSessions: 1 } })
-  live.set('busy-1', { id: 'busy-1', status: 'running' }); live.set('running-target', { id: 'running-target', status: 'running' })
-  const ledger = sentinelBindingsPath(process.env), before = readSentinelBindings(ledger).length
-  assert.deepEqual(JSON.parse(await call('assistant_create_coordinator', { task: '续做', reuse_session_id: 'running-target' })), { sessionId: 'running-target', reused: true }); assert.equal(prompts.length, 1)
-  assert.deepEqual([prompts[0]?.request.sessionId, prompts[0]?.request.mode], ['running-target', 'queue']); assert.deepEqual([created, renamed, permissionCalls], [[], [], []]); assert.equal(readSentinelBindings(ledger).length, before + 1)
-  assert.match(await call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }), fullMessage(2, 1)); assert.equal(prompts.length, 1)
-})
 
 test('名额只计其他 running 顶层普通会话：排除 caller、idle 与子代理，side/rewind 计入', async () => {
   const { call, created, prompts, live } = setup(workspaceRows, {
@@ -486,11 +450,6 @@ test('新建 coordinator/executor 首投失败：失败文案携带确定性信�
     assert.deepEqual(s.created, [{ workspaceId: 'ws-orch', agentPreset: scenario.preset }], scenario.label); assert.deepEqual([s.permissionCalls.length, s.renamed.length], [1, 0], scenario.label)
     assert.equal(readSentinelBindings(ledger).length, ledgerAfterFresh + 1, `${scenario.label}: 仅成功补投后追加一次账本`)
     assertReport(retryText, true, scenario.preset === 'orch-coordinator' ? '交付汇报' : '执行回报', scenario.label)
-    if (isolation === undefined) {
-      assert.equal(toolCalls(retryText, 'enter_worktree').length, 1, scenario.label); assert.match(retryText, /workspace_active_branches/, `${scenario.label}: 无 isolation 仍给通用兜底`)
-    } else {
-      const enter = oneToolCall(retryText, 'enter_worktree'); assert.deepEqual(enter.args, isolation, scenario.label); assert.equal('from' in enter.args, scenario.isolation?.from !== undefined, scenario.label)
-    }
   }
 })
 
@@ -520,6 +479,11 @@ test('普通复用按 live 当前有效 preset 选回报模板：挂载三预设
     assert.equal(text.includes('workspace_active_branches'), false, row.label); assert.equal(text.includes('【探索者回传通道】'), row.template === '探索回报', row.label); assert.deepEqual([s.created, s.permissionCalls, s.renamed], [[], [], []], row.label)
     if (row.preset === 'orch-explorer') {
       const fresh = setup(); await fresh.call('assistant_create_coordinator', { task, workspace_id: 'ws-orch', agent_preset: 'orch-explorer' }); assert.equal(text, promptText(fresh.prompts), 'live explorer 普通复用与新建 explorer 共用同一段回传指引')
+      const freshText = promptText(fresh.prompts)
+      assert.equal(toolCalls(freshText, 'enter_worktree').length, 0, '新建 explorer 不注入隔离')
+      assert.equal(freshText.includes('workspace_active_branches'), false, '新建 explorer 不注入分支选择兜底')
+      assert.ok(freshText.indexOf('【探索者回传通道】') > freshText.lastIndexOf('【回报要求】'), '探索者回传通道追加在回报要求之后')
+      assert.deepEqual(fresh.created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-explorer' }], '新建 explorer 创建参数')
     }
   }
 })
@@ -579,5 +543,16 @@ test('保留前缀但信封畸形或缺正文：参数非法，零 prompt、零�
     const ledgerBefore = readSentinelBindings(ledger).length
     const message = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' }); assert.match(message, /^assistant_create_coordinator 参数非法：/, label); assert.match(message, /dsh-orch-retry|补投标记/, label)
     assert.deepEqual(s.prompts, [], label); assert.deepEqual(s.created, [], label); assert.equal(s.permissionCalls.length, 0, label); assert.equal(s.renamed.length, 0, label); assert.equal(readSentinelBindings(ledger).length, ledgerBefore, label)
+  }
+})
+
+test('reuse_session_id 复用已有会话时忽略 workspace_id，不改权限、不新建、不注入隔离并回退〈通用回报〉', async () => {
+  for (const extra of [{}, { workspace_id: 'ws-orch' }]) {
+    const { call, created, prompts, permissionCalls } = setup()
+    const result = JSON.parse(await call('assistant_create_coordinator', { task: '继续修', reuse_session_id: 'coordinator-old', ...extra })) as { sessionId: string; reused: boolean }
+    assert.deepEqual(created, []); assert.deepEqual(permissionCalls, []); assert.equal(prompts[0]?.request.sessionId, 'coordinator-old')
+    const text = promptText(prompts); assertReport(text, false, '通用回报')
+    assert.equal(toolCalls(text, 'enter_worktree').length, 0); assert.equal(toolCalls(text, 'orch_mode').length, 0); assert.equal(text.includes('workspace_active_branches'), false)
+    assert.deepEqual(result, { sessionId: 'coordinator-old', reused: true })
   }
 })

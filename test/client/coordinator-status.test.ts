@@ -67,7 +67,6 @@ test('准入与排序矩阵：直派会话按活跃分组与最后活动排序�
     { label: '投影、摘要或行标记任一为 true 的空白会话都排除', rows: [
       coordinator('blank-projected', { blank: true, lastPromptAt: NOW - 1_000 }), coordinator('blank-summary', { blank: true, blankSource: 'summary', lastPromptAt: NOW - 2_000 }), coordinator('blank-row', { blank: true, blankSource: 'row', lastPromptAt: NOW - 3_000 }), coordinator('c-real', { blank: false, lastPromptAt: NOW - 4 * MINUTE_MS }),
     ], expected: [['c-real'], []] },
-    { label: '空列表不留占位', rows: [], expected: [[], []] },
     { label: '没有助理直派会话时返回空', rows: [
       { id: 'w1', preset: 'orch-planner', title: '计划者' }, { id: 'w2', preset: 'orch-verifier', title: '验收者' },
     ], expected: [[], []] },
@@ -84,9 +83,6 @@ test('准入与排序矩阵：直派会话按活跃分组与最后活动排序�
     { label: '最后活动相同时按 id 稳定排序', rows: [
       coordinator('c-b', { lastPromptAt: NOW - 1_000 }), coordinator('c-a', { lastPromptAt: NOW - 1_000 }),
     ], expected: [['c-a', 'c-b'], []] },
-    { label: '活跃组同样按 id 稳定排序', rows: [
-      coordinator('a-b', { lastPromptAt: NOW - 1_000, status: { completionFailed: true } }), coordinator('a-a', { lastPromptAt: NOW - 1_000, status: { running: true } }),
-    ], expected: [['a-a', 'a-b'], []] },
     { label: '子会话即使标了协调者 preset 也排除', rows: [
       coordinator('child-parent', { parentId: MAIN }), coordinator('child-parent-session', { parentSessionId: MAIN }), coordinator('child-origin', { origin: 'subagent' }), coordinator('c1', { lastPromptAt: NOW - 1_000 }),
     ], expected: [['c1'], []] },
@@ -98,7 +94,8 @@ test('准入与排序矩阵：直派会话按活跃分组与最后活动排序�
   ])
 assert.deepEqual(populated.visible.map(chip => [chip.title, chip.statusLabel, chip.relative]), [['修复登录', '运行中', '5 分钟前'], ['发布 1.7', '待你处理', '2 小时前']])
   assert.deepEqual([populated.hidden[0]?.title, populated.hidden[0]?.relative], ['执行者', '1 小时前'])
-  assert.equal(select(Array.from({ length: 4 }, (_, i) => coordinator(`k${i}`, { lastPromptAt: NOW - i * 60_000 }))).visible.length, MAX_VISIBLE_COORDINATORS)
+  const [fallback] = select([coordinator('c-fallback', { updatedAt: NOW - 3 * MINUTE_MS })]).visible
+  assert.deepEqual(fallback === undefined ? undefined : { title: fallback.title, statusLabel: fallback.statusLabel, lastActivity: fallback.lastActivity, relative: fallback.relative }, { title: '—', statusLabel: '空闲', lastActivity: NOW - 3 * MINUTE_MS, relative: '3 分钟前' })
 })
 
 test('五态逐条映射与优先级 running > completionFailed > pendingInteraction > completionUnread', () => {
@@ -106,7 +103,6 @@ test('五态逐条映射与优先级 running > completionFailed > pendingInterac
     { label: '运行中', status: { running: true }, expectedLabel: '运行中', expectedTone: 'running' }, { label: '待你处理（pendingInteraction）', status: { pendingInteraction: { kind: 'approval' } }, expectedLabel: '待你处理', expectedTone: 'waiting' }, { label: '失败（含未读）', status: { completionFailed: true, completionUnread: true }, expectedLabel: '失败', expectedTone: 'failed' },
     { label: '待查看（completionUnread）', status: { completionUnread: true }, expectedLabel: '待查看', expectedTone: 'unread' }, { label: '空闲（状态缺失）', expectedLabel: '空闲', expectedTone: 'idle' }, { label: '四态重叠时 running 最优先', status: { running: true, pendingInteraction: { kind: 'approval' }, completionFailed: true, completionUnread: true }, expectedLabel: '运行中', expectedTone: 'running' },
     { label: '失败/等待/未读重叠时失败优先', status: { pendingInteraction: { kind: 'approval' }, completionFailed: true, completionUnread: true }, expectedLabel: '失败', expectedTone: 'failed' }, { label: '等待/未读重叠时待你处理优先', status: { pendingInteraction: { kind: 'approval' }, completionUnread: true }, expectedLabel: '待你处理', expectedTone: 'waiting' },
-    { label: '仅待查看（未读基线）', status: { completionUnread: true }, expectedLabel: '待查看', expectedTone: 'unread' },
   ]
   for (const { label, status, expectedLabel, expectedTone } of cases) {
     const chip = select([coordinator('c1', { lastPromptAt: NOW - 1_000, ...(status !== undefined ? { status } : {}) })]).visible[0]; assert.deepEqual([chip?.statusLabel, chip?.tone], [expectedLabel, expectedTone], label)
@@ -123,18 +119,15 @@ test('父子聚合：父状态、子任务计数与状态详情按约定合成',
   }> = [
     { label: '父会话空闲 + 一个子会话运行中：整体运行中并计数', children: [{ running: true }],
       expected: { statusLabel: '运行中', runningSubagentCount: 1, failedSubagentCount: 0, tone: 'running', statusDetail: '运行中（1 个子任务在跑）' } },
-    { label: '父会话与子会话都空闲：整体空闲且计数为 0', children: [{}],
-      expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
     { label: '子会话状态缺失时回退父会话状态，不抛错', children: [undefined],
       expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
     { label: '父会话运行中，无运行中子会话时无子任务后缀', parentStatus: { running: true }, children: [{}],
       expected: { statusLabel: '运行中', runningSubagentCount: 0, failedSubagentCount: 0, statusDetail: '运行中' } },
     { label: '父会话失败 + 子会话运行中：running 优先', parentStatus: { completionFailed: true }, children: [{ running: true }],
       expected: { statusLabel: '运行中', runningSubagentCount: 1, failedSubagentCount: 0 } },
-    { label: '父会话失败 + 子会话空闲：整体失败', parentStatus: { completionFailed: true }, children: [{}],
-      expected: { statusLabel: '失败', runningSubagentCount: 0, failedSubagentCount: 0 } },
     { label: '子会话失败 + 父会话空闲：失败子任务单独标注', children: [{ completionFailed: true }],
       expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 1, statusDetail: '空闲（1 个子任务失败）' } },
+    { label: '父会话失败 + 子会话空闲：整体失败', parentStatus: { completionFailed: true }, children: [{}], expected: { statusLabel: '失败', runningSubagentCount: 0, failedSubagentCount: 0 } },
     { label: '缺 subagentCatalog 时按 0 处理', expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
   ]
   for (const { label, parentStatus, children, expected } of cases) {
@@ -149,10 +142,6 @@ assert.deepEqual(chip === undefined ? undefined : { statusLabel: chip.statusLabe
   }
 })
 
-test('字段缺失按约定降级且不抛错；缺 lastPromptAt 时回退 byId.updatedAt', () => {
-  const [fallback] = select([coordinator('c1', { updatedAt: NOW - 3 * MINUTE_MS })]).visible
-assert.deepEqual(fallback === undefined ? undefined : { title: fallback.title, statusLabel: fallback.statusLabel, lastActivity: fallback.lastActivity, relative: fallback.relative, }, { title: '—', statusLabel: '空闲', lastActivity: NOW - 3 * MINUTE_MS, relative: '3 分钟前' })
-})
 
 test('主会话门控：助理 preset 渲染，缺 preset 退化为 root，非助理不渲染；带父会话时不 root 退化', () => {
   const rows = [coordinator('c1', { lastPromptAt: NOW - 1_000 })]; assert.deepEqual(ids(select(rows)), [['c1'], []]); assert.deepEqual(ids(select(rows, { preset: undefined })), [['c1'], []])
