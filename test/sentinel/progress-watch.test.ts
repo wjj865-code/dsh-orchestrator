@@ -34,9 +34,11 @@ test('信号：成功工具结果与 completed 子代理结算才算确认进展
   ]
   const s = extractProgressSignals(BINDING, events)
   assert.deepEqual(s.progressSinceReport.map(item => [item.seq, item.kind, item.name]), [[26, 'tool', 'pwsh']], '源会话成功汇报后开启新区间，只保留汇报后的进展')
-  assert.deepEqual([s.lastConfirmedProgressSeq, s.lastProgressSinceReportSeq, s.lastProgressSinceReportAt, s.lastReportSeq], [26, 26, T0 + 26 * MIN, 24], '仅源会话成功汇报才算汇报并开启新区间；失败/发错/缺 session_id/仅调用都不算')
+  assert.deepEqual([s.lastConfirmedProgressSeq, s.lastProgressSinceReportSeq, s.lastProgressSinceReportAt, s.lastReportSeq, s.lastReportAt], [26, 26, T0 + 26 * MIN, 24, T0 + 24 * MIN], '仅源会话成功汇报才算汇报并开启新区间；失败/发错/缺 session_id/仅调用都不算')
   const silent = extractProgressSignals(BINDING, [assistant(1, T0 + MIN, '正在处理'), toolCall(2, T0 + 2 * MIN, 'c1', 'pwsh'), toolCall(3, T0 + 3 * MIN, 'c2', 'write'), toolResult(4, T0 + 4 * MIN, 'c2', true)])
   assert.deepEqual([silent.progressSinceReport, silent.lastConfirmedProgressSeq, silent.lastReportSeq], [[], undefined, undefined], '未配对/失败/assistant 文本不算进展也不写汇报锚点')
+  const stalled = evaluateProgressHeartbeat({ state: defaultHeartbeatState(T0), binding: BINDING, signals: silent, now: T0 + 20 * MIN, config })
+  assert.deepEqual([stalled.reminder?.kind, stalled.reminder?.quietMinutes, stalled.state.lastProgressSeq, stalled.state.lastProgressAt], ['stall', 20, undefined, undefined], '无确认进展按静默时间催卡点且不写确认进展锚点')
 })
 test('判定：无进展满 20 分钟催一次卡点说明；有确认进展且久未汇报满 10 分钟催阶段汇报', () => {
   const state = defaultHeartbeatState(T0)

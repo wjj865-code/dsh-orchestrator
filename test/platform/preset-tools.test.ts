@@ -129,6 +129,10 @@ test('0.3.0 真实 ToolsService 矩阵：deny 覆盖晚注册、allow 过滤名�
     { label: 'keep-only 不改变可见性，晚注册工具仍可见，撤销后可见性不变', globals: ['context', 'memory_note', 'task_report'], owned: ['bash'], config: { keep: ['context', 'task_report', 'task_query'] }, steps: [{ expected: ['bash', 'context', 'memory_note', 'task_report'] }, { globals: ['task_query', 'task_detail'], expected: ['bash', 'context', 'memory_note', 'task_detail', 'task_query', 'task_report'] }], restored: ['bash', 'context', 'memory_note', 'task_detail', 'task_query', 'task_report'] },
   ]
   await expectRealSurface(rows)
+  const ctx = makeLegacyCtx(['task_create', 'read'])
+  applyLegacy(ctx, { allow: ['task_create'] }); ctx.cleanup(); ctx.setGlobals(['task_create', 'read', 'exec_shell']); ctx.fire()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'exec_shell', 'read', 'task_create'], '卸载后新注册工具不再被收窄'); ctx.cleanup()
+  assert.deepEqual(ctx.visible(['bash']), ['bash', 'exec_shell', 'read', 'task_create'], '重复 cleanup 幂等')
 })
 
 test('配置校验：空名单、allow 与 deny 同给、deny 与 keep 重叠、keep 用于 allow 都直接报错，不注册监听也不收窄工具', () => {
