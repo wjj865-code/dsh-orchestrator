@@ -1,6 +1,6 @@
 ---
 name: principle-fix-root-causes
-description: "Apply when debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate."
+description: poteto Fix Root Causes：调试追到第一处出错点修复而非加 guard
 license: MIT
 ---
 

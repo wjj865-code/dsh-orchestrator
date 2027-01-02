@@ -1,6 +1,6 @@
 ---
 name: principle-never-block-on-the-human
-description: "Apply when tempted to ask 'should I do X?' on reversible work."
+description: poteto Never Block on the Human：可逆工作不停下问人，先做再呈现
 license: MIT
 ---
 

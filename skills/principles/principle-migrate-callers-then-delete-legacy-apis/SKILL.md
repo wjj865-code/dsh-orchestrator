@@ -1,6 +1,6 @@
 ---
 name: principle-migrate-callers-then-delete-legacy-apis
-description: "Apply when introducing a new internal API while old callers still exist. Migrate callers and delete the old API in the same wave instead of preserving compatibility layers."
+description: poteto Migrate Callers Then Delete Legacy APIs：换 API 同波迁移删旧
 license: MIT
 ---
 

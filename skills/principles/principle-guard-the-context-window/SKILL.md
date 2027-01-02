@@ -1,6 +1,6 @@
 ---
 name: principle-guard-the-context-window
-description: "Apply when context is filling up: large outputs, long files, repeated reads, fan-out planning. Route bulk to subagents; keep summaries in the main thread, not raw payloads."
+description: poteto Guard the Context Window：大输出、长文件、重复读或扇出时守上下文
 license: MIT
 ---
 

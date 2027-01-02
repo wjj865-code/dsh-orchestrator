@@ -1,6 +1,6 @@
 ---
 name: principle-model-the-domain
-description: "Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files."
+description: poteto Model the Domain：写状态逻辑或分支多时先用结构建模
 license: MIT
 ---
 

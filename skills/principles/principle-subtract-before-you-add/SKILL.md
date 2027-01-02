@@ -1,6 +1,6 @@
 ---
 name: principle-subtract-before-you-add
-description: "Apply when sequencing an addition, refactor, or rewrite. Remove dead code, redundant validators, and stub references first, then build on the simpler base."
+description: poteto Subtract Before You Add：新增或重构前先删死代码与冗余
 license: MIT
 ---
 

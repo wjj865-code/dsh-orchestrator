@@ -1,6 +1,6 @@
 ---
 name: principle-redesign-from-first-principles
-description: "Apply when integrating a new requirement into an existing design."
+description: poteto Redesign from First Principles：接入新需求或重构既有设计时
 license: MIT
 ---
 

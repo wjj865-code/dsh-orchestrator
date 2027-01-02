@@ -1,6 +1,6 @@
 ---
 name: principle-experience-first
-description: "Apply when product, UX, or feature-scope tradeoffs come up. Choose user delight over implementation convenience; ship fewer polished features over more rough ones."
+description: poteto Experience First：产品、UX 或范围取舍优先用户体验
 license: MIT
 ---
 

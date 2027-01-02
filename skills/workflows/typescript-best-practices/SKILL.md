@@ -1,6 +1,6 @@
 ---
 name: typescript-best-practices
-description: TypeScript best practices. Use when reading or editing any .ts or .tsx file.
+description: poteto typescript-best-practices：读写 TS/TSX 时的类型与语法实践
 license: MIT
 ---
 

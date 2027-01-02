@@ -1,6 +1,6 @@
 ---
 name: principle-attack-the-premise
-description: "Apply when two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it."
+description: poteto Attack the Premise：共享前提的多个修复连续失败时先验前提
 license: MIT
 ---
 
