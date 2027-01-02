@@ -9,7 +9,7 @@ const expectPackage = (expected: PackageName | undefined, ...paths: string[]): v
 }
 
 test('src/** 归内核，入口与发布资产归根包', () => {
-  expectPackage('kernel', 'src/index.ts', 'src/state.ts', 'src/guards.ts')
+  expectPackage('kernel', 'src/index.ts', 'src/guard/state.ts', 'src/guard/guards.ts')
   expectPackage('root', 'preset-tools.ts', 'cordis.patch.yml', 'package.json',
     'skills/coordinator/orch-plan/SKILL.md', 'scripts/check-docs.ts', 'test/kernel/index.test.ts', 'docs/ARCHITECTURE.md')
 })

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PostToolDecision, ToolDispatchExecution, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { createWriteGuard } from '../../src/guards.ts'
+import { createWriteGuard } from '../../src/guard/guards.ts'
 import { asContext, tempDir } from '../helpers.ts'
 
 const ok = (text = 'ok'): ToolExecutionResult => ({ isError: false, value: {}, content: [{ type: 'text', text }] })

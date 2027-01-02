@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWatchdog } from '../../src/watchdog.ts'
-import type { WatchdogMessage } from '../../src/watchdog.ts'
+import { createWatchdog } from '../../src/prompt/watchdog.ts'
+import type { WatchdogMessage } from '../../src/prompt/watchdog.ts'
 import { asContext } from '../helpers.ts'
 
 const MIN = 60_000

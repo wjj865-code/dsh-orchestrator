@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { ensureGlobalIgnore } from '../../src/gitignore.ts'
+import { ensureGlobalIgnore } from '../../src/guard/gitignore.ts'
 import { tempDir } from '../helpers.ts'
 
 const isolated = () => {

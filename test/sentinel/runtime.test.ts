@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createSentinel } from '../../src/sentinel.ts'
-import type { SentinelRuntime } from '../../src/sentinel.ts'
-import type { SentinelFinding } from '../../src/sentinel-protocol.ts'
-import { appendSentinelBinding } from '../../src/dispatch-ledger.ts'
-import { readSentinelStore, sentinelStorePath } from '../../src/sentinel-state.ts'
-import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
+import { createSentinel } from '../../src/sentinel/sentinel.ts'
+import type { SentinelRuntime } from '../../src/sentinel/sentinel.ts'
+import type { SentinelFinding } from '../../src/sentinel/sentinel-protocol.ts'
+import { appendSentinelBinding } from '../../src/guard/dispatch-ledger.ts'
+import { readSentinelStore, sentinelStorePath } from '../../src/sentinel/sentinel-state.ts'
+import { defaultState, stateFileForRoot, writeStateAt } from '../../src/guard/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
 
 const MIN = 60_000

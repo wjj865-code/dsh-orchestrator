@@ -55,7 +55,7 @@ sequenceDiagram
   3. 遮挡：`ctx.tools.restrict` 过滤从祖先作用域继承的工具。对 Agent 来说，预设挂载的工具也算继承；由 Agent 自身作用域直接注册的工具不受预设过滤。0.3.0 起 `deny` 可以预先点名，0.2.x 要读 `tools.view().restrictableNames` 并随 `tools/change` 增量补遮；`allow: []` 隐藏所有继承工具，是 `sentinel-surface` 的旧宿主兼容路径。`&readOnlyDeny` 给协调者，`&managedRootDeny` 给四个受管子代理；换一种名单不会让 `restrict` 过滤 Agent 自身注册。
 - **PTC / native 根**：`ctx.tools.setRoot()` 按 scope 登记并选最近根。`@deepseek-ai/dsh-tool-registry-ptc` 直接暴露 `run_code`，这个保留名不能用 `restrict` 点名。六受限预设用 Loader 可见的宿主 native 行决定是否挂自己的 native 根，以遮住原生 PTC；执行者继承宿主根。DSH `0.4.0-rc.1` 的 `@deepseek-ai/dsh-tool-registry-native/src/index.ts` 支持 `allow`，过滤根的 `get` 和 `getAll`，包括 Agent 自身注册。哨兵给 `allow: []`，其余五个受限预设不设空名单，仍可见 Desktop 由 agent-own scope 注册的 `cua_run_code`；它与原生 `run_code` 不同，由执行层守卫限制，详见[已知限制](LIMITATIONS.md#后检不是沙箱)。
 - 角色差异用 preset 的 `plugins` 行表达（挂哪些工具、config、persona、compaction、技能目录），不要给工具写「仅某角色可调」的分支；某角色不该有某工具，优先不挂那一行，或在 preset scope 里 `deny` 点名。
-- 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、按角色复用对应 deny 锚点（协调者 `&readOnlyDeny`；四个受管子代理 `&managedRootDeny`）、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt.ts`、`src/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。内部零工具哨兵是例外：不挂 `preset-tools`/工具插件，不进 `allowedAgentPresets`、助理白名单或 `MANAGED_PRESETS`，只由运行时 `startActivation` 调用。
+- 新增角色 preset：在 `dsh-orchestrator-bundle` 下加 `@deepseek-ai/dsh-agent-preset` 行 → 挂 persona、所需工具、按角色复用对应 deny 锚点（协调者 `&readOnlyDeny`；四个受管子代理 `&managedRootDeny`）、需要时挂 `compaction` 组 → 同步 `allowedAgentPresets`（协调者行）与助理的 preset 白名单 → 要显示状态卡/护栏就改 `src/prompt/prompt.ts`、`src/guard/guards.ts` → 更新 `docs/TOOLS.md` 与契约/度量基线 → `pnpm run probe` 真机确认工具表。内部零工具哨兵是例外：不挂 `preset-tools`/工具插件，不进 `allowedAgentPresets`、助理白名单或 `MANAGED_PRESETS`，只由运行时 `startActivation` 调用。
 
 ## 工具与 Hook
 
@@ -73,8 +73,8 @@ sequenceDiagram
 | 同步、单调的前置拒绝 | `ctx.tools.guard(fn)` | 只拿 `exec`（name/arguments/agent/signal）；不能 await、不能调服务；本插件不用它（写任务门禁需读投影服务，放在 `tools/pre-execute`） |
 | 需异步或询问用户的放行策略 | `tools/pre-execute` | 不拥有决定时 `return next()`；本插件在此对 executor 的非豁免工具做写任务门禁，无本人 `in_progress` 官方任务、任务 id 不高于当前任务水位、边界 Team 根不一致或投影/边界不可用时 `deny`（`ORCH_TASK_REQUIRED`），`team_task_*` 与控制/只读工具放行 |
 | 只观察最终结果 | `tools/result` | emit 只读，不能阻断；本插件已不订阅（证据/失效在 `tools/execute` 后自行提交） |
-| 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把受保护分支违规/写后守卫不可用 `block` 成 `isError`（`src/guards.ts`） |
-| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guards.ts`），提问转发在写任务门禁与写后守卫之前安装并对 `ask_user_question` 按名短路（`src/question-forward.ts`） |
+| 需要改写/补充工具结果 | `tools/post-execute` | 会改变模型看到的结果；本插件把受保护分支违规/写后守卫不可用 `block` 成 `isError`（`src/guard/guards.ts`） |
+| 围绕调用做前后处理 | `tools/execute` | around dispatch；本插件按检出根串行、取前后 Git 快照并提交证据/违规（`src/guard/guards.ts`），提问转发在写任务门禁与写后守卫之前安装并对 `ask_user_question` 按名短路（`src/roles/question-forward.ts`） |
 | 每回合不丢的约束 | `ctx.systemPrompt.context({ name, order, text })` | 每步组装时重算整份 runtime context；宿主只在首次非空或整份快照相对上次保留值变化时追加一条 runtime-context 用户消息，整份内容不变不重复发送；本插件状态卡 `order: 134`；不要用 `system-prompt/assemble` 改文本/工具 |
 | 工具常驻说明 | `defineTool({ guidance })` | 工具被遮时 guidance 一起消失；不鼓励新增 guidance |
 | 全局工具注册变化 | `tools/change`（emit） | 0.2.x `preset-tools` 增量补 deny 用；0.3.0 起基本不需要 |
@@ -109,7 +109,7 @@ sequenceDiagram
 - **权限**：委托权限在 spawn 第一个 `await` 前同步捕获——父当前 `permissionPresets`（仅 `auto` / `danger-full-access` 会继承）、`sandboxPolicy` 的显式 override；`approval` 固定为 `'never'`（子代理内不能扩权）。父之后再 `setPreset` 不影响已创建的子代理，所以必须在派发前切好：父先被 `setPreset({ preset: 'danger-full-access' })`，子代理才有完整权限——助理创建协调者后立刻做这一步。
 - **工具面**：由子代理自己的 preset 独立挂载；显式选定 preset（配置默认或模型传 `agent_preset`）时 `applyChildComposition` 走 `agentPresets.mount(childCtx, preset)`（即使 id 与父相同也独立挂载当前 revision），不从父 scope 继承工具表（根作用域全局工具仍可见）。省略 `agent_preset` 时子代理加入父的精确旧 revision（`composeFrom`），不是最新定义；改 preset 后要新子代理生效，得显式选 preset 或新建父会话。`fork` 后端（`dsh-subagent-fork-in-process`）继承父对话，不支持独立 preset 选择。
 - **结果与续派**：结果自动回投；`send_message({ agent, message })` 往同一子代理树里的成员投递（`agent` 取 `list_agents` 的名字或 session id），返回的 `messageId` 只表示入箱，不是回复；`list_agents({})` → `{ running, limit, agents: [{ name, status, description? }] }`（根是 `lead`）；`interrupt_agent` 只能打断后代；`wait_agent({ timeout_ms })` 等调用者自己下一步输入（默认 30000，范围 10000–3600000，pending 立即返回，不要轮询）。本仓库协调者遮掉了 `wait_agent`，派发后结束回合等自动回投。官方子代理并发上限 `maxActiveSubagents` 默认 8、正整数且可热改；每个顶层 root 各自的 ActivationPool 预留名额，满额抛 `ACTIVATION_LIMIT_REACHED` 且不排队，池只算子代理并排除 root。顶层会话各自是树根、不占 assistant 树的子代理池，所以该上限不能限制兄弟顶层任务，其 `capacityOf` 只观察不预留、也不可复用为顶层准入；本插件只在 `assistant_create_coordinator` 自建顶层瞬时名额。
-- **事件**（emit，只读）：`subagent/start` → `{ runId, provider, parentSessionId, id, local }`；`subagent/end` → 同上 + `{ stopReason, lastAssistantMessage? }`；`subagent/provider-added` / `subagent/provider-removed` 用于工具随 provider 注册/卸载。事件只带 `parentSessionId`（不传父对象），要父 agent 用 `ctx.get('agents').get(parentSessionId)` 反查（本插件 `src/agents.ts`、`watchdog.ts` 的做法）；作用域按子树根过滤，根 scope 监听能看到整棵子树。没有可阻止派发的 subagent 专属 Hook（`subagent/start` 只读）——要限制角色/模型只能靠配置白名单与提示；不过含子代理在内的 `agent/created` 监听器抛错会让创建失败。`workflow/agent-start|end` 只属于 workflow 工具，不覆盖普通 subagent。
+- **事件**（emit，只读）：`subagent/start` → `{ runId, provider, parentSessionId, id, local }`；`subagent/end` → 同上 + `{ stopReason, lastAssistantMessage? }`；`subagent/provider-added` / `subagent/provider-removed` 用于工具随 provider 注册/卸载。事件只带 `parentSessionId`（不传父对象），要父 agent 用 `ctx.get('agents').get(parentSessionId)` 反查（本插件 `src/host/agents.ts`、`watchdog.ts` 的做法）；作用域按子树根过滤，根 scope 监听能看到整棵子树。没有可阻止派发的 subagent 专属 Hook（`subagent/start` 只读）——要限制角色/模型只能靠配置白名单与提示；不过含子代理在内的 `agent/created` 监听器抛错会让创建失败。`workflow/agent-start|end` 只属于 workflow 工具，不覆盖普通 subagent。
 
 ## 会话创建与投递
 
@@ -162,11 +162,11 @@ sequenceDiagram
 |---|---|---|---|---|
 | `tools/pre-execute` | waterfall | `(exec, next) → PreToolDecision` | 可 allow/deny/ask/cancel | 异步策略、询问用户；不拥有决定时 `return next()` |
 | `ctx.tools.guard(fn)` | 同步单调 | `(exec) → string \| { reason, info? } \| undefined` | 拒绝后不可翻案 | 官方前置同步拒绝；本插件未用 |
-| `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 有序流水线：worktree 导航策略/ensure → parent/preset 直通 → `read`/`glob`/`grep` 白名单直接 `next()` → 其余受管工具按检出根串行、前后 Git 快照、证据与违规提交（`src/guards.ts`） |
-| `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 受保护分支违规/写后守卫不可用 `block` 成 `isError`（`src/guards.ts`） |
+| `tools/execute` | waterfall | `(exec, next) → ToolExecutionResult` | 包装 dispatch | 有序流水线：worktree 导航策略/ensure → parent/preset 直通 → `read`/`glob`/`grep` 白名单直接 `next()` → 其余受管工具按检出根串行、前后 Git 快照、证据与违规提交（`src/guard/guards.ts`） |
+| `tools/post-execute` | waterfall | `(exec, result, next) → PostToolDecision` | 可改写/阻断 | 受保护分支违规/写后守卫不可用 `block` 成 `isError`（`src/guard/guards.ts`） |
 | `tools/result` | emit | `(exec, result)`，冻结的最终结果 | 否，只观察 | 本插件已不订阅 |
 | `tools/change` | emit | 无载荷 | 否 | 工具注册/遮挡变化；0.2.x `preset-tools` 增量补 deny |
-| `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳不订阅、不记录运行迹象 |
+| `subagent/start` | emit | `{ runId, provider, parentSessionId, id, local }` | 否 | 汇报超时看门狗建档（`src/prompt/watchdog.ts`，排除 `orch-sentinel`）；哨兵/心跳不订阅、不记录运行迹象 |
 | `subagent/end` | emit | 同上 + `{ stopReason, lastAssistantMessage? }` | 否 | 看门狗销档（不再写 `lastSubagentEndAt`）；哨兵/心跳不订阅、不写任务状态 |
 | `subagent/provider-added` / `-removed` | emit | `SubagentProvider` / `name` | `provider-added` 同步抛错会使 provider 注册失败并回滚；`-removed` 否 | tool-subagent 随 provider 注册/卸载工具 |
 | `agent/created` | serial | `{ agent, source, signal? }` | 可 await | per-agent 初始化（在 `agent.ctx` 注册行为，建议按 practices 包装 effect） |
@@ -180,7 +180,7 @@ sequenceDiagram
 | `worktree/cleanup` | emit | `{ sessionId, path, cleanup }` | 否 | 观察归档清理；无 start/enter 事件 |
 | `workspace/session-activity` / `session-archived` / `session-stop` / `session-unarchiving` | waterfall / parallel | `SessionActivityRequest` | 可协作停止/跟随 | 归档生命周期；worktree 清理由它驱动 |
 | `system-prompt/assemble` | waterfall | `(assembly, context, next)` | 可整份替换 | 不要用来改工具或加文本；用 `systemPrompt.context`/`section` |
-| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 6 键（看门狗/派发并发/预设模型热读，派发每次经根 getter 读上限）与独立 `src/sentinel-plugin.ts` 的 `Config` 13 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
+| `loader/volatile-update` | 本地订阅 | — | 否 | 配置热更新后取最新 volatile 快照：根 `src/index.ts` 的 `Config` 6 键（看门狗/派发并发/预设模型热读，派发每次经根 getter 读上限）与独立 `src/sentinel/sentinel-plugin.ts` 的 `Config` 13 键（哨兵/心跳热启停）均全部 volatile，宿主只向 owning fiber 派发；设置页保存/恢复默认逐项写入对应行，直接更新该行运行配置引用。新哨兵行经 `ctx.fiber.entry.options.config` 读显式原始层，缺键回退同组 `orchestrator` 旧覆盖；宿主提供 `configEditor` 时 `editRow` 先写新行再清旧行键（缺失或失败只 warn，兼容回落继续生效），无则只兼容读取不迁移 |
 
 > 事件模式：`emit` 只通知；`serial` 依次 await；`parallel` 并行 await；`waterfall` 可拦截/改写，不拥有决定时必须 `return next()`。完整列表以 `cordis_inspect` 的 `Event.listEvents` 为准。`tools/pre-execute` 不能改 `exec.arguments`；`tools.guard` 不能异步；没有 subagent 专属的可否决开始事件（`subagent/start` 只读），但 `agent/created`（含子代理创建）抛错可让创建失败；worktree 没有开始/进入事件。
 > serial 事件要谨慎：`agent/created` 抛错会让 Agent 创建失败，`agent/turn-stopping` / `agent/created` 返回非空值会跳过后续监听器；`tools/change` 监听器抛错会回滚触发它的注册/限制；`session/created` 的同步抛错可 veto 创建（异步拒绝不行），且此时 Agent 尚未注册、不能 append。订阅者不要做无界或阻塞的工作。
@@ -210,7 +210,7 @@ sequenceDiagram
 | 包 | 在本仓库的用途 | 关键配置 / 产出 |
 |---|---|---|
 | `@deepseek-ai/dsh-agent-preset` | 声明 7 个静态预设（含零工具哨兵） | `config.id/plugins/name/description/order`；见 `cordis.patch.yml` |
-| `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只留核心决策、安全不变量与流程路由，细节下放随包技能或工具 description（assistant 无技能，细则在 `src/assistant.ts` 工具描述与 schema），不复制技能正文 |
+| `@deepseek-ai/dsh-persona` | 各角色 persona | `prefix`；只留核心决策、安全不变量与流程路由，细节下放随包技能或工具 description（assistant 无技能，细则在 `src/roles/assistant.ts` 工具描述与 schema），不复制技能正文 |
 | `@deepseek-ai/dsh-agent-instructions` | 读取 `AGENTS.md` 等指令 | `maxBytes: 65536` |
 | `@deepseek-ai/dsh-time-context` | 时间上下文 | 无配置 |
 | `@deepseek-ai/dsh-tool-fs` | 文件工具 `read` / `write` / `edit` / `apply_patch` | `read/write/edit/applyPatch` 布尔；只读三角色只开 `read`，executor 全开；Shell/未知工具仍靠执行后后检 |

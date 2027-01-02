@@ -9,10 +9,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { apply as applyAssistant } from '../../src/assistant.ts'
-import { appendSentinelBinding, readSentinelBindings, sentinelBindingsPath } from '../../src/dispatch-ledger.ts'
+import { apply as applyAssistant } from '../../src/roles/assistant.ts'
+import { appendSentinelBinding, readSentinelBindings, sentinelBindingsPath } from '../../src/guard/dispatch-ledger.ts'
 import { apply as applyKernel } from '../../src/index.ts'
-import { installQuestionForward } from '../../src/question-forward.ts'
+import { installQuestionForward } from '../../src/roles/question-forward.ts'
 import { tempDir } from '../helpers.ts'
 
 const previousDshHome = process.env.DSH_HOME

@@ -4,7 +4,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { workingDirectoryOf, workspaceDirectoryOf, type Context, type HostTool, type HostToolOutput, type HostWorkspace } from './context.ts'
+import { workingDirectoryOf, workspaceDirectoryOf, type Context, type HostTool, type HostToolOutput, type HostWorkspace } from '../host/context.ts'
 import { cwdOf } from './guards.ts'
 
 const DAY_MS = 86_400_000

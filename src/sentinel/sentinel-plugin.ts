@@ -2,13 +2,13 @@
 // 旧版把 14 个键写在 orchestrator 行覆盖里；新行优先读自己的配置，缺失键回落旧行并可经宿主 configEditor 迁移。
 import Schema from '@deepseek-ai/schemastery'
 import { z, type ZodType } from 'zod'
-import type { Context, LoaderEntry } from './context.ts'
-import { SENTINEL_PRESET } from './guards.ts'
-import { presetModelsFromRawConfig, resolvePresetRoute } from './preset-models.ts'
+import type { Context, LoaderEntry } from '../host/context.ts'
+import { SENTINEL_PRESET } from '../guard/guards.ts'
+import { presetModelsFromRawConfig, resolvePresetRoute } from '../prompt/preset-models.ts'
 import { PROGRESS_HEARTBEAT_DEFAULTS } from './progress-watch.ts'
 import { createSentinel, type SentinelRuntime } from './sentinel.ts'
 import { SENTINEL_DEFAULTS } from './sentinel-policy.ts'
-import { parseVolatileConfig, unwrapVolatileConfig } from './volatile-config.ts'
+import { parseVolatileConfig, unwrapVolatileConfig } from '../host/volatile-config.ts'
 
 export const name = 'dsh-orchestrator-sentinel'
 export const inject: string[] = []

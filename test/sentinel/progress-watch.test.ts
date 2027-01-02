@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {
   HEARTBEAT_MAX_NOTICES, evaluateProgressHeartbeat, extractProgressSignals, heartbeatCooldownForNext, heartbeatNoticeCommitted, isCommunicationOrControlTool,
   renderHeartbeatNotice,
-} from '../../src/progress-watch.ts'
-import type { HeartbeatReminder, ProgressSignals } from '../../src/progress-watch.ts'
-import { defaultHeartbeatState } from '../../src/sentinel-state.ts'
+} from '../../src/sentinel/progress-watch.ts'
+import type { HeartbeatReminder, ProgressSignals } from '../../src/sentinel/progress-watch.ts'
+import { defaultHeartbeatState } from '../../src/sentinel/sentinel-state.ts'
 
 const MIN = 60_000
 const T0 = 1_700_000_000_000

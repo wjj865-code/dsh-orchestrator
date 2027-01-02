@@ -5,13 +5,13 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { appendSentinelBinding } from '../../src/dispatch-ledger.ts'
-import { Config, apply, inject, name, sentinelConfigSchema } from '../../src/sentinel-plugin.ts'
-import { readSentinelStore, sentinelStorePath } from '../../src/sentinel-state.ts'
-import { defaultState, stateFileForRoot, writeStateAt } from '../../src/state.ts'
+import { appendSentinelBinding } from '../../src/guard/dispatch-ledger.ts'
+import { Config, apply, inject, name, sentinelConfigSchema } from '../../src/sentinel/sentinel-plugin.ts'
+import { readSentinelStore, sentinelStorePath } from '../../src/sentinel/sentinel-state.ts'
+import { defaultState, stateFileForRoot, writeStateAt } from '../../src/guard/state.ts'
 import { asContext, tempDir } from '../helpers.ts'
 
-const SENTINEL_ENTRY = pathToFileURL(fileURLToPath(new URL('../../src/sentinel-plugin.ts', import.meta.url))).href
+const SENTINEL_ENTRY = pathToFileURL(fileURLToPath(new URL('../../src/sentinel/sentinel-plugin.ts', import.meta.url))).href
 const PACKAGE_URL = new URL('../../package.json', import.meta.url).href
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => { setTimeout(resolve, ms) })

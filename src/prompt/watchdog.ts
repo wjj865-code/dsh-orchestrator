@@ -1,11 +1,11 @@
 // 汇报超时提醒：协调者派出的子代理从激活起超过阈值仍未结束，就向协调者投递一次提醒。
 // subagent/end（子代理结束/最终答复）是唯一的「已汇报」边；只提醒，不取消、不改任务状态。
 import { randomUUID } from 'node:crypto'
-import { agentById, parentSessionIdOf } from './agents.ts'
-import { agentsOf } from './context.ts'
-import type { Context } from './context.ts'
-import { COORDINATOR_PRESET, SENTINEL_PRESET, presetOf } from './guards.ts'
-import type { GuardAgent } from './guards.ts'
+import { agentById, parentSessionIdOf } from '../host/agents.ts'
+import { agentsOf } from '../host/context.ts'
+import type { Context } from '../host/context.ts'
+import { COORDINATOR_PRESET, SENTINEL_PRESET, presetOf } from '../guard/guards.ts'
+import type { GuardAgent } from '../guard/guards.ts'
 
 export const DEFAULT_WATCHDOG_TIMEOUT_MS = 15 * 60_000
 export const DEFAULT_WATCHDOG_INTERVAL_MS = 5 * 60_000

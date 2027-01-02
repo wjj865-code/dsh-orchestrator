@@ -1,7 +1,7 @@
 // 预设模型路由：按预设解析显式 provider/model/reasoningEffort；不完整或继承一律返回 undefined。
 // assistant/coordinator 在宿主 0.4.0-rc.2 不能按会话指定模型，永不产生路由；协调者对其余受管预设只做动态提示，哨兵由本插件直启透传 agentOptions。
-import { COORDINATOR_PRESET, EXECUTOR_PRESET, MANAGED_PRESETS, SENTINEL_PRESET, VERIFIER_PRESET } from './guards.ts'
-import { unwrapVolatileConfig } from './volatile-config.ts'
+import { COORDINATOR_PRESET, EXECUTOR_PRESET, MANAGED_PRESETS, SENTINEL_PRESET, VERIFIER_PRESET } from '../guard/guards.ts'
+import { unwrapVolatileConfig } from '../host/volatile-config.ts'
 
 const PRESET_MODEL_IDS = [
   'orch-assistant', COORDINATOR_PRESET, 'orch-explorer', 'orch-planner', EXECUTOR_PRESET, VERIFIER_PRESET, SENTINEL_PRESET,

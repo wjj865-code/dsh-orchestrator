@@ -192,8 +192,8 @@ test('独立哨兵运行时行：bundle 内恰一条 orch-sentinel-runtime，直
   const directRows = childOf(group, 'config')?.children ?? []
   assert.ok(directRows.some(item => findOwnId(item).includes('orch-sentinel-runtime')), '哨兵运行时必须是 bundle 组的直属行，才能与 orchestrator 行并列被 configForms 发现')
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports?: Record<string, string>; files?: string[] }
-  assert.equal(pkg.exports?.['./sentinel'], './lib/src/sentinel-plugin.js', 'package.json 必须导出哨兵独立插件入口')
-  assert.ok(pkg.files?.includes('lib/'), '编译后的 lib/src/sentinel-plugin.js 随 lib/ 进入发布包')
+  assert.equal(pkg.exports?.['./sentinel'], './lib/src/sentinel/sentinel-plugin.js', 'package.json 必须导出哨兵独立插件入口')
+  assert.ok(pkg.files?.includes('lib/'), '编译后的 lib/src/sentinel/sentinel-plugin.js 随 lib/ 进入发布包')
 })
 
 test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空工具面，不挂任何工具插件，且不在协调者/助理白名单', () => {
@@ -209,7 +209,7 @@ test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空�
   assert.equal(childOf(surface, 'name')?.text, "name: '@wjj865-code/dsh-orchestrator/sentinel-surface'", '空工具面入口名不符')
   assert.equal(childOf(surface, 'config'), undefined, '空工具面无需配置')
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports?: Record<string, string> }
-  assert.equal(pkg.exports?.['./sentinel-surface'], './lib/src/sentinel-surface.js', 'package.json 必须导出哨兵空工具面入口')
+  assert.equal(pkg.exports?.['./sentinel-surface'], './lib/src/sentinel/sentinel-surface.js', 'package.json 必须导出哨兵空工具面入口')
 
   const coordinatorRow = rowsWhereId('orch-coordinator-preset')[0] as YamlRow
   const coordinatorPlugins = childOf(childOf(coordinatorRow, 'config') as YamlRow, 'plugins') as YamlRow

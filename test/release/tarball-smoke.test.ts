@@ -28,7 +28,7 @@ interface Unpacked {
 
 /** `files` 白名单下必须真实出现在 tarball 里的路径（`.dsh-package-root` 是 workspace 源码态根标记）。 */
 const REQUIRED_PACKED = [
-  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/communication.js', 'lib/src/cabin.js', 'lib/preset-tools.js', 'lib/src/report-writer.js', 'lib/src/report-write.js', 'lib/src/sentinel-plugin.js', 'lib/src/dispatch-ledger.js',
+  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/roles/assistant.js', 'lib/src/roles/communication.js', 'lib/src/host/cabin.js', 'lib/preset-tools.js', 'lib/src/roles/report-writer.js', 'lib/src/roles/report-write.js', 'lib/src/sentinel/sentinel-plugin.js', 'lib/src/guard/dispatch-ledger.js',
   'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
   'skills/coordinator/orch-plan/SKILL.md', 'skills/coordinator/orch-memory/SKILL.md', 'skills/planner/plan-protocol/SKILL.md',
   'skills/worker/executor-protocol/SKILL.md', 'skills/worker/karpathy-guidelines/SKILL.md', 'skills/workflows/refactor/SKILL.md',
@@ -140,17 +140,17 @@ test('安装态入口 / preset-tools 都可加载，内核只注入 tools + syst
   assert.equal(configSchema.parse({}).protectDefaultBranch, true)
   const preset = await load('lib/preset-tools.js')
   assert.equal(typeof preset.apply, 'function')
-  const reportWrite = await load('lib/src/report-write.js')
+  const reportWrite = await load('lib/src/roles/report-write.js')
   assert.equal(typeof reportWrite.apply, 'function')
   assert.equal(reportWrite.name, 'dsh-orchestrator-report-write')
   assert.deepEqual(reportWrite.inject, ['tools'])
-  const assistant = await load('lib/src/assistant.js')
+  const assistant = await load('lib/src/roles/assistant.js')
   assert.equal(typeof assistant.apply, 'function')
   assert.deepEqual(assistant.inject, ['tools', 'sessionController', 'workspaceRegistry'])
-  const cabin = await load('lib/src/cabin.js')
+  const cabin = await load('lib/src/host/cabin.js')
   assert.equal(typeof cabin.apply, 'function')
   assert.deepEqual(cabin.inject, ['workspaceRegistry'])
-  const sentinel = await load('lib/src/sentinel-plugin.js')
+  const sentinel = await load('lib/src/sentinel/sentinel-plugin.js')
   assert.equal(typeof sentinel.apply, 'function'); assert.equal(sentinel.name, 'dsh-orchestrator-sentinel')
   assert.deepEqual(sentinel.inject, [])
   const sentinelConfig = sentinel.Config as { dict: Record<string, { meta?: { default?: unknown } }> }

@@ -1,10 +1,10 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { apply } from '../../src/assistant.ts'
+import { apply } from '../../src/roles/assistant.ts'
 import { apply as applyKernel } from '../../src/index.ts'
-import { renderReportInstruction } from '../../src/communication.ts'
+import { renderReportInstruction } from '../../src/roles/communication.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { readSentinelBindings, sentinelBindingsPath } from '../../src/dispatch-ledger.ts'
+import { readSentinelBindings, sentinelBindingsPath } from '../../src/guard/dispatch-ledger.ts'
 import { tempDir } from '../helpers.ts'
 
 const previousAssistantDshHome = process.env.DSH_HOME

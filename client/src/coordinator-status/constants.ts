@@ -8,7 +8,7 @@ export const EXPLORER_AGENT_PRESET = 'orch-explorer'
 export const EXECUTOR_AGENT_PRESET = 'orch-executor'
 export const ASSISTANT_AGENT_PRESET = 'orch-assistant'
 
-// 助理会直接创建会话的 preset（同源 src/assistant.ts 的 ASSISTANT_AGENT_PRESETS）：
+// 助理会直接创建会话的 preset（同源 src/roles/assistant.ts 的 ASSISTANT_AGENT_PRESETS）：
 // chip 只列这些；planner / verifier 是协调者通过 subagent 派出的子会话，按子会话规则排除。
 export const ASSISTANT_SESSION_PRESETS: readonly string[] = [
   COORDINATOR_AGENT_PRESET,

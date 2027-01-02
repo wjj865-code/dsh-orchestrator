@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   auditDue, categoryGateKey, findingFingerprint, isNoticeQualified, pruneCategoryNotices, pruneNoticeWindow, rankFindings, selectNotice, sentinelBackoffMs,
-} from '../../src/sentinel-policy.ts'
-import type { SentinelFinding } from '../../src/sentinel-protocol.ts'
+} from '../../src/sentinel/sentinel-policy.ts'
+import type { SentinelFinding } from '../../src/sentinel/sentinel-protocol.ts'
 
 const MIN = 60_000
 const f = (overrides: Partial<SentinelFinding> = {}): SentinelFinding => ({

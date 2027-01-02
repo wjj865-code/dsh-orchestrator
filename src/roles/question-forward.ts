@@ -3,9 +3,9 @@
 import { randomUUID } from 'node:crypto'
 import type { ToolDispatchExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { agentById } from './agents.ts'
-import { agentsOf, brandId, type Context, type SessionId, type SessionRequestId } from './context.ts'
-import { latestBindingsByTarget, readSentinelBindings, sentinelBindingsPath } from './dispatch-ledger.ts'
+import { agentById } from '../host/agents.ts'
+import { agentsOf, brandId, type Context, type SessionId, type SessionRequestId } from '../host/context.ts'
+import { latestBindingsByTarget, readSentinelBindings, sentinelBindingsPath } from '../guard/dispatch-ledger.ts'
 
 const ASSISTANT_PRESET = 'orch-assistant'
 const MAX_PARENT_DEPTH = 32

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   MESSAGE_TEMPLATES, TEAM_TASK_CARDS, renderReportInstruction, renderTaskCard, selectMessageTemplate, selectTaskCard,
   type MessageStage, type MessageTemplateId, type TaskCardId, type TaskCardWriteScopes,
-} from '../../src/communication.ts'
+} from '../../src/roles/communication.ts'
 
 const EXPECTED: ReadonlyArray<{ id: MessageTemplateId; name: string; fields: readonly string[]; optionalFields: readonly string[] }> = [
   { id: 'task-brief', name: '任务单', fields: ['任务', '目标', '范围', '验收', '边界'], optionalFields: ['任务'] },

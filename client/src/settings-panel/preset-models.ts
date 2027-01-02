@@ -3,7 +3,7 @@
 import type { SettingsPathOp } from '../types.ts'
 import { messageOf } from './model.ts'
 
-// 键名与运行端 src/preset-models.ts 的 PRESET_MODEL_IDS 一致（即宿主 agentPreset 全名），否则保存的配置不会生效。
+// 键名与运行端 src/prompt/preset-models.ts 的 PRESET_MODEL_IDS 一致（即宿主 agentPreset 全名），否则保存的配置不会生效。
 export const PRESET_MODEL_IDS = ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-sentinel'] as const
 export type PresetModelId = (typeof PRESET_MODEL_IDS)[number]
 export type EditablePresetId = 'orch-explorer' | 'orch-planner' | 'orch-executor' | 'orch-verifier' | 'orch-sentinel'

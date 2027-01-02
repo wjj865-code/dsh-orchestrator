@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { createActiveBranchesTool, type GitRunner } from '../../src/worktree.ts'
+import { createActiveBranchesTool, type GitRunner } from '../../src/guard/worktree.ts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { asContext } from '../helpers.ts'
 

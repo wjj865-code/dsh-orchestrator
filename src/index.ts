@@ -2,24 +2,24 @@
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import type { Context, HostTool, HostToolOutput } from './context.ts'
-import { workingDirectoryOf } from './context.ts'
-import { bindDispatchLimit, DEFAULT_MAX_ACTIVE_TASK_SESSIONS } from './dispatch-limit.ts'
-import { ensureGlobalIgnore } from './gitignore.ts'
+import type { Context, HostTool, HostToolOutput } from './host/context.ts'
+import { workingDirectoryOf } from './host/context.ts'
+import { bindDispatchLimit, DEFAULT_MAX_ACTIVE_TASK_SESSIONS } from './roles/dispatch-limit.ts'
+import { ensureGlobalIgnore } from './guard/gitignore.ts'
 import {
   COORDINATOR_PRESET, createWriteGuard, cwdOf, evidenceGate, isManagedPreset, presetOf,
-} from './guards.ts'
-import { registerPrompt } from './prompt.ts'
-import { normalizePresetModels } from './preset-models.ts'
-import { installQuestionForward } from './question-forward.ts'
+} from './guard/guards.ts'
+import { registerPrompt } from './prompt/prompt.ts'
+import { normalizePresetModels } from './prompt/preset-models.ts'
+import { installQuestionForward } from './roles/question-forward.ts'
 import {
   defaultState, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
-} from './state.ts'
-import type { OrchState } from './state.ts'
-import { parseVolatileConfig } from './volatile-config.ts'
-import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './watchdog.ts'
-import { createActiveBranchesTool } from './worktree.ts'
-import { advanceTaskBoundary, inProgressTaskIds, invoke, teamProjectionOf } from './team.ts'
+} from './guard/state.ts'
+import type { OrchState } from './guard/state.ts'
+import { parseVolatileConfig } from './host/volatile-config.ts'
+import { createWatchdog, DEFAULT_WATCHDOG_INTERVAL_MS, DEFAULT_WATCHDOG_TIMEOUT_MS } from './prompt/watchdog.ts'
+import { createActiveBranchesTool } from './guard/worktree.ts'
+import { advanceTaskBoundary, inProgressTaskIds, invoke, teamProjectionOf } from './guard/team.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']

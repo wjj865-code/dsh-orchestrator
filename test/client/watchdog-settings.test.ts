@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Config as KernelConfig, kernelConfigSchema } from '../../src/index.ts'
-import { Config as SentinelConfig, sentinelConfigSchema } from '../../src/sentinel-plugin.ts'
+import { Config as SentinelConfig, sentinelConfigSchema } from '../../src/sentinel/sentinel-plugin.ts'
 import { DEFAULT_SENTINEL_FIELDS, DEFAULT_WATCHDOG_FIELDS } from '../../client/src/settings-panel/defaults.ts'
 import { isConflict, messageOf, SENTINEL_MODEL, WATCHDOG_MODEL } from '../../client/src/settings-panel/model.ts'
 import type { DraftOf, SentinelFields, WatchdogFields } from '../../client/src/settings-panel/model.ts'
