@@ -280,6 +280,9 @@ test('哨兵关联账本：新建与复用成功追加（新建边界取 inbox s
   const raw = await s.call('assistant_create_coordinator', { task: '新任务', workspace_id: 'ws-orch' }); assert.equal((JSON.parse(raw) as { sessionId: string }).sessionId, 'coordinator-1'); const afterNew = readSentinelBindings(ledger)
   assert.equal(afterNew.length, before + 1); const binding = afterNew[afterNew.length - 1]; assert.ok(binding); assert.deepEqual([binding.sourceSessionId, binding.targetSessionId, binding.targetSeqAtDispatch], ['assistant-1', 'coordinator-1', 2])
   assert.ok(binding.bindingId.length > 0 && binding.dispatchedAt > 0)
+  const reuse = setup(); await reuse.call('assistant_create_coordinator', { task: '续派', reuse_session_id: 'coordinator-existing' })
+  const afterReuse = readSentinelBindings(ledger); assert.equal(afterReuse.length, before + 2)
+  assert.deepEqual([afterReuse[afterReuse.length - 1]?.targetSessionId, afterReuse[afterReuse.length - 1]?.sourceSessionId], ['coordinator-existing', 'assistant-1'], '成功复用追加账本的源/目标')
 
 
   const savedHome = process.env.DSH_HOME
@@ -480,6 +483,7 @@ test('普通复用按 live 当前有效 preset 选回报模板：挂载三预设
       assert.equal(toolCalls(freshText, 'enter_worktree').length, 0, '新建 explorer 不注入隔离')
       assert.equal(freshText.includes('workspace_active_branches'), false, '新建 explorer 不注入分支选择兜底')
       assert.ok(freshText.indexOf('【探索者回传通道】') > freshText.lastIndexOf('【回报要求】'), '探索者回传通道追加在回报要求之后')
+      assert.deepEqual(fresh.created, [{ workspaceId: 'ws-orch', agentPreset: 'orch-explorer' }], '新建 explorer 创建参数')
     }
   }
 })
@@ -539,5 +543,16 @@ test('保留前缀但信封畸形或缺正文：参数非法，零 prompt、零�
     const ledgerBefore = readSentinelBindings(ledger).length
     const message = await s.call('assistant_create_coordinator', { task, reuse_session_id: 'target-1' }); assert.match(message, /^assistant_create_coordinator 参数非法：/, label); assert.match(message, /dsh-orch-retry|补投标记/, label)
     assert.deepEqual(s.prompts, [], label); assert.deepEqual(s.created, [], label); assert.equal(s.permissionCalls.length, 0, label); assert.equal(s.renamed.length, 0, label); assert.equal(readSentinelBindings(ledger).length, ledgerBefore, label)
+  }
+})
+
+test('reuse_session_id 复用已有会话时忽略 workspace_id，不改权限、不新建、不注入隔离并回退〈通用回报〉', async () => {
+  for (const extra of [{}, { workspace_id: 'ws-orch' }]) {
+    const { call, created, prompts, permissionCalls } = setup()
+    const result = JSON.parse(await call('assistant_create_coordinator', { task: '继续修', reuse_session_id: 'coordinator-old', ...extra })) as { sessionId: string; reused: boolean }
+    assert.deepEqual(created, []); assert.deepEqual(permissionCalls, []); assert.equal(prompts[0]?.request.sessionId, 'coordinator-old')
+    const text = promptText(prompts); assertReport(text, false, '通用回报')
+    assert.equal(toolCalls(text, 'enter_worktree').length, 0); assert.equal(toolCalls(text, 'orch_mode').length, 0); assert.equal(text.includes('workspace_active_branches'), false)
+    assert.deepEqual(result, { sessionId: 'coordinator-old', reused: true })
   }
 })

@@ -34,6 +34,8 @@ assert.deepEqual(SENTINEL_MODEL.readFields({ protectDefaultBranch: false, ...WAT
   }
   assert.equal(WATCHDOG_MODEL.readFields({ ...WATCHDOG_BASE, idleWatchdog: 'yes' }), undefined); assert.equal(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, sentinel: 'yes' }), undefined)
   assert.equal(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, progressHeartbeat: 'yes' }), undefined); assert.deepEqual(SENTINEL_MODEL.readFields({ ...SENTINEL_BASE, progressSourceNotice: true }), SENTINEL_BASE, '退役键被忽略，不阻断其余字段回显')
+  for (const key of WATCHDOG_MODEL.editableKeys) { const missing: Record<string, unknown> = { ...WATCHDOG_BASE }; delete missing[key]; assert.equal(WATCHDOG_MODEL.readFields(missing), undefined, `${key} 缺失应拒绝`) }
+  for (const key of SENTINEL_MODEL.editableKeys) { const missing: Record<string, unknown> = { ...SENTINEL_BASE }; delete missing[key]; assert.equal(SENTINEL_MODEL.readFields(missing), undefined, `${key} 缺失应拒绝`) }
 
   const numericBad = [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '5', null]
   for (const key of WATCHDOG_MODEL.editableKeys.filter(key => typeof WATCHDOG_BASE[key] === 'number')) {
@@ -94,6 +96,10 @@ test('parseDraft：每个数值字段独立报错，空值 / 0 / 负数 / 非有
     assert.deepEqual(Object.keys(sentinelBoth.errors).sort(), ['progressHeartbeatMinutes', 'sentinelMaxAuditsPerHour', 'sentinelStallMinutes']); assert.match(sentinelBoth.errors.sentinelStallMinutes ?? '', /停滞审视阈值/)
     assert.match(sentinelBoth.errors.sentinelMaxAuditsPerHour ?? '', /每小时审视上限/)
   }
+  const watchdogBoth = WATCHDOG_MODEL.parseDraft(withWatchdogDraft({ idleWatchdogMinutes: '0', idleWatchdogIntervalMinutes: 'NaN' })); assert.equal(watchdogBoth.ok, false)
+  if (!watchdogBoth.ok) {
+    assert.deepEqual(Object.keys(watchdogBoth.errors).sort(), ['idleWatchdogIntervalMinutes', 'idleWatchdogMinutes']); assert.match(watchdogBoth.errors.idleWatchdogMinutes ?? '', /空闲阈值/)
+  }
 })
 
 test('saveOps（无重置意图）：每张表单只提交自己行内与快照不同的字段，数值等值写法不算脏', () => {
@@ -110,6 +116,9 @@ assert.deepEqual(sentinelOps, [ { op: 'set', path: ['sentinel'], value: true }, 
   assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({ sentinelStallMinutes: '0' })), [])
   assert.deepEqual(SENTINEL_MODEL.saveOps(SENTINEL_BASE, withSentinelDraft({ sentinelStallMinutes: '0' }), SENTINEL_MODEL.editableKeys), [])
   assert.deepEqual(WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdogMinutes: '0' }), WATCHDOG_MODEL.editableKeys), [])
+  const mixed = WATCHDOG_MODEL.saveOps(WATCHDOG_BASE, withWatchdogDraft({ idleWatchdogMinutes: '12.5' }), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'maxActiveTaskSessions'])
+  assert.deepEqual(mixed.filter(op => op.op === 'unset').map(op => op.path[0]).sort(), ['idleWatchdog', 'idleWatchdogIntervalMinutes', 'maxActiveTaskSessions'])
+  assert.deepEqual(mixed.filter(op => op.op === 'set'), [{ op: 'set', path: ['idleWatchdogMinutes'], value: 12.5 }])
 })
 
 

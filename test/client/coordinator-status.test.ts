@@ -127,6 +127,8 @@ test('父子聚合：父状态、子任务计数与状态详情按约定合成',
       expected: { statusLabel: '运行中', runningSubagentCount: 1, failedSubagentCount: 0 } },
     { label: '子会话失败 + 父会话空闲：失败子任务单独标注', children: [{ completionFailed: true }],
       expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 1, statusDetail: '空闲（1 个子任务失败）' } },
+    { label: '父会话失败 + 子会话空闲：整体失败', parentStatus: { completionFailed: true }, children: [{}], expected: { statusLabel: '失败', runningSubagentCount: 0, failedSubagentCount: 0 } },
+    { label: '缺 subagentCatalog 时按 0 处理', expected: { statusLabel: '空闲', runningSubagentCount: 0, failedSubagentCount: 0 } },
   ]
   for (const { label, parentStatus, children, expected } of cases) {
     const childIds = children?.map((_, index) => `sub-${index + 1}`) ?? []

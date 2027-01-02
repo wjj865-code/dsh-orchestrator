@@ -46,6 +46,7 @@ test('消息模板选择：预设默认、阶段覆盖与显式 id/中文名按�
     ['verifier', { preset: 'orch-verifier' }, 'verification-report'],
     ['default', {}, 'general-report'],
     ['standard', { preset: 'standard' }, 'general-report'],
+    ['unknown preset', { preset: 'unknown-preset' }, 'general-report'],
     ['task stage', { preset: 'orch-coordinator', stage: 'task' }, 'task-brief'],
     ['progress stage', { preset: 'orch-coordinator', stage: 'progress' }, 'progress-heartbeat'],
     ['plan stage', { preset: 'orch-coordinator', stage: 'plan' }, 'plan-summary'],
@@ -80,6 +81,8 @@ test('renderer：按预设是否挂载 session_send_message 生成单条可解�
     ['coordinator', { preset: 'orch-coordinator' }, 'delivery-report'],
     ['explorer', { preset: 'orch-explorer' }, 'exploration-report'],
     ['executor', { preset: 'orch-executor' }, 'execution-report'],
+    ['coordinator progress', { preset: 'orch-coordinator', stage: 'progress' }, 'progress-heartbeat'],
+    ['executor explicit general', { preset: 'orch-executor', explicit: '通用回报' }, 'general-report'],
   ]
   for (const [label, selection, id] of cases) {
     const template = TEMPLATES[id]
@@ -95,12 +98,15 @@ test('renderer：按预设是否挂载 session_send_message 生成单条可解�
       assert.ok(message.includes(expected), `${label} 缺少「${expected}」`)
     }
   }
-  const unmounted: MessageTemplateSelection[] = [{ preset: 'orch-planner' }, { preset: 'orch-verifier' }, { preset: 'orch-assistant' }, { preset: 'orch-sentinel' }, { preset: 'orch-alien' }, {}, { stage: 'explore' }, { stage: 'task' }]
-  for (const selection of unmounted) {
+  const unmounted: Array<[MessageTemplateSelection, MessageTemplateId]> = [
+    [{ preset: 'orch-planner' }, 'plan-summary'], [{ preset: 'orch-verifier' }, 'verification-report'], [{ preset: 'orch-assistant' }, 'delivery-report'],
+    [{ preset: 'orch-sentinel' }, 'general-report'], [{ preset: 'orch-alien' }, 'general-report'], [{}, 'general-report'], [{ stage: 'explore' }, 'exploration-report'], [{ stage: 'task' }, 'task-brief'],
+  ]
+  for (const [selection, id] of unmounted) {
     const instruction = renderReportInstruction('main-1', selection)
     assert.equal(instruction.includes('session_send_message'), false, JSON.stringify(selection))
     assert.equal(instruction.includes('必须调用'), false, JSON.stringify(selection))
-    const parsed = parseGuidance(instruction), template = TEMPLATES[selectMessageTemplate(selection).id]
+    const parsed = parseGuidance(instruction), template = TEMPLATES[id]
     assert.equal(parsed.template, template.name, JSON.stringify(selection))
     const fields = template.fields.map(field => `${field}：…`).join('；')
     assert.ok(parsed.guidance.startsWith(`${fields}。正文尽量≤200字；`), JSON.stringify(selection))
