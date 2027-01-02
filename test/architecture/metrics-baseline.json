@@ -43,54 +43,63 @@
       {
         "file": "src/guard/dispatch-ledger.ts",
         "line": 35,
+        "snippet": "parsed = JSON.parse(trimmed)",
         "classification": "validated",
         "reason": "账本逐行 JSON.parse 后经 zod bindingSchema.safeParse，坏行跳过"
       },
       {
         "file": "src/guard/state.ts",
         "line": 107,
+        "snippet": "const parsed = stateSchema.safeParse(JSON.parse(text))",
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       },
       {
         "file": "src/guard/state.ts",
         "line": 122,
+        "snippet": "const parsed = stateSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')))",
         "classification": "validated",
         "reason": "peekStateAt 由 zod stateSchema.safeParse 校验，失败返回 undefined 且不改名不写盘"
       },
       {
         "file": "src/roles/assistant.ts",
         "line": 274,
+        "snippet": "const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))",
         "classification": "validated",
         "reason": "补投信封 JSON.parse 后紧跟 zod strict safeParse；解析失败按参数非法拒绝"
       },
       {
         "file": "src/sentinel/progress-watch.ts",
         "line": 82,
+        "snippet": "args = JSON.parse(args)",
         "classification": "best-effort",
         "reason": "解析工具调用参数字符串仅用于提取 session_id；解析失败按非匹配处理，不信任结构"
       },
       {
         "file": "src/sentinel/sentinel-protocol.ts",
         "line": 53,
+        "snippet": "parsed = JSON.parse(text)",
         "classification": "validated",
         "reason": "哨兵输出 JSON.parse 后立即经 zod outputSchema.safeParse 严格校验字段与引用"
       },
       {
         "file": "src/sentinel/sentinel-protocol.ts",
         "line": 179,
+        "snippet": "parsed = JSON.parse(raw)",
         "classification": "best-effort",
         "reason": "仅从工具参数摘要挑选短字段展示，解析失败降级为截断原文，不进入判定"
       },
       {
         "file": "src/sentinel/sentinel-protocol.ts",
         "line": 437,
+        "snippet": "const args: unknown = JSON.parse(rawArgs)",
         "classification": "best-effort",
         "reason": "仅从工具调用参数提取 command 生成遥测重复计数，失败忽略，不进入提醒判定"
       },
       {
         "file": "src/sentinel/sentinel-state.ts",
         "line": 79,
+        "snippet": "parsed = JSON.parse(text)",
         "classification": "validated",
         "reason": "私有状态 JSON.parse 后经 zod storeSchema.safeParse，坏内容回落空状态"
       }

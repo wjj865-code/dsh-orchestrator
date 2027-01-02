@@ -66,7 +66,7 @@ dsh plugin --profile desktop add "link:<本仓库绝对路径>"
 | 版本口径 | `pnpm run check:version` | 发版前；CI 每次推送单独跑 |
 | 真机 | `pnpm run probe` | 改写任务门禁、写后守卫、状态或预设后 |
 
-契约或度量基线只在确认是设计变更时更新：
+契约或度量基线只在确认是设计变更时更新（`check:metrics` 报 `JSON.parse 未分类` 时先在基线人工填写分类与理由，见[测试指南](testing.md#3-门禁语义)）：
 
 ```bash
 node scripts/check-contracts.ts --update
