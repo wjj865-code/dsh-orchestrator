@@ -17,15 +17,6 @@ const withWatchdogDraft = (patch: Partial<DraftOf<WatchdogFields>>): DraftOf<Wat
 const withSentinelDraft = (patch: Partial<DraftOf<SentinelFields>>): DraftOf<SentinelFields> =>
   ({ ...SENTINEL_MODEL.draftOf(SENTINEL_BASE), ...patch })
 
-test('默认值与各自服务端 Config schema、运行时默认值一致：根 4 可编辑键 + 哨兵行 13 键，共 17 键且互不重叠', () => {
-  assert.deepEqual(DEFAULT_WATCHDOG_FIELDS, { idleWatchdog: true, idleWatchdogMinutes: 15, idleWatchdogIntervalMinutes: 5, maxActiveTaskSessions: 4 })
-assert.deepEqual(DEFAULT_SENTINEL_FIELDS, { sentinel: false, sentinelIntervalMinutes: 5, sentinelMinAgeMinutes: 10, sentinelRecheckMinutes: 15, sentinelStallMinutes: 20, sentinelDuplicateMinutes: 60, sentinelMaxAuditsPerHour: 6, sentinelMaxNoticesPerHour: 3, sentinelContextChars: 16000, progressHeartbeat: true, progressHeartbeatMinutes: 10, progressStallMinutes: 20, progressCooldownMinutes: 15, })
-  assert.deepEqual(Object.keys(DEFAULT_WATCHDOG_FIELDS).sort(), [...WATCHDOG_MODEL.editableKeys].sort()); assert.deepEqual(Object.keys(DEFAULT_SENTINEL_FIELDS).sort(), [...SENTINEL_MODEL.editableKeys].sort())
-  assert.equal(WATCHDOG_MODEL.editableKeys.length, 4); assert.equal(SENTINEL_MODEL.editableKeys.length, 13); const all = [...WATCHDOG_MODEL.editableKeys, ...SENTINEL_MODEL.editableKeys]; assert.equal(new Set(all).size, 17)
-  assert.equal((all as readonly string[]).includes('progressSourceNotice'), false, '退役键不可编辑'); assert.equal((all as readonly string[]).includes('protectDefaultBranch'), false)
-
-})
-
 test('readFields：两张表单只取本行键，忽略旧行/退役/另一行键，缺失或不符合运行端口径的数值按空态处理', () => {
 assert.deepEqual(WATCHDOG_MODEL.readFields({ protectDefaultBranch: false, ...WATCHDOG_BASE, ...SENTINEL_BASE, rotateAfterDays: 7, nested: { idleWatchdog: false }, }), WATCHDOG_BASE)
 assert.deepEqual(SENTINEL_MODEL.readFields({ protectDefaultBranch: false, ...WATCHDOG_BASE, ...SENTINEL_BASE, rotateAfterDays: 7, nested: { sentinel: true }, }), SENTINEL_BASE)

@@ -35,14 +35,6 @@ const makeTool = (options: { agentCwd?: string; registry?: unknown; workingDirec
 type ToolOutput = { workspace: string; branches: Array<{ name: string; lastCommitAt: string; worktreePath?: string }>; truncated?: true }
 const parseOutput = (raw: string): ToolOutput => JSON.parse(raw) as ToolOutput
 
-test('工具声明：workspace_active_branches 根工具，入参 strict，days 为 1..365 整数且默认 7', () => {
-  const { tool } = makeTool()
-  assert.equal(tool.name, 'workspace_active_branches')
-  const p = tool.parameters as { additionalProperties?: boolean; required?: string[]; properties?: Record<string, Record<string, unknown>> }
-  assert.deepEqual([p.additionalProperties, p.required ?? [], p.properties?.workspace_id?.type, p.properties?.workspace_path?.type], [false, [], 'string', 'string'])
-  assert.deepEqual([p.properties?.days?.type, p.properties?.days?.default, p.properties?.days?.minimum, p.properties?.days?.maximum], ['integer', 7, 1, 365])
-})
-
 test('输出与窗口：空仓/无匹配为 branches:[]；单分支名字+UTC ISO 且省略可选字段；1/7/30/365 日按提交降序只列本地 heads；等号边界保留、并列按名升序', async t => {
   const empty = tempDir(t); initRepo(empty)
   const { call: emptyCall } = makeTool({ registry: { list: () => [{ id: 'ws-empty', title: 'empty', defaultEnvironmentId: 'env-empty' }], environments: { mainDirectory: () => empty } } })

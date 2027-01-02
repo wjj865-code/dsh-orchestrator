@@ -17,11 +17,6 @@ const useHome = (t: TestContext): string => {
   return root
 }
 
-test('模块名与注入契约', () => {
-  assert.equal(name, 'dsh-orchestrator-cabin'); assert.deepEqual(inject, ['workspaceRegistry'])
-})
-
-
 test('apply 建目录并登记指挥舱，重复调用不重复创建；查询只返回唯一登记 ID，多工作区共用该目录时拒绝', async t => {
   const root = useHome(t), dir = join(root, 'state', 'orchestrator', 'workspace'); const rows: Array<{ id: string; title?: string; path: string }> = []
   let creates = 0, ambiguous = false, getCabin: (() => Promise<Response>) | undefined
@@ -32,6 +27,8 @@ test('apply 建目录并登记指挥舱，重复调用不重复创建；查询�
   }
   const connection = { fetch: { register: (route: { fetch: () => Promise<Response> }) => { getCabin = route.fetch } } }
   const ctx = { workspaceRegistry: registry, inject: (_services: string[], register: (scope: object) => void) => register({ connection, workspaceRegistry: registry }) }
+  assert.equal(name, 'dsh-orchestrator-cabin')
+  assert.deepEqual(inject, ['workspaceRegistry'])
   await apply(asContext(ctx)); assert.ok(existsSync(dir)); assert.deepEqual(rows, [{ id: 'ws-cabin', title: '指挥舱', path: dir }]); await apply(asContext(ctx)); assert.equal(creates, 1); assert.ok(getCabin); const response = await getCabin()
   assert.equal(cabinPath({}, 'C:\\Users\\x'), join('C:\\Users\\x', '.dsh', 'state', 'orchestrator', 'workspace'))
   assert.equal(response.status, 200); assert.deepEqual(await response.json(), { workspaceId: 'ws-cabin' })
