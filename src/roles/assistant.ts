@@ -96,7 +96,7 @@ const createParameters: Record<string, unknown> = {
     reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；普通复用沿用当前权限、不注入隔离块，尾部按目标 live 当前有效 preset 动态追加回报模板（查不到或未知回退〈通用回报〉），任务显式指定以任务为准。新建 coordinator/executor 首投失败后，可把失败文案给出的整行补投标记逐字放在 task 第一行、换行接原任务正文并传同一 reuse_session_id 显式补投：工具按原创建角色还原同源隔离块与回报模板（仍不能传 isolation/agent_preset；标记畸形或缺正文报参数错误）；普通复用不要带此标记' },
     agent_preset: {
       type: 'string',
-      description: '目标会话 preset（可选）：默认 orch-coordinator，可选 orch-coordinator / orch-explorer / orch-executor；四档派发投影映射见本工具说明与 assistant persona。与 reuse_session_id 互斥；仅 orch-coordinator 或 orch-executor 可配 isolation，其他 preset 或复用传 isolation 报参数错误',
+      description: '目标会话 preset（可选）：默认 orch-coordinator，可选 orch-coordinator / orch-explorer / orch-executor；四档派发投影映射见本工具说明。与 reuse_session_id 互斥；仅 orch-coordinator 或 orch-executor 可配 isolation，其他 preset 或复用传 isolation 报参数错误',
     },
     isolation: {
       type: 'object',
