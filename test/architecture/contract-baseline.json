@@ -228,13 +228,17 @@
       "principles/principle-test-behavior-not-implementation",
       "principles/principle-type-system-discipline",
       "worker/executor-protocol",
-      "worker/karpathy-guidelines",
+      "workflows/architect",
+      "workflows/benchmark-checklist",
       "workflows/bug-fix",
       "workflows/create-verification-skill",
       "workflows/perf-issue",
       "workflows/prototype",
       "workflows/refactor",
-      "workflows/throughput-checkpoint"
+      "workflows/tdd",
+      "workflows/throughput-checkpoint",
+      "workflows/typescript-best-practices",
+      "workflows/why"
     ]
   },
   "assetsMissing": []

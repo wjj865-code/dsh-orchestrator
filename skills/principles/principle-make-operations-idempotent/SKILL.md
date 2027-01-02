@@ -1,14 +1,15 @@
 ---
 name: principle-make-operations-idempotent
-description: 操作幂等原则：设计命令、生命周期步骤或在崩溃重启重试中运行的处理循环时应用，无论先前运行停在哪或重复几次都收敛到同一终态。
-whenToUse: 编写会改状态的命令、启动/恢复/清理步骤、任务认领或可能被重试的处理循环时加载。
+description: poteto Make Operations Idempotent：设计会重试或中断的命令/循环
 license: MIT
 ---
 
 # Make Operations Idempotent
 
-设计每个改状态的操作：无论运行多少次、上次停在哪里，最终都收敛到正确状态。
+Design every state-changing operation to converge to the correct state however many times it runs and wherever the previous run stopped.
 
-- 从当前实际状态推导每一步，而不是假设上次运行做到了哪：读当前状态、对比目标状态、只补差异。
-- 一次运行留下的任何残留（锁、临时文件、写了一半的记录、已认领任务）都必须能被下一次运行识别为过期，且识别依据在上次可能中断的任何位置都成立；先写临时路径再原子重命名就位。
-- 自检：连续跑两次会怎样？上次在每个可能的位置崩溃又会怎样？若结果依赖残留物，补一步对账/恢复逻辑。
+Derive each step from the state that exists, not from what the previous run meant to do. Read the current state, compare it to the goal, and apply only the difference.
+
+Anything a run leaves behind (a lock, a temporary file, a half-written record, a claimed job) must be recognizable as stale by the next run, by evidence that holds wherever the previous run could have stopped. Write to a temporary path and rename it into place.
+
+The test: what happens if this runs twice? What if the previous run crashed at every possible point? If the answer depends on what was left behind, add a reconciliation step.

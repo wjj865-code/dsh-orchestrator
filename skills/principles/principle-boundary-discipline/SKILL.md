@@ -1,14 +1,11 @@
 ---
 name: principle-boundary-discipline
-description: 边界纪律原则：在接线校验、错误处理或框架适配时应用，把守卫集中在系统边界，内部信任类型并让业务逻辑保持纯函数。
-whenToUse: 编写输入校验、错误处理、CLI/配置/网络/外部 API 适配或业务逻辑分层时加载。
+description: poteto Boundary Discipline：在系统边界校验输入、内部信任类型
 license: MIT
 ---
 
 # Boundary Discipline
 
-在数据跨越系统边界（CLI 参数、配置文件、外部 API、网络消息）时完成解析、校验与类型收窄。进入内部后信任类型，不做重复校验和冗余空值检查。
+Validate, narrow types, and handle errors where data crosses a system boundary (CLI args, config files, external APIs, network). Inside, trust the types: no re-validation and no redundant nil checks. Parse raw data into domain types at the boundary, and keep transport and framework types out of the public surface. Business logic lives in pure functions with no framework dependencies. The shell that calls them is thin.
 
-- 在边界把原始数据解析为领域类型，不让传输层或框架类型泄漏到公开接口。
-- 业务逻辑放在不依赖框架的纯函数里，调用它们的命令式外壳保持薄。
-- 两个自检问题：这份数据此刻正在跨越边界吗（不是则校验多半多余）？这段逻辑能抽成由外壳调用的纯函数吗（能就抽出）？
+Two tests. Is this data crossing a boundary right now? If not, the validation is redundant. Can this be a pure function the shell just calls? If yes, extract it.

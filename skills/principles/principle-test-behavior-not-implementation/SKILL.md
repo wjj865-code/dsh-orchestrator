@@ -1,14 +1,16 @@
 ---
 name: principle-test-behavior-not-implementation
-description: 测行为不测实现原则：编写、修改或保留测试时应用，断言使用者能观察到的返回值、错误、状态与外部效果，使行为破坏时失败、仅内部重构时通过。
-whenToUse: 新增测试、修改测试或评审测试是否脆弱/有效时加载。
+description: poteto Test Behavior Not Implementation：测可观察行为不测内部实现
 license: MIT
 ---
 
 # Test Behavior, Not Implementation
 
-测试是对调用方通过接口能观察到什么的主张：返回值、错误、可读回的状态和外部系统收到的效果。私有 helper、内部调用顺序与中间数据都是实现细节。
+A test is a claim about what users of the code can observe through its interface: return values, errors, state they can read back, and effects on outside systems. Private helpers, internal call order, and intermediate data are implementation.
 
-- 用两个假想改动检验每个测试：一、破坏行为（返回值错了、效果漏发或重发）——若测试仍通过，说明它什么都没证明（常见于断言过松、用被测代码算期望值、断言测试自己造的数据）；二、只改内部实现但保持所有可观察结果不变——若测试失败，说明它绑死了实现。
-- 保留能抓住第一种改动、又能熬过第二种改动的测试；其余重写或删除。
-- 通过公开接口喂具体输入驱动代码，期望值从需求推导。外部服务收到的请求是行为，内部 helper 调用不是；「绝不发生 X」要配一个「确实发生 X」的对照用例；断言调用方据以分支的错误类型，而非错误文案。
+Judge each test against two imagined edits:
+
+- **Break the behavior** (a wrong value, a skipped or doubled effect). If the test still passes, it proves nothing. The usual causes are a loose assertion, an expected value computed by the code under test, and an assertion on data the test built itself.
+- **Change the internals** and keep every observable result. If the test fails, it is pinned to the implementation.
+
+Keep a test that catches the first edit and survives the second. Rewrite or delete the rest. Drive the code through its public interface with a concrete input, and derive the expected value from the requirement. What an external service receives is behavior. A call to an internal helper is not. Pair "this never happens" with a case where it does happen. Assert the error type that callers branch on, not the message.

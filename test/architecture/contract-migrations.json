@@ -56,6 +56,10 @@
     {
       "label": "随包技能名",
       "reason": "重构共享原则与工作流：新增 principles 叶子技能与 workflows 工作流技能；refactor 自 worker 移入 workflows，create-verification-skill 最终位于 workflows"
+    },
+    {
+      "label": "随包技能名",
+      "reason": "经用户明确授权删除 karpathy-guidelines（与 poteto principle-laziness-protocol 重复且冲突）；随包原样打包 poteto architect、tdd、benchmark-checklist、why、typescript-best-practices 供原则/playbooks 引用，create-verification-skill 更新为 poteto 原版"
     }
   ]
 }

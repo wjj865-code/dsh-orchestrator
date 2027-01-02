@@ -1,14 +1,13 @@
 ---
 name: principle-sequence-verifiable-units
-description: 把工作安排成可验证单元原则：做多步工作（批量替换、迁移、连续相似编辑）或组织提交顺序时应用，拆成各自以检查收尾的小单元，验证通过再走下一步。
-whenToUse: 执行多步扫描修改、迁移、一系列相似编辑，或规划提交/交付顺序时加载。
+description: poteto Sequence Work into Verifiable Units：多步改动拆成可验证小单元
 license: MIT
 ---
 
-# Sequence Work into Verifiable Units
+# Sequence work into verifiable units
 
-把工作排成一串小单元，每个单元都结束在一个可检查的状态；当前单元变绿之前不进入下一个。
+Order work as small units that each end in a state you can check, and do not advance until the current one is green.
 
-- 在批量替换、迁移或相似编辑中，每个单元都是一个括号：已知良好状态 → 一次变更 → 跑检查 → 再推进。即使用工具批量改，也要跑单元级检查。
-- 按能自证工作正确的顺序交付：先写失败测试再写修复；先删减法再改形态；先立基线再上处理组。
-- 每个提交自身就能独立落地并通过对应检查。
+In a sweep, migration, or run of similar edits, each unit is a bracket: known-good state, one change, run the check, proceed. Run the per-unit check even when a tool does the edits.
+
+Deliver in the order that proves the work: the failing test first, then the fix. The subtraction before the reshape. The baseline before the treatment. Each commit lands on its own.

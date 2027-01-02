@@ -1,14 +1,18 @@
 ---
 name: principle-subtract-before-you-add
-description: 先减后加原则：安排新增、重构或重写顺序时应用，先移除死代码、重复校验与桩引用等死重，再在更简单的基底上构建。
-whenToUse: 准备给系统加功能、重构或重写，代码库已有死代码、冗余说明或未用入口时加载。
+description: poteto Subtract Before You Add：新增或重构前先删死代码与冗余
 license: MIT
 ---
 
 # Subtract Before You Add
 
-演进系统时先减复杂度，再往上建。默认顺序是先删后加。
+When evolving a system, remove complexity first, then build. Default to subtraction.
 
-- 把删除排在构建之前；先剪到最小核心再投入打磨；按观察到的真实用法设计，而不是臆想的边界情况。
-- 不加超出规格要求的投机性校验器、解析器或守卫；提示词也做减法，删掉重复指令与过重模板。
-- 没有新内容的引用直接删掉，不留空壳占位；让每次改动后的设计在相同或更小表面积下更简单、更有能力。
+Make simplification a continual investment. Leave the design slightly simpler and more capable behind the same or smaller surface than you found it.
+
+- Sequence removal before construction
+- Cut before you polish (get to the minimum before investing in quality)
+- Design for observed usage, not speculative edge cases
+- No speculative validators, parsers, or guards beyond what the spec demands
+- Simplify prompts (remove redundant instructions, excessive templates)
+- When a reference has no novel content, delete it rather than leaving a stub

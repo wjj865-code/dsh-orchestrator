@@ -12,7 +12,7 @@
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - session_send_message 真机回传：native 与 PTC overlay 下 explorer 工具面都保留它；assistant 实际直派 orch-explorer 后，
 //        解析出的新会话工具表仍直接包含它，并由该 explorer 实际调用它向 assistant 会话回传成功
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-model-routing / orch-verify / grill-me / orch-memory）与 skills/planner（plan-protocol）；executor 发现 executor-protocol、karpathy-guidelines、refactor；verifier 同样发现随包 worker 技能并实际调用 skill 加载 karpathy-guidelines
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator、skills/planner、skills/worker（executor-protocol）及共享原则/工作流目录；executor 发现 executor-protocol 与随包 poteto 工作流/原则；verifier 发现随包 principles 与 workflows 并实际调用 skill 加载 principle-laziness-protocol
 //      - PTC 边界（默认 native 宿主）：六受限预设（assistant/coordinator/explorer/planner/verifier/sentinel）显式挂 native 根后模型直接面不含 run_code，前五个仍保留原工具面（只读三角色仍保留平台 Shell，禁的是 PTC 程序入口），sentinel 工具表为空且无自有工具；executor 不被要求出现 run_code；内置 ptc 预设可见 run_code 作为正控制
 //      - 宿主登记指挥舱与目标工作区，助理实际列举并按 ID 派发；根工具 workspace_active_branches 仍对非哨兵六个预设可见，协调者按目标 workspace_id 查询得到目标仓库的 main 分支
 //      - 隔离安装的 loader 不含 auto-memory 行
@@ -667,7 +667,7 @@ export function apply(ctx) {
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
       const coordMissingReadTools = ['read', 'glob', 'grep'].filter(name => !coord.toolNames.includes(name))
       const coordLeakedRootTools = leakedRootTools(coord)
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'orch-memory', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'executor-protocol', 'architect', 'orch-memory', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
       const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
@@ -922,23 +922,23 @@ export function apply(ctx) {
       const plannerMissingSkills = ['plan-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'principle-prove-it-works'].filter(s => !planner.skillNames.includes(s))
       report.checks.planner.missingSkills = plannerMissingSkills
       if (plannerMissingSkills.length > 0) report.errors.push('missing planner skills: ' + plannerMissingSkills.join(', '))
-      const workerSkillsExpected = ['karpathy-guidelines', 'refactor', 'executor-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'create-verification-skill', 'principle-prove-it-works']
+      const workerSkillsExpected = ['principle-laziness-protocol', 'refactor', 'executor-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'create-verification-skill', 'principle-prove-it-works']
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      const missingVerifierSkills = ['karpathy-guidelines', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works'].filter(s => !verifier.skillNames.includes(s))
+      const missingVerifierSkills = ['principle-laziness-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works'].filter(s => !verifier.skillNames.includes(s))
       report.checks.verifier.missingSkills = missingVerifierSkills
       if (missingVerifierSkills.length > 0) report.errors.push('missing verifier skills: ' + missingVerifierSkills.join(', '))
-      const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-karpathy-guidelines', { name: 'karpathy-guidelines' })
+      const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-principle-laziness', { name: 'principle-laziness-protocol' })
       const verifierSkillText = outputOf(verifierSkillResult)
       const verifierSkillOk = verifierSkillResult?.isError === false && verifierSkillText.trim().length > 0
-      report.checks.verifier.karpathySkill = {
+      report.checks.verifier.lazinessSkill = {
         ok: verifierSkillOk,
         isError: verifierSkillResult?.isError ?? null,
         chars: verifierSkillText.length,
         preview: verifierSkillText.slice(0, 120),
       }
-      if (!verifierSkillOk) report.errors.push('verifier could not load karpathy-guidelines via skill tool: ' + JSON.stringify(verifierSkillResult ?? null).slice(0, 1000))
+      if (!verifierSkillOk) report.errors.push('verifier could not load principle-laziness-protocol via skill tool: ' + JSON.stringify(verifierSkillResult ?? null).slice(0, 1000))
       // 第七预设 orch-sentinel：独立零工具审视者，工具表必须为空（无任何工具、无 run_code），且不进协调者/助理白名单。
       const sentinel = await inspectPreset('orch-sentinel')
       const sentinelTools = sentinel.toolNames
