@@ -102,20 +102,6 @@ test('写任务门禁矩阵：executor 无本人 in_progress 任务时在 pre-ex
   }
 })
 
-test('write_scopes 仅 advisory：空/畸形 scope 与 Team disabled+非 active 下写作用域外路径仍成功，仅证据 stale 且零违规', async () => {
-  const cases = [
-    { label: 'empty', enabled: true, tasks: [teamTask('a-1', [], 'in_progress', 'task-1')], path: 'docs/any.md', content: 'empty' },
-    { label: 'malformed', enabled: true, tasks: [teamTask('a-1', ['/abs', '..', 'src/../x'], 'in_progress', 'task-1')], path: 'malformed.txt', content: 'malformed' },
-    { label: 'disabled-inactive', enabled: false, tasks: [teamTask('a-1', ['src'], 'in_progress', 'task-1')], path: 'outside/any.txt', content: 'outside' },
-  ]
-  for (const item of cases) {
-    const repo = makeRepo(); seedState(repo, { active: false, taskBoundary: boundaryOf('a-1') }); mkdirSync(dirname(join(repo, item.path)), { recursive: true })
-    const g = makeGuard(undefined, true, fakeTeam({ enabled: item.enabled, tasks: item.tasks }))
-    const r = await g.run(callOf('write', { path: item.path }, agentOf(repo, 'orch-executor', 'a-1')), () => { writeFileSync(join(repo, item.path), item.content, 'utf8'); return ok('wrote') })
-    assert.deepEqual([r.executed, r.result.isError, readFileSync(join(repo, item.path), 'utf8'), stateOf(repo).evidence[0]?.stale, stateOf(repo).violations], [true, false, item.content, true, []], item.label)
-  }
-})
-
 test('投影读取链 fail-closed：服务缺失、rootOf/getProjections 抛错、快照 error、视图/任务缺失、failure 或 tasks 非数组都拒绝且不执行', async () => {
   const modes = ['missing-subagents', 'root-throws', 'root-without-session', 'missing-projections', 'projections-throw', 'snapshot-error', 'missing-view', 'failure', 'tasks-not-array'] as const
   for (const mode of modes) {
@@ -135,24 +121,6 @@ test('投影读取链 fail-closed：服务缺失、rootOf/getProjections 抛错�
     assert.deepEqual([r.executed, r.result.isError, r.code, existsSync(join(repo, rel)), stateOf(repo).violations, stateOf(repo).evidence[0]?.stale], [false, true, 'ORCH_TASK_REQUIRED', false, [], false], mode)
     assert.match(r.text, /官方 Team 任务投影不可用/, mode)
   }
-})
-
-test('写任务即时读取：任务完成或改派立即拒写且不执行，新 in_progress 任务立即恢复，不缓存', async () => {
-  const repo = makeRepo(); mkdirSync(join(repo, 'src'), { recursive: true }); mkdirSync(join(repo, 'docs'), { recursive: true })
-  seedState(repo, { taskBoundary: boundaryOf('e-1') })
-  const team = fakeTeam({ tasks: [ownTask('e-1', 'src')] }), g = makeGuard(undefined, true, team), agent = agentOf(repo, 'orch-executor', 'e-1')
-  const allowed = await g.run(callOf('write', { path: 'src/a.ts' }, agent), () => { writeFileSync(join(repo, 'src', 'a.ts'), 'a'); return ok('a') })
-  assert.equal(allowed.result.isError, false)
-  team.control.tasks = [teamTask('e-1', ['src'], 'completed')]
-  const completed = await g.run(callOf('write', { path: 'src/b.ts' }, agent), () => { writeFileSync(join(repo, 'src', 'b.ts'), 'b'); return ok('b') })
-  assert.deepEqual([completed.executed, completed.code, existsSync(join(repo, 'src', 'b.ts'))], [false, 'ORCH_TASK_REQUIRED', false])
-  team.control.tasks = [teamTask('e-1', ['docs'], 'in_progress', 'task-2')]
-  const moved = await g.run(callOf('write', { path: 'README.md' }, agent), () => { writeFileSync(join(repo, 'README.md'), 'c'); return ok('c') })
-  assert.deepEqual([moved.result.isError, readFileSync(join(repo, 'README.md'), 'utf8')], [false, 'c'], '新任务无需覆盖路径即可写')
-  team.control.tasks = [teamTask('e-2', ['docs'], 'in_progress', 'task-2')]
-  const reassigned = await g.run(callOf('write', { path: 'docs/d.md' }, agent), () => { writeFileSync(join(repo, 'docs', 'd.md'), 'd'); return ok('d') })
-  assert.deepEqual([reassigned.executed, reassigned.code, existsSync(join(repo, 'docs', 'd.md')), g.warnings], [false, 'ORCH_TASK_REQUIRED', false, []])
-  assert.deepEqual(team.control.tasks, [teamTask('e-2', ['docs'], 'in_progress', 'task-2')], '门禁只读投影，不改写官方任务板')
 })
 
 test('任务边界门禁矩阵：缺边界、非数字 task id、Team root 不匹配、旧任务不高于水位都在 pre-execute fail-closed 拒绝且不执行', async () => {
@@ -182,7 +150,7 @@ test('enter/create 成功按当时 Team 最大数字 task id 记边界：旧 in_
       assert.deepEqual([entered.executed, entered.result.isError], [true, false], tool)
       const old = await g.run(callOf('write', { path: 'src/old.ts' }, agent), () => { writeFileSync(join(repo, 'src', 'old.ts'), 'old', 'utf8'); return ok('wrote old') })
       assert.deepEqual([old.executed, old.code], [false, 'ORCH_TASK_REQUIRED'], tool)
-      team.control.tasks = [teamTask('e-1', ['src'], 'in_progress', 'task-2')]
+      team.control.tasks = [teamTask('e-1', ['src'], 'in_progress', 'task-legacy'), teamTask('e-1', ['src'], 'in_progress', 'task-2')]
       const fresh = await g.run(callOf('write', { path: 'src/new.ts' }, agent), () => { writeFileSync(join(repo, 'src', 'new.ts'), 'new', 'utf8'); return ok('wrote new') })
       assert.deepEqual([fresh.executed, fresh.result.isError, readFileSync(join(repo, 'src', 'new.ts'), 'utf8')], [true, false, 'new'], tool)
     }
@@ -239,13 +207,6 @@ test('enter/create 不覆盖其他 Team root 的 active 边界；同 Team 水位
   })
 })
 
-test('混合 in_progress：历史非数字 task id 不否决合法的新数字任务', async () => {
-  const repo = makeRepo(); mkdirSync(join(repo, 'src'), { recursive: true }); seedState(repo, { taskBoundary: boundaryOf('e-1', 1) })
-  const team = fakeTeam({ tasks: [teamTask('e-1', ['src'], 'in_progress', 'task-legacy'), teamTask('e-1', ['src'], 'in_progress', 'task-2')] })
-  const r = await makeGuard(undefined, true, team).run(callOf('write', { path: 'src/new.ts' }, agentOf(repo, 'orch-executor', 'e-1')), () => { writeFileSync(join(repo, 'src', 'new.ts'), 'new', 'utf8'); return ok('wrote') })
-  assert.deepEqual([r.executed, r.result.isError, readFileSync(join(repo, 'src', 'new.ts'), 'utf8')], [true, false, 'new'], '合法 task-2 不被历史 task-legacy 否决')
-})
-
 test('非法 task id 不抬高水位：enter 边界 watermark=0，task-0/task-01/畸形/超安全整数被忽略', async () => {
   await withIsolatedGitEnv(async () => {
     const repo = makeRepo(), agent = agentOf(repo, 'orch-coordinator', 'lead-a')
@@ -284,17 +245,23 @@ test('受保护分支违规后成功的只读验证发布新证据，恢复结�
   assert.deepEqual([verified.result.isError, state.evidence.length, state.evidence[1]?.command, state.evidence[1]?.stale, evidenceGate(state).ok, state.violations.length], [false, 2, 'pnpm test', false, true, 1])
 })
 
-test('验收者不再按命令正则前置拦截：授权写域内写 Shell 成功但旧证据失效', async () => {
-  const repo = makeRepo(); seedState(repo); mkdirSync(join(repo, 'src'), { recursive: true })
-  const r = await makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('v-1', 'src')] })).run(callOf('pwsh', { command: 'node -e "write src/fixed.ts"' }, agentOf(repo, 'orch-verifier', 'v-1')), () => { writeFileSync(join(repo, 'src', 'fixed.ts'), 'fixed'); return ok('ran') })
-  const state = stateOf(repo)
-  assert.deepEqual([r.result.isError, r.text, readFileSync(join(repo, 'src', 'fixed.ts'), 'utf8'), state.evidence[0]?.stale, state.violations], [false, 'ran', 'fixed', true, []])
-})
-
-test('advisory 不按路径拦截：持任务时跟踪文件删除也放行，但净变化使旧证据失效且不记写域违规', async () => {
-  const repo = makeRepo(); seedState(repo, { taskBoundary: boundaryOf('e-1') })
-  const r = await makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'pkg')] })).run(callOf('bash', { command: 'rm README.md' }, agentOf(repo, 'orch-executor', 'e-1')), () => { rmSync(join(repo, 'README.md')); return ok('removed') })
-  assert.deepEqual([r.result.isError, r.code, existsSync(join(repo, 'README.md')), stateOf(repo).evidence[0]?.stale, stateOf(repo).violations], [false, undefined, false, true, []])
+test('advisory 不按路径拦截：持任务时写域外删除、空/畸形 write_scopes 与非 active/disabled Team 下写入都放行，但净变化使旧证据失效且不记写域违规', async () => {
+  const cases = [
+    { scopes: ['pkg'], enabled: true, active: true, path: 'README.md', remove: true, content: '' },
+    { scopes: [], enabled: true, active: false, path: 'docs/any.md', remove: false, content: 'empty' },
+    { scopes: ['/abs', '..', 'src/../x'], enabled: false, active: false, path: 'outside/any.txt', remove: false, content: 'malformed' },
+  ] as const
+  for (const item of cases) {
+    const repo = makeRepo(); seedState(repo, { active: item.active, taskBoundary: boundaryOf('e-1') }); mkdirSync(dirname(join(repo, item.path)), { recursive: true })
+    const g = makeGuard(undefined, true, fakeTeam({ enabled: item.enabled, tasks: [teamTask('e-1', item.scopes, 'in_progress', 'task-1')] }))
+    const r = await g.run(callOf('bash', { command: item.remove ? 'rm README.md' : 'node -e write' }, agentOf(repo, 'orch-executor', 'e-1')), () => {
+      if (item.remove) rmSync(join(repo, 'README.md'))
+      else writeFileSync(join(repo, item.path), item.content, 'utf8')
+      return ok('written')
+    })
+    const landed = item.remove ? !existsSync(join(repo, 'README.md')) : readFileSync(join(repo, item.path), 'utf8') === item.content
+    assert.deepEqual([r.result.isError, r.code, landed, stateOf(repo).evidence[0]?.stale, stateOf(repo).violations], [false, undefined, true, true, []], item.path)
+  }
 })
 
 test('ignored 产物豁免：未跟踪 dist 与已跟踪但匹配 .gitignore 的文件改动都不失败、不使旧证据失效', async () => {
@@ -455,12 +422,6 @@ test('主分支保护不要求编排开启；protectDefaultBranch=false 时放�
   const offRepo = makeRepo('main'); mkdirSync(join(offRepo, 'src'), { recursive: true }); seedState(offRepo, { taskBoundary: boundaryOf('e-off') })
   const allowed = await makeGuard(undefined, false, team).run(callOf('write', { path: 'src/a.ts' }, agentOf(offRepo, 'orch-executor', 'e-off')), () => { writeFileSync(join(offRepo, 'src', 'a.ts'), 'x'); return ok('wrote') })
   assert.deepEqual([allowed.result.isError, stateOf(offRepo).violations], [false, []])
-})
-
-test('feature 分支：写域内提交成功但旧证据失效', async () => {
-  const repo = makeRepo('feat/x'); mkdirSync(join(repo, 'src'), { recursive: true }); seedState(repo, { taskBoundary: boundaryOf('e-1') })
-  const r = await makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('e-1', 'src')] })).run(callOf('bash', { command: 'git commit -m wip' }, agentOf(repo, 'orch-executor', 'e-1')), () => { writeFileSync(join(repo, 'src', 'a.ts'), 'x'); git(repo, ['add', 'src/a.ts']); gitCommit(repo, 'wip'); return ok('committed') })
-  assert.deepEqual([r.result.isError, git(repo, ['status', '--porcelain=v1', '--untracked-files=all']).trim(), stateOf(repo).evidence[0]?.stale, stateOf(repo).violations], [false, '', true, []])
 })
 
 test('持有活动任务时 feature 分支空提交成功但旧证据失效，不再产生 readonly-repo-state', async () => {

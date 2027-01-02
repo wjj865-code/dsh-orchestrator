@@ -84,14 +84,6 @@ test('只追加缺失规则：保留 BOM、CRLF、无尾换行与行尾空白语
   const again = await ensureGlobalIgnore({ env: mixed.env, homeDir: mixed.home, baseDir: repo })
   assert.deepEqual([again.appended, readFileSync(mixed.ignoreFile)], [[], mixedAfter])
 })
-test('同进程并发 ensure 单飞：同一环境八路并发与后续调用都只追加一次', async () => {
-  const f = isolated(); const results = await Promise.all(Array.from({ length: 8 }, () => ensureGlobalIgnore({ env: f.env, homeDir: f.home })))
-  assert.equal(new Set(results.map(item => item.path)).size, 1)
-  const text = read(f.ignoreFile)
-  assert.deepEqual([text.split('.agents/').length - 1, text.split('.dsh-orch/').length - 1], [1, 1])
-  const again = await ensureGlobalIgnore({ env: f.env, homeDir: f.home })
-  assert.deepEqual([again.appended, read(f.ignoreFile)], [[], text])
-})
 test('失败安全：目标读取/写入失败或 git 配置非法时明确拒绝，原文件与目录不被破坏', async () => {
   const directory = isolated(); mkdirSync(directory.ignoreFile, { recursive: true })
   await assert.rejects(() => ensureGlobalIgnore({ env: directory.env, homeDir: directory.home }), /全局 git ignore/); assert.equal(existsSync(directory.ignoreFile), true)

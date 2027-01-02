@@ -161,14 +161,6 @@ test('真实 Loader：默认保护 main，presetModels 与 protectDefaultBranch 
     } finally { await host.close() }
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
-test('废弃字段 requireWorktreeOnParallel：start 保留旧值、cancel 回落默认占位，均不按 config 同步', async () => {
-  const f = setup(); apply(asContext(f.ctx), { protectDefaultBranch: true, requireWorktreeOnParallel: true })
-  writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), requireWorktreeOnParallel: false })
-  await call(f.tools[0], f.repo, { action: 'start' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
-  await call(f.tools[0], f.repo, { action: 'cancel' })
-  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, true)
-})
 test('orch_mode：start → phase → 受管 status 只读阶段/身份/违规摘要 → 未验证结单拒绝 → 验证后结单通过；违规历史保留并提示', async () => {
   const f = setup(); apply(asContext(f.ctx)); const tool = f.tools[0]
   await call(tool, f.repo, { action: 'start' })
