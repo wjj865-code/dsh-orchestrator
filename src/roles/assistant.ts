@@ -36,7 +36,7 @@ const worktreeCall = (isolation: IsolationChoice): string =>
     : `enter_worktree({ name: "${isolation.name}", from: "${isolation.from}" })`
 
 const coordinatorEnterBlock = (isolation: IsolationChoice | undefined): string => {
-  const tail = '进入后按协调者常驻四档表判级：直接做档不调用 orch_mode start/complete，直接派一个 orch-executor（任务单必写验收命令，执行者自建/claim 本人 in_progress 官方任务；写任务门禁、主分支/写后守卫与验证仍生效，只跳过 complete 证据门禁）；其余计划态任务先调用 orch_mode({ action: "start" })，再在官方 Team 创建/分配任务并确保执行者持有本人 in_progress 任务后才开始任何写工作（write_scopes 仅作 advisory，不按路径拦截）。不要再次 enter/create，常规子代理继承同一 worktree 无需再 enter/exit（直派 executor 仍可用自己的 worktree 工具切换）。'
+  const tail = '进入后加载 orch-execute 并按其四档表判级：直接做档不调用 orch_mode start/complete，直接派一个 orch-executor（任务单必写验收命令，执行者自建/claim 本人 in_progress 官方任务；写任务门禁、主分支/写后守卫与验证仍生效，只跳过 complete 证据门禁）；其余计划态任务先调用 orch_mode({ action: "start" })，再在官方 Team 创建/分配任务并确保执行者持有本人 in_progress 任务后才开始任何写工作（write_scopes 仅作 advisory，不按路径拦截）。不要再次 enter/create，常规子代理继承同一 worktree 无需再 enter/exit（直派 executor 仍可用自己的 worktree 工具切换）。'
   if (isolation !== undefined) {
     const reuse = isolation.from === undefined ? '省略 from 表示复用已有同名 worktree；' : ''
     return `【先进入 worktree（必须最先执行）】回复或调用任何其它工具之前，先调用 ${worktreeCall(isolation)} 进入独立 worktree（0.2.x 名为 create_worktree，参数相同）；${reuse}核对实际分支与 worktree 路径符合要求，不符就停下向主会话报告。${tail}`
@@ -460,7 +460,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。先按协调者常驻四档表判级并只做派发投影（纯只读查证传 orch-explorer；直接做档传 orch-executor 并优先传 isolation；其余交协调者；直答不派会话）。派会话前用 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问，不猜。新任务传 task+workspace_id；延续传 task+reuse_session_id（与 agent_preset/isolation 互斥）。隔离仅用于新建 coordinator/executor，name/from 语义见 parameters。派发用〈任务单〉，字段语义与上下文指针写法见 task 参数说明。隔离块、汇报模板与失败补投标记由工具按上述参数动态拼装；成功返回 {sessionId, reused}，新建另带 cwd、permission 与可选 title。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。先按四档判据（见 orch-execute）做派发投影（纯只读查证传 orch-explorer；直接做档传 orch-executor 并优先传 isolation；其余交协调者；直答不派会话）。派会话前用 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问，不猜。新任务传 task+workspace_id；延续传 task+reuse_session_id（与 agent_preset/isolation 互斥）。隔离仅用于新建 coordinator/executor，name/from 语义见 parameters。派发用〈任务单〉，字段语义与上下文指针写法见 task 参数说明。隔离块、汇报模板与失败补投标记由工具按上述参数动态拼装；成功返回 {sessionId, reused}，新建另带 cwd、permission 与可选 title。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {

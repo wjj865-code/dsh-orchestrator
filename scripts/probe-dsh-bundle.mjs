@@ -667,7 +667,7 @@ export function apply(ctx) {
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
       const coordMissingReadTools = ['read', 'glob', 'grep'].filter(name => !coord.toolNames.includes(name))
       const coordLeakedRootTools = leakedRootTools(coord)
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'executor-protocol', 'architect', 'orch-memory', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'verifier-protocol', 'orch-model-routing', 'orch-verify', 'grill-me', 'plan-protocol', 'executor-protocol', 'architect', 'orch-memory', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       const WORKTREE_TOOLS = ['enter_worktree', 'create_worktree', 'exit_worktree']
       const coordWorktreeTools = WORKTREE_TOOLS.filter(name => coord.toolNames.includes(name))
@@ -926,7 +926,7 @@ export function apply(ctx) {
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
       report.checks.executor.missingWorkerSkills = missingWorkerSkills
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
-      const missingVerifierSkills = ['principle-laziness-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works'].filter(s => !verifier.skillNames.includes(s))
+      const missingVerifierSkills = ['verifier-protocol', 'principle-laziness-protocol', 'engineering-principles', 'bug-fix', 'perf-issue', 'prototype', 'throughput-checkpoint', 'refactor', 'create-verification-skill', 'principle-prove-it-works'].filter(s => !verifier.skillNames.includes(s))
       report.checks.verifier.missingSkills = missingVerifierSkills
       if (missingVerifierSkills.length > 0) report.errors.push('missing verifier skills: ' + missingVerifierSkills.join(', '))
       const verifierSkillResult = await execOne(verifier.agent, 'skill', 'probe-verifier-skill-principle-laziness', { name: 'principle-laziness-protocol' })

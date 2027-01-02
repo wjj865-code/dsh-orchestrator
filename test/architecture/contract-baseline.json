@@ -228,6 +228,7 @@
       "principles/principle-test-behavior-not-implementation",
       "principles/principle-type-system-discipline",
       "worker/executor-protocol",
+      "worker/verifier-protocol",
       "workflows/architect",
       "workflows/benchmark-checklist",
       "workflows/bug-fix",
