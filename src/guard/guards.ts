@@ -138,7 +138,7 @@ const indexStateOf = (stdout: string): { flags: Map<string, string>; staged: str
 /** 仅判断工作区条目是否存在；不跟随符号链接，不读取内容。 */
 const entryExists = (absolute: string): boolean => lstatSync(absolute, { throwIfNoEntry: false }) !== undefined
 
-export interface RepoSnapshot {
+interface RepoSnapshot {
   /** 受管路径 → Git 状态头或隐藏 flag + 内容指纹：含脏/未跟踪路径与磁盘上存在的隐藏 flag 路径（已剔除 ignore 命中与插件产物）。 */
   readonly paths: ReadonlyMap<string, string>
   readonly headRef: string | null
@@ -149,7 +149,7 @@ export interface RepoSnapshot {
 }
 
 /** 只读 Git 语义快照：status 的 XY 覆盖 index 与工作区状态；ignore 命中与插件自身产物目录不计入受管改动。 */
-export const takeSnapshot = (root: string): RepoSnapshot => {
+const takeSnapshot = (root: string): RepoSnapshot => {
   const status = git(root, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all']), parsed: Array<{ path: string; header: string }> = []
   if (status.status !== 0) throw new Error(`git status 失败：${status.stderr.trim()}`)
   for (const record of status.stdout.split('\0')) {
