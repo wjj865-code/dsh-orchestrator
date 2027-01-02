@@ -6,20 +6,21 @@
 
 | 命令 | 作用 | 判据 |
 |---|---|---|
-| `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:docs → check:docrefs，然后 `node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning "test/**/*.test.ts"` | 0 fail，无挂起 |
+| `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:tests → check:docs → check:docrefs，然后 `node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning "test/**/*.test.ts"` | 0 fail，无挂起 |
 | `pnpm run test:tool-failure-advice` | `packages/tool-failure-advice` 的独立测试，不在 `pnpm test` 里，CI 单独一步 | 0 fail |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.client.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
 | `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
-| `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达 | exit 0 |
-| `pnpm run check:docrefs` | 文档中反引号/链接里的 `.js` / `.mjs` 文件路径与仓库根目录开头的 `.ts` 路径仍存在（支持行号后缀；上游包路径、裸文件名与符号不检查，跳过 `docs/superpowers/**`） | exit 0 |
+| `pnpm run check:tests` | 测试卫生：`test.skip`/`test.only`/TODO 占位、白名单外读取 `src/`/`skills/`/`cordis.patch.yml` 源码文本（词法门禁：路径放在常量里、`t.skip`、行尾内联 TODO 不在检测范围） | exit 0 |
+| `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达、无被跟踪的阶段产物目录 | exit 0 |
+| `pnpm run check:docrefs` | 文档中反引号/链接里的 `.js` / `.mjs` 文件路径与仓库根目录开头的 `.ts` 路径仍存在（支持行号后缀；上游包路径、裸文件名与符号不检查） | exit 0 |
 | `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
 | `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |
 | `pnpm run probe:layout` | 手动渲染真实设置组件，在无头 Chrome/Edge 量测预设模型表单在桌面实测内容宽 559/487/455/387px 下的布局几何、44px 点按高度、焦点环与对比度（需本机浏览器，不纳入 `pnpm test`） | exit 0 且自报 PASS；无浏览器时提示 skipped 并退出 2 |
 | `pnpm run prepublishOnly` | typecheck + test + version + docs | exit 0 |
 
-文档预算增长规则：1,250 是硬上限。超预算先删/并重复段；只有带日期的历史计划与规格才放 `docs/superpowers/`（该目录不做引用检查，不收当前细节），当前细节留在归属文档。新增只在发布评审时显式提额，每个 minor 至多 +25 行（major 同按一档，patch 不提）；提额须写明新增了什么、为何不能删并，经评审后改 `scripts/check-docs.ts` 的 `DOC_LINE_BUDGET` 并记入该版本 CHANGELOG。未用额度不结转、不累积；不随提交次数、tag、日期或环境变量自动上涨，也不为过门禁临时提额。
+文档预算增长规则：1,250 是硬上限。超预算先删/并重复段，当前细节留在归属文档。新增只在发布评审时显式提额，每个 minor 至多 +25 行（major 同按一档，patch 不提）；提额须写明新增了什么、为何不能删并，经评审后改 `scripts/check-docs.ts` 的 `DOC_LINE_BUDGET` 并记入该版本 CHANGELOG。未用额度不结转、不累积；不随提交次数、tag、日期或环境变量自动上涨，也不为过门禁临时提额。
 
 `pnpm install` 必须先跑；`node_modules/` 不入库。Windows 上 `workspace-write` 会拒绝 tsgo 命名管道与管道 stdio；`pnpm test` 需在 `danger-full-access` 或本地终端运行，`Access is denied` / `EPERM` 是环境阻塞，不是测试失败。
 
@@ -31,7 +32,7 @@ test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面；独立入口/热更新/旧配置兼容迁移见 test/kernel/sentinel-plugin.test.ts
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
-test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
+test/platform/      cordis 补丁、preset-tools、版本口径、文档门禁、测试卫生、镜像
 test/release/       tarball 冒烟（打包后加载入口）
 ```
 
@@ -42,6 +43,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 - 修复 bug 或改变可观察行为且现有覆盖确有缺口时，先扩已有 owner 用例或写一条会红的用例；若因耦合难测、需要大量 fixture/mock，先造真实生产接缝（优先复用真实宿主服务；采用真实调用方使用的清晰接口/注入点或纯函数边界），再继续实现与修复；不新增 test-only 导出/开关，不在测试里重实现平台语义。
 - 用例不读写真实 `~`；状态类用 `tempDir`，全局 ignore/进入 worktree 用例用 `withIsolatedGitEnv`（临时 HOME/GIT_CONFIG_GLOBAL/XDG）。
 - 不加 `test.skip` / `test.only` / TODO 占位；无法验证的路径要么实现，要么在报告里标为未验证。
+- 精简测试按 owner 与证据，不按配额：重复证明、自证 mock、读源码文本的实现锁、提示词逐字与字符数锁、test-only 导出按审计证据清理；合并重叠场景为表驱动或单次宿主生命周期时，每个独立断言必须保留，删用例要写明留下的等价证明；用 `node scripts/check-metrics.ts` 报告的断言数核对可靠性没有回退。
 
 ## 3. 门禁语义
 
@@ -50,11 +52,12 @@ test/release/       tarball 冒烟（打包后加载入口）
 | `check:boundaries` | 内核反向依赖脚本/测试、根模块 import `src` 之外的东西 |
 | `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、代码/类型棘轮；断言数只报告，不作下限 |
 | `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
-| `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404 |
+| `check:tests` | 测试被跳过或占位、白名单外读源码文本做实现锁 |
+| `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404、阶段产物目录（`docs/superpowers`、`docs/probes`、`reports`）回流 |
 | `check:docrefs` | 文档引用了已删除的 `.js` / `.mjs` 文件或仓库根目录开头的 `.ts` 路径（上游包路径与裸文件名除外；符号不在自动检查范围，靠人工/类型检查） |
 | `check:version` | README 与 CHANGELOG 落后于 `package.json` |
 
-基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。`test/assertion-ledger.json` 为历史审计档案，不再被脚本读取或作为 CI 下限；清理测试只需保留等价行为/契约证据。
+基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。清理测试只需保留等价行为/契约证据。
 
 ## 4. 真机 E2E（`pnpm run probe`）
 

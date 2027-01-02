@@ -72,6 +72,11 @@ flowchart TD
 - **不要依赖行号**：检查 `cordis.patch.yml` 等文件的结构时，扫描完整文件。
 - **不要固定提示词措辞**：技能和角色说明（persona）、状态卡、工具 description/parameters、技能正文只检查挂载、参数类型/required/enum、技能目录/frontmatter 必填键等结构，不新增正文断言。
 
+## 不留阶段产物，不堆冗余测试
+
+- **仓库只留当前态文档与源码。** 带日期的计划、规格、探针报告、生成证据与验收截图放被忽略的 `.dsh-orch/reports/` 或 PR 评论，不入库；`docs/superpowers/`、`docs/probes/`、`reports/` 不存在，也不新建同类目录。`check:docs` 会拒绝被跟踪的这类目录。
+- **测试按 owner 与证据精简，不按配额。** 重复证明、自证 mock、读源码文本的实现锁、提示词逐字与字符数锁、test-only 导出不写；合并重叠场景时每个独立断言保留。`check:tests` 挡住跳过、占位与白名单外的源码文本读取；细则见[测试指南](docs/testing.md)。
+
 ## 每个阶段的检查清单
 
 测试命令、通过条件和真机验证步骤统一以[测试指南](docs/testing.md)为准。
