@@ -1,14 +1,12 @@
 ---
 name: principle-guard-the-context-window
-description: 守护上下文窗口原则：上下文因大输出、长文件、重复读取或扇出规划而快速膨胀时应用，把批量内容交给子代理或文件，主线程只留摘要与指针。
-whenToUse: 处理大型命令输出、长文件、多轮重复读取或规划多代理扇出、担心上下文溢出时加载。
+description: poteto Guard the Context Window：大输出、长文件、重复读或扇出时守上下文
 license: MIT
 ---
 
 # Guard the Context Window
 
-上下文溢出会降低推理质量、产生压缩失真并拖慢或中断进度。
+**Why:** Context overflow degrades reasoning quality, creates compression artifacts, and halts progress.
 
-- 把大输出、长文件和批量检索交给子代理处理或落盘成文件，主线程只保留结论摘要和可回查的证据指针（路径、行号、ID），不塞原始载荷。
-- 按规模切分阶段并限制每阶段范围：限定每阶段读写的文件数、设置轮次预算，并把工具与机制本身的开销算进上下文成本。
-- 避免在同一主线程里反复整文件重读；用精确区间读取和针对性搜索替代。
+**Pattern:**
+- **Size phases and cap scope.** Limit files per phase, set turn budgets, account for mechanism costs.

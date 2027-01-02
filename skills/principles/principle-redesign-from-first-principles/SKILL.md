@@ -1,16 +1,16 @@
 ---
 name: principle-redesign-from-first-principles
-description: 第一性原理重设计原则：把新需求接入既有设计时应用，按「若一开始就有此需求会如何设计」重新推演，把变更传播到类型、文档、示例与理由并分步交付。
-whenToUse: 新需求要合入现有架构且局部打补丁会积累长期结构债时加载；局部影响明确且改动不会恶化结构时按常规小改处理。
+description: poteto Redesign from First Principles：接入新需求或重构既有设计时
 license: MIT
 ---
 
-# Redesign from First Principles
+# Redesign From First Principles
 
-接入变更时，不要把它硬挂到现有设计上。把它当作第一天就存在的基础假设，重新设计。
+When integrating a change, don't bolt it onto the existing design. Redesign as if the requirement had been a foundational assumption from the start.
 
-- 仅当变更触及架构、共享契约或局部修补会继续积累结构债时使用；不为重写而重写，也不以最小改动为由保留明显不合理的结构。
-- 读全所有受影响的文件，先理解当前设计为何如此。
-- 追问：「如果带着这个新需求从零写起，我们会造出什么？」以那个答案为目标形态。
-- 把变更传播到每一处引用：类型、文档、示例、理由说明（rationale）都要同步。
-- 先在整体层面想清楚重设计，再按可验证的小步增量交付，让每次集成保留后续选择空间。
+- Read all affected files and understand the current design
+- Ask: "if we were writing this from scratch with this new requirement, what would we build?"
+- Propagate the change through every reference: types, docs, examples, rationale sections
+- Think about the whole redesign, then deliver it incrementally
+
+This is the method for preserving option value when integrating changes into an existing design.

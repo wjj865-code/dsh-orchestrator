@@ -1,14 +1,13 @@
 ---
 name: principle-foundational-thinking
-description: 基础思考原则：写逻辑之前应用，先定核心类型与数据结构、脚手架与功能的顺序以及并发共享边界，让下游代码自然显然。
-whenToUse: 开始写新逻辑前设计核心类型与数据结构、规划脚手架与功能先后、或决定多个执行者共享什么状态时加载。
+description: poteto Foundational Thinking：写逻辑前先定核心数据结构与共享
 license: MIT
 ---
 
 # Foundational Thinking
 
-先定对数据形状，再写逻辑。
+Get the data shape right before writing logic. Define core types early, trace every access pattern, and choose structures that match the dominant paths. DRY the structure, not every line.
 
-- 尽早定义核心类型，追踪所有访问模式，让数据结构匹配主要访问路径；对结构去重，而不是强求每一行代码 DRY。
-- 在多个执行者之间共享状态前先问：另一个执行者并发改它会怎样？若答案不是「没影响」，就先隔离。
-- 脚手架先行：先删死代码，再把惠及后续所有阶段的东西（CI、测试、共享类型）放在前面做；提交保持小且目的单一。
+Before sharing state between actors, ask what happens if another actor modifies it concurrently. If the answer is not "nothing", isolate.
+
+Scaffold first. Whatever helps every later phase (CI, tests, shared types) goes first, after removing dead code. Keep commits small and single-purpose.

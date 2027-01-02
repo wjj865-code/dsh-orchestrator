@@ -1,14 +1,15 @@
 ---
 name: principle-model-the-domain
-description: 领域建模原则：写有状态逻辑、分支繁多或多个文件重复同一形状假设时应用，用数据结构表达领域而不是散落条件判断。
-whenToUse: 编写状态管理逻辑、if/else 链不断变长、布尔标志需互相同步或跨文件重复形状判断时加载。
+description: poteto Model the Domain：写状态逻辑或分支多时先用结构建模
 license: MIT
 ---
 
 # Model the Domain
 
-用数据结构编码领域，而不是把领域知识散落到各处条件分支里；正确的结构让非法状态不可表示并消掉分支。
+Encode the domain in a data structure instead of scattering it across conditionals. The right structure makes invalid states unrepresentable and deletes branches.
 
-- 按形态选结构：状态机替代散落的布尔与阶段判断；类型化模型替代松散参数；map、注册表或判别联合替代跨文件分支；reducer 替代随手改状态；索引、队列或归一化集合匹配访问模式。
-- 不硬套抽象：形状清楚、局部且不太可能增长时保留直白的代码；只增加间接层却不减少分支或非法状态的抽象不可信。
-- 漏建模的信号：功能每次增长都多一条 if/else 分支，或出现第二个必须与第一个保持同步的布尔值。
+Reach for a state machine instead of scattered booleans or phase checks, a typed model instead of loose parameters, a map, registry, or discriminated union instead of branching spread across files, a reducer instead of ad hoc mutations, and an index, queue, or normalized collection where the access pattern calls for it.
+
+Do not force it. Keep boring code when the shape is clear, local, and unlikely to grow, and distrust an abstraction that adds indirection without removing branches or invalid states.
+
+The sign that you skipped this: a feature that grows an if/else chain by one more branch, or a second boolean that must stay in sync with the first.

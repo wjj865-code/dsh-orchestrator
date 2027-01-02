@@ -1,15 +1,14 @@
 ---
 name: principle-fix-root-causes
-description: 修根因原则：调试时应用，把每个症状追到系统第一处做错或未处理合法状态的位置并修在那里，只在状态合法时加守卫。
-whenToUse: 排查缺陷、看到报错想加重试/兜底/吞错，或同一类故障反复出现时加载。
+description: poteto Fix Root Causes：调试追到第一处出错点修复而非加 guard
 license: MIT
 ---
 
 # Fix Root Causes
 
-修故障本身，而不是修它冒出来的位置。根因是系统第一次做了不该做的事，或没能处理本该处理的状态的地方。
+Fix the fault, not the place where it surfaced. The root cause is the first place the system did something it should not do, or failed to handle a state it should handle.
 
-- 先复现，连续追问「为什么」直到答案是代码里的错误决策；卡住时插桩读取真实状态，不靠猜。
-- 判断触发症状的状态是否合法：合法就在出错处处理它；根本不该存在的状态若只在那里加 guard 只会掩盖 bug，要追查是谁制造了它。guard、重试、吞错、截断数值、丢弃状态都是常见的藏 bug 手段。
-- 修模式而非单个实例：找出所有有同样错误的地方一起修。
-- 若关键事实靠深挖才找到，提议一个便宜、常开的信号，让下次第一眼就能看到。
+- Reproduce first. Ask "why" until the answer is a wrong decision in the code. When stuck, instrument and read the actual state.
+- Ask whether the state that triggered the symptom is legitimate. If it is, handle it where the code broke. If it should never exist, a check there hides the bug, so find what produced it. Guards, retries, swallowed errors, clamped values, and discarded state are the usual ways to hide a bug.
+- Fix the pattern, not the instance. Find every place with the same fault.
+- If the deciding fact took a deep dig, propose the cheap, always-on signal that would have shown it at first look.

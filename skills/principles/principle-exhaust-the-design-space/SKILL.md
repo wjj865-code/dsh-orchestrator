@@ -1,15 +1,9 @@
 ---
 name: principle-exhaust-the-design-space
-description: 穷尽设计空间原则：面对代码库中无先例且值得做原型的新颖交互、架构或手感决策时应用，先做 2–3 个竞争原型并排比较再定案；局部小改直接验证。
-whenToUse: 遇到没有先例的新交互、关键架构选型，或成败取决于体验手感而非纯逻辑的产品设计决策时加载。
+description: poteto Exhaust the Design Space：无先例的新交互/架构先比原型
 license: MIT
 ---
 
 # Exhaust the Design Space
 
-当决策没有先例可参照，或结果好坏取决于实际体验手感而非纯逻辑推演时，不要直接押注第一个想到的方案。
-
-- 仅在没有先例、方案代价高或小步修改无法回答时使用；局部小改直接实现或跑最小验证，不启动完整原型流程。
-- 做 2–3 个方向真正不同、可相互竞争的轻量原型，而不是同一方案的三个微调版本。
-- 并排比较它们的可观察效果、取舍与代价，用真实运行或体验结果说话。
-- 比较完成、理由清楚之后再承诺正式实现；原型阶段保持低成本、可丢弃。
+It also applies to product design decisions where user experience depends on feel, not logic.

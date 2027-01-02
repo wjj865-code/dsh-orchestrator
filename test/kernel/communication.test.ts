@@ -61,6 +61,7 @@ test('消息模板选择：预设默认、阶段覆盖与显式 id/中文名按�
   ]
   for (const [label, selection, id] of cases) {
     assert.deepEqual(selectMessageTemplate(selection), { id, ...TEMPLATES[id] }, label)
+  }
   const protoKeys = ['toString', 'constructor', 'hasOwnProperty', '__proto__', 'valueOf', 'isPrototypeOf'] as const
   for (const key of protoKeys) {
     assert.equal(selectMessageTemplate({ preset: key }).id, 'general-report', `preset=${key}`)
@@ -72,7 +73,6 @@ test('消息模板选择：预设默认、阶段覆盖与显式 id/中文名按�
   for (const [selection, id] of [[{ explicit: '未知模板名', preset: 'orch-planner' }, 'plan-summary'], [{ explicit: '未知模板名', stage: 'verify' }, 'verification-report'], [{ explicit: '未知模板名' }, 'general-report']] as const) assert.equal(selectMessageTemplate(selection).id, id)
   assert.equal(parseGuidance(renderReportInstruction('main-1', { preset: 'toString' })).template, '通用回报')
   assert.equal(parseGuidance(renderReportInstruction('main-1', { preset: 'orch-planner', stage: '__proto__' as MessageStage })).template, '计划摘要')
-  }
 })
 
 
@@ -92,11 +92,10 @@ test('renderer：按预设是否挂载 session_send_message 生成单条可解�
     assert.equal(sessionId, 'assistant-9', label)
     assert.equal(/[{}`"]/.test(message), false, `${label} message 不得含 ASCII 双引号、花括号或反引号`)
     const sample = template.fields.map(field => `${field}：…`).join('；')
-    assert.ok(message.startsWith(`【${template.name}】${sample}。正文尽量≤200字；`), `${label}: ${message}`)
-    assert.ok(message.includes(`可选项（${template.optionalFields.join('、')}）整项省略`), label)
-    for (const expected of ['任务字段填实际 task id', '.dsh-orch/reports/<role>-<slug>.md', 'orch_write_report', 'explorer、planner、verifier', 'executor 用常规写文件工具']) {
-      assert.ok(message.includes(expected), `${label} 缺少「${expected}」`)
-    }
+    assert.ok(message.startsWith(`【${template.name}】${sample}。正文尽量≤200字`), label)
+    assert.ok(message.includes(template.optionalFields.length > 0 ? `可选项（${template.optionalFields.join('、')}` : '。'), label)
+    assert.ok(message.includes('.dsh-orch/reports/'), label)
+    assert.equal(message.includes('executor-protocol'), selection.preset === 'orch-executor', label)
   }
   const unmounted: Array<[MessageTemplateSelection, MessageTemplateId]> = [
     [{ preset: 'orch-planner' }, 'plan-summary'], [{ preset: 'orch-verifier' }, 'verification-report'], [{ preset: 'orch-assistant' }, 'delivery-report'],

@@ -1,15 +1,14 @@
 // P0 度量冻结：把重构目标变成可复跑的 AST/行数口径，而不是手写估计。
 //
-// 口径（与 .omc/plans/refactor-monorepo-first.md 附录 A 一致）：
+// 口径（规模/形态指标用于趋势观测，硬门禁只卡类型安全、错误处理与未校验输入等质量退化）：
 //   - 代码行 = `src/**` 中非空、且去掉行首空白后不以 `//` / `/*` / `*` 开头的行；
 //     注释行 = 余下非空行里以这三种标记开头的行；空行 = 纯空白行。
 //     这三类互斥且相加等于物理行数（去掉末尾换行造成的第 0 行）。
 //   - AST 指标用 typescript 7.0.2 的 `typescript/unstable/sync` + `unstable/ast`；
 //     不引入第二个 TS 版本，也不用正则代替 AST 做类型面统计。
-//   - `assertionCount` 只算 `test/**/*.test.ts` 里非 skip 的 assert 调用；
-//     仅统计报告，不设下限。
-//   - dead export 以“导出名是否被任何文件 import”为准；包对外入口文件除外。
-//     这是保守口径：同名导出可能互相掩护，宁可少报也不误删。
+//   - `assertionCount`、src 代码行、AST 语句数与 `?:` token 数仅统计报告，不设上下限。
+//   - dead export 以“导出名是否被 src 内其他文件 import”为准（Cordis 入口文件加载的导出名也会出现在基线冻结列表中）；
+//     新增死导出会被拒绝，已冻结的列表允许收缩。
 //
 // 用法：
 //   node scripts/check-metrics.ts            # 与基线比较（pretest）
@@ -523,10 +522,9 @@ function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
   const atMost = (label: string, now: number, frozen: number): void => {
     if (now > frozen) problems.push(`${label} 从 ${frozen} 增到 ${now}（棘轮只允许下降）`)
   }
-  atMost('src 代码行', current.code.codeLines, baseline.code.codeLines)
-  atMost('AST 语句', current.code.astStatements, baseline.code.astStatements)
+  // src 代码行、AST 语句数与 ?: token 只统计报告，不设硬棘轮：物理行数/语句数/三元词元上限会逼人把多行压成一行、
+  // 绕开正常的条件表达式，反而降低可读性。保留类型与错误处理质量类硬棘轮（as、any、@ts-ignore、catch 等）及以下结构门禁。
   atMost('非 as const 的 as', current.type.asExpressions, baseline.type.asExpressions)
-  atMost('?: token', current.type.questionTokens, baseline.type.questionTokens)
   atMost('catch', current.type.catchClauses, baseline.type.catchClauses)
   atMost('any', current.type.anyKeywords, baseline.type.anyKeywords)
   atMost('@ts-ignore/@ts-nocheck', current.type.tsIgnore, baseline.type.tsIgnore)

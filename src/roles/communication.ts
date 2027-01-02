@@ -87,7 +87,9 @@ const SESSION_SEND_MESSAGE_PRESETS: ReadonlySet<string> = new Set(['orch-coordin
 export function renderReportInstruction(sessionId: string, selection: MessageTemplateSelection = {}): string {
   const template = selectMessageTemplate(selection), fields = template.fields.map(field => `${field}：…`).join('；')
   const optional = template.optionalFields.length > 0 ? `没有内容的可选项（${template.optionalFields.join('、')}）整项省略，不写空话。` : '没有内容的空话不写。'
-  const body = `${fields}。正文尽量≤200字；软约束，不校验不截断，命令、路径、退出码与关键证据按原样保留。${optional}任务字段填实际 task id（如 task-17），无任务板关联整项省略；任务指定其他模板以指定为准。只回模板短字段、结论与关键证据/路径指针，不粘贴大段源码、日志或台账；超长详细版写当前 worktree 根 .dsh-orch/reports/<role>-<slug>.md：explorer、planner、verifier 用 orch_write_report，executor 用常规写文件工具写同目录 executor-<slug>.md，assistant、coordinator 不写盘只引已有报告；消息只引相对路径。`
+  const head = `${fields}。正文尽量≤200字；软约束不截断，命令、路径、退出码与关键证据按原样保留。${optional}任务字段填实际 task id（无则省），任务指定其他模板以指定为准。`
+  let body = `${head}只回短字段与路径指针，不贴大段原文；超长详细版写当前 worktree 根 .dsh-orch/reports/<role>-<slug>.md：explorer、planner、verifier 用 orch_write_report，assistant、coordinator 不写盘只引已有报告；消息只引相对路径。`
+  if (selection.preset === 'orch-executor') body = `${head}按 executor-protocol 结算：只回短字段结论与路径指针；超长详细版写当前 worktree 根 .dsh-orch/reports/executor-<slug>.md，消息只引相对路径。`
   return (selection.preset !== undefined && SESSION_SEND_MESSAGE_PRESETS.has(selection.preset)
     && `【回报要求】完成后必须调用 session_send_message({ session_id: "${sessionId}", message: "【${template.name}】${body}" }) 向主会话汇报。`)
     || `【回报要求】按〈${template.name}〉模板给出结论：${body}`
