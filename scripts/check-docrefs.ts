@@ -1,24 +1,30 @@
-// 文档源码路径门禁：当前态文档里的 `.js`/`.mjs` 引用必须真实存在。
+// 文档源码路径门禁：当前态文档里的 `.js`/`.mjs` 引用与仓库根开头的 `.ts` 路径必须真实存在。
 //
 // 为什么 check-docs 不够：它只查 package.json.files 里点名的 docs 与相对链接，
-// 正文内联路径（`src/foo.js`、`test/x.test.js`、`scripts/x.mjs`）完全在盲区。
+// 正文内联路径（`src/foo.js`、`test/x.test.js`、`scripts/x.mjs`、`src/foo.ts`）完全在盲区。
 //
 // 规则：
 //   - 扫描 README.md、AGENTS.md 与 docs/**/*.md（docs/superpowers/** 是带日期的历史档案，跳过）；
-//   - 反引号路径、markdown 链接、裸 `src/...js` 都算引用；
+//   - 反引号路径与 markdown 链接都算引用；`.js`/`.mjs` 仍查任意写法的路径，`.ts` 只查仓库根目录开头的路径
+//     （`src/`、`test/`、`scripts/`、`client/`、`docs/`、`skills/`、`packages/`、`locale/`），
+//     行号后缀（`:12`、`:60-64`、`:60-64,168-174`）不参与比较；上游包路径（`dsh-tools/src/index.ts`、
+//     `@deepseek-ai/.../index.ts`）与裸文件名（`watchdog.ts`）不是本仓库引用，不检查；
 //   - `dist/`、`lib/` 是构建产物，不要求当前存在；
 //   - 历史叙述用固定段落标记豁免（不做整文件豁免）：
 //       <!-- docrefs:history:start -->
 //       ...
 //       <!-- docrefs:history:end -->
-//   - `src/**/*.ts` 注释里的 `.js` 提及只报告（`--comments`），不阻塞；P0 用它做注释盘点。
+//     同一行的成对标记只豁免这一行；
+//   - `src/**/*.ts` 注释里的 `.js`/`.mjs` 提及只报告（`--comments`），不阻塞；P0 用它做注释盘点。
+//   - 符号引用（函数、类型名）不在检查范围，继续靠人工与类型检查同步。
 //
 // 用法：node scripts/check-docrefs.ts [--json] [--comments]
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { ROOT, isMainModule } from './lib.ts'
 
-interface RefFailure {
+/** 一条失效引用：doc 的第 line 行引用了 ref，候选路径都试过且不存在。 */
+export interface RefFailure {
   doc: string
   line: number
   ref: string
@@ -28,6 +34,8 @@ interface RefFailure {
 const HISTORY_START = /<!--\s*docrefs:history:start\s*-->/
 const HISTORY_END = /<!--\s*docrefs:history:end\s*-->/
 const GENERATED_PREFIXES = ['dist/', 'lib/'] as const
+/** `.ts` 只查仓库根目录开头的引用；上游包路径（`dsh-tools/src/...`）与裸文件名不在此列。 */
+const TS_ROOT_PREFIXES = ['src/', 'test/', 'scripts/', 'client/', 'docs/', 'skills/', 'packages/', 'locale/'] as const
 
 function walkMarkdown(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -38,10 +46,10 @@ function walkMarkdown(dir: string, out: string[]): void {
   }
 }
 
-function markdownFiles(): string[] {
+function markdownFiles(root: string = ROOT): string[] {
   const docs: string[] = []
-  walkMarkdown(join(ROOT, 'docs'), docs)
-  const files = ['README.md', 'AGENTS.md', ...docs.map(path => path.slice(ROOT.length).replaceAll('\\', '/'))]
+  walkMarkdown(join(root, 'docs'), docs)
+  const files = ['README.md', 'AGENTS.md', ...docs.map(path => relative(root, path).replaceAll('\\', '/'))]
   return [...new Set(files)].sort()
 }
 
@@ -50,29 +58,36 @@ function cleanRef(raw: string): string | null {
   if (ref.startsWith('<') && ref.endsWith('>')) ref = ref.slice(1, -1)
   ref = ref.split('#')[0] ?? ''
   ref = ref.split('?')[0] ?? ''
-  ref = ref.replace(/:\d+(?:[-/]\d+)*$/, '')
+  // `:12`、`:60-64`、`:60-64,168-174` 等行号/行列表后缀不是路径的一部分。
+  ref = ref.replace(/:\d+(?:[-/]\d+)*(?:,\d+(?:[-/]\d+)*)*$/, '')
   if (ref === '' || ref.includes('*') || ref.includes('://') || ref.startsWith('node:') || ref.includes('${')) return null
   // 路由/绝对路径（`/plugins/<id>/client.js`）与外部包（含省略号）不是仓库文件。
   if (ref.startsWith('/') || ref.startsWith('@') || ref.startsWith('...') || ref.includes('node_modules/')) return null
   return ref
 }
 
+/** `.js`/`.mjs` 一律检查；`.ts` 只检查仓库根目录开头的路径，上游包与裸文件名跳过。 */
+function isCheckable(ref: string): boolean {
+  if (!ref.endsWith('.ts')) return true
+  return TS_ROOT_PREFIXES.some(prefix => ref.startsWith(prefix))
+}
+
 function refsInLine(line: string): string[] {
   const refs = new Set<string>()
   for (const match of line.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
     const raw = match[1] ?? ''
-    if (/\.(?:js|mjs)(?:[#?:]|$)/.test(raw)) {
+    if (/\.(?:js|mjs|ts)(?:[#?:]|$)/.test(raw)) {
       const ref = cleanRef(raw)
-      if (ref !== null) refs.add(ref)
+      if (ref !== null && isCheckable(ref)) refs.add(ref)
     }
   }
   for (const code of line.matchAll(/`([^`\n]+)`/g)) {
     const text = code[1] ?? ''
     // 通配路径（`reports/*/harness/cdp.mjs`）里的片段不是可解析引用。
     if (text.includes('*')) continue
-    for (const match of text.matchAll(/[\w./@-]+\.(?:js|mjs)\b/g)) {
+    for (const match of text.matchAll(/[\w./@-]+\.(?:js|mjs|ts)\b/g)) {
       const ref = cleanRef(match[0])
-      if (ref !== null) refs.add(ref)
+      if (ref !== null && isCheckable(ref)) refs.add(ref)
     }
   }
   return [...refs]
@@ -84,10 +99,11 @@ function candidates(doc: string, ref: string): string[] {
   return [...new Set(list.map(item => item.replace(/^\.\//, '')))]
 }
 
-function findDeadRefs(): RefFailure[] {
+/** 扫描当前态文档，返回所有失效的 `.js`/`.mjs`/`.ts` 引用（空数组 = 通过）。root 可注入，夹具目录也能扫。 */
+export function findDeadRefs(root: string = ROOT): RefFailure[] {
   const failures: RefFailure[] = []
-  for (const doc of markdownFiles()) {
-    const text = readFileSync(join(ROOT, doc), 'utf8')
+  for (const doc of markdownFiles(root)) {
+    const text = readFileSync(join(root, doc), 'utf8')
     let inHistory = false
     let historyStart = 0
     text.split('\n').forEach((line, index) => {
@@ -108,7 +124,7 @@ function findDeadRefs(): RefFailure[] {
       for (const ref of refsInLine(line)) {
         if (GENERATED_PREFIXES.some(prefix => ref.startsWith(prefix))) continue
         const tried = candidates(doc, ref)
-        if (tried.some(path => existsSync(join(ROOT, path)))) continue
+        if (tried.some(path => existsSync(join(root, path)))) continue
         failures.push({ doc, line: index + 1, ref, tried })
       }
     })
@@ -121,7 +137,7 @@ function findDeadRefs(): RefFailure[] {
 }
 
 /** 源码注释里的 `.js`/`.mjs` 提及：只报告，用于 P0 注释盘点。 */
-function commentRefs(): Array<{ file: string; line: number; ref: string }> {
+function commentRefs(root: string = ROOT): Array<{ file: string; line: number; ref: string }> {
   const out: Array<{ file: string; line: number; ref: string }> = []
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -129,7 +145,7 @@ function commentRefs(): Array<{ file: string; line: number; ref: string }> {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
       else if (entry.name.endsWith('.ts')) {
-        const rel = path.slice(ROOT.length).replaceAll('\\', '/')
+        const rel = relative(root, path).replaceAll('\\', '/')
         readFileSync(path, 'utf8').split('\n').forEach((line, index) => {
           const trimmed = line.trim()
           if (!trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')) return
@@ -140,7 +156,7 @@ function commentRefs(): Array<{ file: string; line: number; ref: string }> {
       }
     }
   }
-  walk(join(ROOT, 'src'))
+  walk(join(root, 'src'))
   return out
 }
 
@@ -161,7 +177,7 @@ function main(): void {
       console.error(`  - ${failure.doc}:${failure.line} \`${failure.ref}\`（试过：${failure.tried.join('、')}）`)
     }
   } else {
-    console.log(`check-docrefs: ${markdownFiles().length} 篇当前态文档无失效 .js/.mjs 路径`)
+    console.log(`check-docrefs: ${markdownFiles().length} 篇当前态文档无失效 .js/.mjs/.ts 路径`)
   }
   if (failures.length > 0) process.exitCode = 1
 }

@@ -113,7 +113,7 @@ sequenceDiagram
 
 ## 会话创建与投递
 
-`ctx.sessionController`（`@deepseek-ai/dsh-api-session-controller`，Host service，Remote namespace `session`；`src/types.ts:211-282`）：
+`ctx.sessionController`（`@deepseek-ai/dsh-api-session-controller`，Host service，Remote namespace `session`；`dsh-api-session-controller/src/types.ts:211-282`）：
 
 | 方法 | 请求 → 返回 | 要点 |
 |---|---|---|

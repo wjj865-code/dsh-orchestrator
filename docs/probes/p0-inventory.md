@@ -7,6 +7,8 @@
 - 用途：给 P3/P5 的测试减量与随包面收窄提供**文件:行**清单；本文件只盘点，不执行删除。
 - 数据来源：`rg`/Node 脚本直接扫描 + `git worktree list` + `git status`；口径与 `scripts/check-metrics.ts` 一致。
 
+<!-- docrefs:history:start -->
+
 ## 1. 测试读文件
 
 `test/**/*.test.ts` 共 **43 个文件 / 168 处** `readFileSync` / `readFile`；另 `test/helpers.ts` 有 **9 处**（多数源码断言都经它）。绝大多数是读临时产物或 fixture；需要关注的是「读源码/文档再断言文本」的那部分。
@@ -160,3 +162,5 @@ scripts/workspace-index.ts
 - `/tmp/base` 带 `locked` 标记；清理前先确认不是正在初始化的基线。
 - 其余 worktree 的改动/分支可能仍有用；**不在 P0 删除**，等用户确认后按分支逐项归档或 `git worktree remove`。
 - P1 前要保证新 workspace 结构不被这些旧 worktree 的脚本文件干扰；当前冻结在 `cd736e1` 已避开 origin/main 的删除冲突。
+
+<!-- docrefs:history:end -->

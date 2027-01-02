@@ -9,6 +9,8 @@
 - 用途：给「协调者主会话（预设开启）」的 Task 1–10 提供平台契约依据；静态探针不能证明的项列在 §8，留 Task 10 真机/单测
 - rc.3 复跑：同一脚本在 0.2.2-rc.3 上 `40/40 PASS`。三处形状变化（`composition.agentPreset`、沙箱 `workspaceRoot`、`resolveDirectory` 入参）改成「两版形状分别断言」：每条断言保留 rc.3 与 rc.1 的精确原文、命中哪版打印在结论行，两版都不在才红（`scripts/lib/phrase-match.mjs`，单测 `test/platform/probe-phrase.test.ts`）。
 
+<!-- docrefs:history:start -->
+
 ## 结论摘要
 
 1. **预设没有 `toolFilter` 字段**（计划里的假设不成立）。预设行只认 `config: { id, name?, description?, order?, plugins }`，工具由 `plugins` 里的行拥有；`toolFilter` 只存在于 **subagent descriptor**，由子代理对 child ctx 调 `childCtx.tools.restrict(...)`。所以在预设层定型 = 在 `plugins` 里放我们自己的 `dsh-orchestrator/preset-tools`（agent-scoped `tools.restrict({allow})`）。
@@ -249,3 +251,5 @@ plugins:
 - 工具限制：`.../dsh-tools/lib/index.js` @8375
 - 标准预设：`.../dsh-web-app/presets/cordis.patch.yml`（33 行，persona @559、tool-bash @966、tool-fs @1222、tool-ask-user @6204）
 - 会话事件：`.../dsh-session/lib/index.js` @74503 / @74482
+
+<!-- docrefs:history:end -->
