@@ -31,7 +31,7 @@ test/assistant/     assistant 工具、派发并发上限、cabin
 test/client/        状态 chip 与设置页
 test/sentinel/      哨兵协议/策略/状态/运行时、心跳纯逻辑与空工具面；独立入口/热更新/旧配置兼容迁移见 test/kernel/sentinel-plugin.test.ts
 test/architecture/  contracts / package-graph / package-map / 基线 JSON
-test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
+test/platform/      cordis 补丁、preset-tools、版本口径、文档门禁、镜像
 test/release/       tarball 冒烟（打包后加载入口）
 ```
 
