@@ -25,7 +25,7 @@ whenToUse: 判级命中协调者常驻四档表的「先计划」档时加载；
 
 1. **机制分析（派一个 `orch-planner`）**
    - 调用 `subagent({ description: '做机制分析', name: 'planner-api', agent_preset: 'orch-planner', prompt: '...' })`，把〈任务单〉目标、已知范围、验收与边界约束和要回答的问题一次问完；`description` 是工具必填的 3–5 词标题，示例名按实际主题替换，探索者同理（如 `explorer-api`）；同级重名加短序号，不支持 `name` 就省略，续派认宿主返回名。planner 会按 `plan-protocol` 先给〈计划摘要〉判断/依据/方案/待定短摘要；完整计划草稿作为交付物例外，不受 200 字软约束，保持原协议的分级证据、不变量/入口矩阵与决策完备内容。
-   - 追问、换角度或修订计划：默认新派 fresh `orch-planner`（附原任务单、上轮〈计划摘要〉/计划草稿路径与本次修订问题；planner 只读，没有需要保留的未提交状态）；只有它仍在运行或持有未交付过程状态时才 `send_message` 续派（Fresh subagents，见 `throughput-checkpoint`）。
+   - 追问、换角度或修订计划：默认新派 fresh `orch-planner`（附原任务单、上轮〈计划摘要〉/计划草稿路径与本次修订问题；planner 只读，没有需要保留的未提交状态）；只有该 planner 仍在运行或持有未提交改动/未交付产物等难迁移状态时才 `send_message` 续派（Fresh subagents，见 `throughput-checkpoint`）。
    - 纯「先确认」的只读调研可派 `orch-explorer`；只有问题互不依赖、且每个问题都要读一批互不重叠的资料时，才并行多个探索者。
    - 要求回报用〈计划摘要〉任务（任务板任务填实际 task id，无则省）/判断/依据/方案/待定并带 `file:line` 与证据分级；任务卡指定默认回报或任务显式指定其他模板以指定为准；planner 源码/配置/状态只读、不改写；超长回报/计划草稿用 `orch_write_report` 写当前 W 的 `.dsh-orch/reports/planner-<slug>.md` 并引相对路径，其余长细节留在回报或由执行者落盘，不复述整文件、不贴长日志。
 

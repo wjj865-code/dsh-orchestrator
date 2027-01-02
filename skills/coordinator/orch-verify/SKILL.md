@@ -11,7 +11,7 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 ## 复核预算：要不要、谁来、核什么
 
 1. **要不要**：报告自证充分且改动低风险 → 不派，直接用现有证据结单。不要把「再确认一次」当成复核理由。
-2. **谁来**：每次独立复核默认新派 fresh `orch-verifier`（与执行者隔离，支持 `name` 时按 `orch-execute` 取唯一名，如 `verifier-auth`）；FAIL 修复后同样新派 fresh 验收者，prompt 附原任务单、上轮〈验收回报〉、修复 diff 与复跑命令（Fresh subagents，见 `throughput-checkpoint`）；只有验收会话仍在运行的过程或未交付产物必须保留时才 `send_message` 续派。执行者永远不能验收自己的改动。
+2. **谁来**：每次独立复核默认新派 fresh `orch-verifier`（与执行者隔离，支持 `name` 时按 `orch-execute` 取唯一名，如 `verifier-auth`）；FAIL 修复后同样新派 fresh 验收者，prompt 附原任务单、上轮〈验收回报〉、修复 diff 与复跑命令（Fresh subagents，见 `throughput-checkpoint`）；只有验收会话仍在运行、持有未提交改动或未交付产物等难迁移状态时才 `send_message` 续派。执行者永远不能验收自己的改动。
 3. **核什么（最小充分集）**：
    - diff 只核改动面与直接依赖面，不重读整个仓库；
    - 命令只跑覆盖改动行为的项目门禁，不跑无关套件；高风险改动才追加构建/回归；
