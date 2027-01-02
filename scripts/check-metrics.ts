@@ -7,7 +7,7 @@
 //   - AST 指标用 typescript 7.0.2 的 `typescript/unstable/sync` + `unstable/ast`；
 //     不引入第二个 TS 版本，也不用正则代替 AST 做类型面统计。
 //   - `assertionCount` 只算 `test/**/*.test.ts` 里非 skip 的 assert 调用；
-//     仅统计报告，不设下限，也不读取 `test/assertion-ledger.json`（历史档案）。
+//     仅统计报告，不设下限。
 //   - dead export 以“导出名是否被任何文件 import”为准；包对外入口文件除外。
 //     这是保守口径：同名导出可能互相掩护，宁可少报也不误删。
 //
