@@ -21,7 +21,7 @@ src/sentinel/     哨兵与心跳（sentinel* / progress-watch）
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
 cordis.patch.yml  bundle、官方依赖插件、七个静态预设（含零工具哨兵）
-skills/           coordinator / planner / worker 角色技能、principles（索引与叶子原则）与 workflows（任务工作流）随包技能
+skills/           coordinator / planner / worker 角色技能、principles（仅 engineering-principles 原则索引与署名约定）随包技能；principle-* 叶子与工作流 playbook 直接使用 poteto
 packages/tool-failure-advice/  独立插件：子会话工具失败提醒（不随根包发布；测试 pnpm run test:tool-failure-advice）
 scripts/          门禁、版本口径、发布资产、真机探针
 test/             kernel / assistant / client / architecture / platform / release

@@ -162,13 +162,13 @@ test('验收者的只读技能面：挂载官方 skill-filesystem 与 tool-skill
   assert.equal(plugins.filter(row => pluginId(row) === 'skill-filesystem').length, 1, '验收者必须恰挂一条 skill-filesystem')
   assert.equal(plugins.filter(row => pluginId(row) === 'tool-skill').length, 1, '验收者必须恰挂一条 tool-skill')
   assert.equal(nameOf(pluginOf(plugins, 'tool-skill')), '@deepseek-ai/dsh-tool-skill')
-  assert.deepEqual(resolvedSkillDirs('orch-verifier-preset'), ['worker', 'principles', 'workflows'].map(dir => join(packageRoot, 'skills', dir)), '验收者技能根必须解析到随包 worker、principles 与 workflows')
+  assert.deepEqual(resolvedSkillDirs('orch-verifier-preset'), ['worker', 'principles'].map(dir => join(packageRoot, 'skills', dir)), '验收者技能根必须解析到随包 worker 与 principles')
   assert.match(readFileSync(new URL('../../skills/worker/karpathy-guidelines/SKILL.md', import.meta.url), 'utf8'), /^name:\s*karpathy-guidelines\s*$/m, '随包技能必须提供 persona 引用的真实技能 karpathy-guidelines')
   assert.equal(denyOf(plugins).includes('skill'), false, '窄 deny 不得遮挡 skill 工具')
 })
 
-test('协调者按需技能挂载 skills/coordinator、skills/planner、skills/principles 与 skills/workflows，orch-model-routing 声明 name/description/whenToUse', () => {
-  assert.deepEqual(resolvedSkillDirs('orch-coordinator-preset'), ['coordinator', 'planner', 'principles', 'workflows'].map(dir => join(packageRoot, 'skills', dir)))
+test('协调者按需技能挂载 skills/coordinator、skills/planner 与 skills/principles，orch-model-routing 声明 name/description/whenToUse', () => {
+  assert.deepEqual(resolvedSkillDirs('orch-coordinator-preset'), ['coordinator', 'planner', 'principles'].map(dir => join(packageRoot, 'skills', dir)))
   const skillFile = readFileSync(new URL('../../skills/coordinator/orch-model-routing/SKILL.md', import.meta.url), 'utf8')
   assert.match(skillFile, /^name:\s*orch-model-routing\s*$/m, 'orch-model-routing 技能必须声明 name'); assert.match(skillFile, /^description:\s*\S/m, 'orch-model-routing 技能必须声明 description'); assert.match(skillFile, /^whenToUse:\s*\S/m, 'orch-model-routing 技能必须声明 whenToUse')
 })

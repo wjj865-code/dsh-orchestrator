@@ -8,11 +8,11 @@ whenToUse: 被派为 orch-planner 做计划探索时；协调者要自查计划�
 
 目标：把「哪些文件要改」升级为「哪里是唯一写者、还有哪些入口没走它、哪条证据真的成立」。机制清楚了，计划才不会退化成局部补丁清单。
 
-任务工作流按需加载 workflows 组技能：`bug-fix`、`perf-issue`、`refactor`、`prototype`（协调者派发前另加载 `throughput-checkpoint`）；本技能只写规划协议，不重复流程步骤。
+任务工作流与原则直接加载 poteto 的 playbook/技能：`bug-fix`、`perf-issue`、`refactoring`、`prototype`、`create-verification-skill` 与 `principle-*` 叶子（协调者派发前按 poteto `feature` playbook 的 throughput checkpoint 做四项检查）；插件不再随包复制这些副本，本技能只写规划协议，不重复流程步骤。
 
 ## 机制分析五步
 
-1. **基线与契约**：列出不能变的外部行为（工具返回、错误码/文案、状态字段、事件名、测试断言）与当前基线（全量测试、构建/文档门禁）。先知道什么算「没坏」。
+1. **基线与契约**：列出不能变的外部行为（工具返回、错误码/文案、状态字段、事件名、测试断言）与当前基线（全量测试、构建/文档门禁）。先知道什么算「没坏」。读取证据先 glob/grep 定位，按 file:line 只读必要片段，不整读大文件、长日志或历史台账（poteto `principle-guard-the-context-window`）。
 2. **不变量表**：每行一条事实（状态、文件、连接、缓存、任务等），写唯一写者（`file:函数`，不接受「大概在某处」）、合法转移/释放、已知绕过点。
 3. **入口矩阵**：列出所有能改这条事实的入口——函数/API 调用、事件与消息回调、定时器/巡检、启动恢复/对账、界面或外部动作、重试/重派等。事件、定时器、启动恢复三类最常漏，小概率 bug 多半在这里。
 4. **接缝与统一方案**：接缝 = 入口没走唯一写者，或同一判据有两份实现。优先删/合并第二份判据，而不是再叠一层 guard；至少写一条「排除项＋理由」，避免计划只剩加护栏。计划先做减法，先处理与当前改动直接相关的死代码、重复判据和多余包装再写新结构；能用类型、结构、检查或测试消除的重复问题，不写进提示或 guard（**Subtract Before You Add / Encode Lessons in Structure**，定义见 engineering-principles）。
@@ -22,7 +22,7 @@ whenToUse: 被派为 orch-planner 做计划探索时；协调者要自查计划�
 
 - **Foundational Thinking / Model the Domain**：计划先写清核心数据形状、每个状态/事实的唯一 owner，以及每种任务唯一受支持的做法。
 - **Model the Domain**：非平凡设计给两种候选形态再选一，简单局部改动直接给一种；每种候选写清数据形状、状态归属、边界与取舍（定义见 engineering-principles）。
-- **Exhaust the Design Space**：没有先例且需要真实比较才能定的设计，按 `prototype` 工作流做 2–3 个可竞争原型后再选（定义见 `principle-exhaust-the-design-space`）。
+- **Exhaust the Design Space**：没有先例且需要真实比较才能定的设计，按 poteto `prototype` playbook 做 2–3 个可竞争原型后再选（定义见 `principle-exhaust-the-design-space`）。
 - **Attack the Premise / Fix Root Causes**：修复计划写清根因位置、前提与直接验证方式，并说明 guard 处理的状态是否合法。
 - **Type System Discipline / Boundary Discipline / Minimize Reader Load**：计划逐项写明不变量由哪个类型或结构承载、输入在哪条边界解析校验、哪些透传层可合并、哪个可变状态作用域可缩小（定义见 engineering-principles）。
 - **Make Operations Idempotent / Separate Before Serializing Shared State**：涉及状态变更、重试或并发写入的计划，写明幂等与残留处理方案、共享写目标的所有权拆分或单写者方案（定义见 engineering-principles）。
