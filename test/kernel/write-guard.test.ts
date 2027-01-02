@@ -152,6 +152,7 @@ test('写任务即时读取：任务完成或改派立即拒写且不执行，�
   team.control.tasks = [teamTask('e-2', ['docs'], 'in_progress', 'task-2')]
   const reassigned = await g.run(callOf('write', { path: 'docs/d.md' }, agent), () => { writeFileSync(join(repo, 'docs', 'd.md'), 'd'); return ok('d') })
   assert.deepEqual([reassigned.executed, reassigned.code, existsSync(join(repo, 'docs', 'd.md')), g.warnings], [false, 'ORCH_TASK_REQUIRED', false, []])
+  assert.deepEqual(team.control.tasks, [teamTask('e-2', ['docs'], 'in_progress', 'task-2')], '门禁只读投影，不改写官方任务板')
 })
 
 test('任务边界门禁矩阵：缺边界、非数字 task id、Team root 不匹配、旧任务不高于水位都在 pre-execute fail-closed 拒绝且不执行', async () => {

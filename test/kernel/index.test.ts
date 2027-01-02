@@ -301,6 +301,7 @@ test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受
   const before: OrchState = { ...defaultState(1), active: true, phase: 'execute', violations }
   writeStateAt(stateFileForRoot(f.repo), before)
   f.team.control.tasks = [teamTask('orch-executor-1', ['src']), teamTask('orch-verifier-1', ['docs']), teamTask('other', ['secret'])]
+  const teamBefore = JSON.stringify(f.team.control.tasks)
   const writes = [{ action: 'start' }, { action: 'phase', phase: 'verify' }, { action: 'complete' }, { action: 'cancel' }]
   for (const preset of ['orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier', 'orch-assistant', 'standard']) {
     for (const args of writes) assert.match(await call(tool, f.repo, args, preset), /仅 orch-coordinator 可执行/, `${preset} ${args.action}`)
@@ -310,6 +311,7 @@ test('orch_mode：非协调者的写动作与 cancel 被拒且状态不变；受
     const status = JSON.parse(await call(tool, f.repo, { action: 'status' }, preset)) as Record<string, unknown>
     assert.deepEqual(status, { active: true, phase: 'execute', preset, agentId: `${preset}-1`, violations: { total: 1, recent: violations } }, preset)
   }
+  assert.equal(JSON.stringify(f.team.control.tasks), teamBefore, 'start/status 与拒绝动作不改写官方任务板')
 })
 test('orch_mode：standard↔协调者身份随有效 preset 双向切换，拒绝时不改状态与违规历史且不改创建头', async () => {
   const scenarios = [
