@@ -8,7 +8,7 @@ whenToUse: 被派为 orch-planner 做计划探索时；协调者要自查计划�
 
 目标：把「哪些文件要改」升级为「哪里是唯一写者、还有哪些入口没走它、哪条证据真的成立」。机制清楚了，计划才不会退化成局部补丁清单。
 
-任务工作流与原则直接加载 poteto 的 playbook/技能：`bug-fix`、`perf-issue`、`refactoring`、`prototype`、`create-verification-skill` 与 `principle-*` 叶子（协调者派发前按 poteto `feature` playbook 的 throughput checkpoint 做四项检查）；插件不再随包复制这些副本，本技能只写规划协议，不重复流程步骤。
+任务工作流与原则直接读取 poteto：playbook 用 read 打开 pstack 包内 `poteto-mode/playbooks/<name>.md`（`bug-fix`、`perf-issue`、`refactoring`、`prototype`）；`principle-*` 叶子带 disable-model-invocation，用 read 打开 `skills/<name>/SKILL.md`（勿用 `skill`）；`create-verification-skill` 等普通技能可 `skill` 加载（协调者派发前按 poteto `feature` playbook 的 throughput checkpoint 做四项检查）；插件不再随包复制这些副本，本技能只写规划协议，不重复流程步骤。
 
 ## 机制分析五步
 
