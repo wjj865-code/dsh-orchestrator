@@ -12,8 +12,8 @@
 | `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
-| `pnpm run check:tests` | 测试卫生：`test.skip`/`test.only`/TODO 占位、白名单外读取 `src/`/`skills/`/`cordis.patch.yml` 源码文本 | exit 0 |
-| `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达 | exit 0 |
+| `pnpm run check:tests` | 测试卫生：`test.skip`/`test.only`/TODO 占位、白名单外读取 `src/`/`skills/`/`cordis.patch.yml` 源码文本（词法门禁：路径放在常量里、`t.skip`、行尾内联 TODO 不在检测范围） | exit 0 |
+| `pnpm run check:docs` | 文档总行数 ≤ 1,250、README 首屏四要素、内链可达、无被跟踪的阶段产物目录 | exit 0 |
 | `pnpm run check:docrefs` | 文档中反引号/链接里的 `.js` / `.mjs` 文件路径与仓库根目录开头的 `.ts` 路径仍存在（支持行号后缀；上游包路径、裸文件名与符号不检查） | exit 0 |
 | `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
 | `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |
@@ -53,7 +53,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 | `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、代码/类型棘轮；断言数只报告，不作下限 |
 | `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
 | `check:tests` | 测试被跳过或占位、白名单外读源码文本做实现锁 |
-| `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404 |
+| `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404、阶段产物目录（`docs/superpowers`、`docs/probes`、`reports`）回流 |
 | `check:docrefs` | 文档引用了已删除的 `.js` / `.mjs` 文件或仓库根目录开头的 `.ts` 路径（上游包路径与裸文件名除外；符号不在自动检查范围，靠人工/类型检查） |
 | `check:version` | README 与 CHANGELOG 落后于 `package.json` |
 
