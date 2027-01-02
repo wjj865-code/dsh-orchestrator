@@ -86,6 +86,22 @@ test('运行时：启动不补审；到期后调用独立零工具 preset 的精
   const second = f.store().targets[TARGET]!
   assert.deepEqual([second.fingerprints.length, second.lastNoticeAt.length, second.lastAuditedProgressSeq, second.lastAuditAt, second.failures], [1, 1, 6, INITIAL_NOW + 16 * MIN, 0])
 })
+test('运行时：同一静默周期完成一次停滞审视后不再重复调用模型，已观察进展与停滞判定一并落盘', async t => {
+  const f = await fixture(); t.after(() => f.stop())
+  await f.runtime.scan()
+  f.targetEvents.push(assistant(6, T0 + 12 * MIN, '继续排查并补充了测试', 2))
+  f.advance(16 * MIN)
+  await f.runtime.scan()
+  assert.equal(f.calls(), 2, '新增进展满 recheck 后复审视')
+  f.advance(5 * MIN)
+  await f.runtime.scan()
+  assert.equal(f.calls(), 3, '静默满 stall 后做一次停滞审视')
+  f.advance(MIN)
+  await f.runtime.scan()
+  assert.equal(f.calls(), 3, '同一静默周期无新进展，不再重复调用模型')
+  const stalled = f.store().targets[TARGET]!
+  assert.deepEqual([stalled.lastProgressSeq, stalled.lastAuditedProgressSeq, stalled.lastProgressAt, stalled.stallAudited], [6, 6, T0 + 12 * MIN, true], '已观察进展、静默起点与停滞判定一致落盘')
+})
 test('运行时：解析失败/非 completed/坏引用不消耗进展门槛并按 15→30→60 分钟退避，退避后重试成功清零失败状态', async t => {
   const f = await fixture(); t.after(() => f.stop())
   const responses: Array<[Result, number, string]> = [

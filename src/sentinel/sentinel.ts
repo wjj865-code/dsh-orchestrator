@@ -436,7 +436,7 @@ export function createSentinel(ctx: Context, options: SentinelOptions = {}): Sen
       const existing = store.targets[targetId]
       const wasExisting = existing !== undefined && existing.bindingId === binding.bindingId && existing.goalRevision === goalRevision
       const target = reconcileTarget(existing, binding, goalRevision, startedAt)
-      if (!wasExisting) { store.targets[targetId] = target; dirty = true }
+      store.targets[targetId] = target; if (!wasExisting) dirty = true
 
       const targetEvents = await readSessionEvents(ctx, targetId)
       if (cur.cancelled || stopped || !enabled()) return
