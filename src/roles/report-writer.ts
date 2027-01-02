@@ -4,10 +4,10 @@ import { closeSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, stat
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { Context, HostTool, HostToolOutput } from './context.ts'
-import { workingDirectoryOf } from './context.ts'
-import { cwdOf, presetOf } from './guards.ts'
-import { findRepoRoot } from './state.ts'
+import type { Context, HostTool, HostToolOutput } from '../host/context.ts'
+import { workingDirectoryOf } from '../host/context.ts'
+import { cwdOf, presetOf } from '../guard/guards.ts'
+import { findRepoRoot } from '../guard/state.ts'
 
 export const REPORT_WRITER_TOOL = 'orch_write_report'
 export const MAX_REPORT_BYTES = 256 * 1024

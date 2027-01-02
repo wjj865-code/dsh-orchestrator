@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { apply as pluginApply, inject as pluginInject, kernelConfigSchema, name as pluginName } from '../src/index.ts'
 import { apply as presetApply, inject as presetInject, name as presetName } from '../preset-tools.ts'
-import { apply as sentinelApply, Config as sentinelConfig, inject as sentinelInject, name as sentinelName } from '../src/sentinel-plugin.ts'
+import { apply as sentinelApply, Config as sentinelConfig, inject as sentinelInject, name as sentinelName } from '../src/sentinel/sentinel-plugin.ts'
 import { ROOT, isMainModule } from './lib.ts'
 
 const BASELINE_PATH = join(ROOT, 'test/architecture/contract-baseline.json')

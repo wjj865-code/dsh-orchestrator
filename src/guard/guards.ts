@@ -7,9 +7,9 @@ import { appendFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from
 import { dirname, join, resolve } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PostToolDecision, ToolDispatchExecution, ToolErrorInfo, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { effectivePresetOf } from './agents.ts'
-import type { Context } from './context.ts'
-import { workingDirectoryOf } from './context.ts'
+import { effectivePresetOf } from '../host/agents.ts'
+import type { Context } from '../host/context.ts'
+import { workingDirectoryOf } from '../host/context.ts'
 import { ensureGlobalIgnore } from './gitignore.ts'
 import {
   evidenceFileForRoot, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildSentinelPacket, goalRevisionOf, humanSourceEvents, parseSentinelOutput, renderSentinelNotice,
-} from '../../src/sentinel-protocol.ts'
+} from '../../src/sentinel/sentinel-protocol.ts'
 
 const user = (seq: number, text: string, kind = 'user', extra: Record<string, unknown> = {}) => ({
   seq, time: 1000 + seq, type: 'user/message',

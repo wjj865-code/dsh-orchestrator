@@ -6,7 +6,8 @@
 
 - M1 轻量 worktree 隔离与 `workspace_active_branches` 通用工具于 2026-12-16 随 1.9.0 完成，见 [CHANGELOG](../CHANGELOG.md)。
 - M2 智能编排设置「预设模型」于 2027-01-01 随 3.2.0 完成，3.2.1、3.3.0、3.4.0 同日修订，见 [CHANGELOG](../CHANGELOG.md)。
-- 复用与补投消息于 2026-12-31 随 3.1.0 交付，补投信封实现在 `src/assistant.ts`，见 [CHANGELOG](../CHANGELOG.md)。
+- M4 按领域整理工程目录结构于 2027-01-02 完成（仅目录/导入/路径与文档同步，运行时行为与对外契约不变），见 [ARCHITECTURE](ARCHITECTURE.md#内核模块) 与 [CONTRIBUTING](CONTRIBUTING.md#仓库结构)。
+- 复用与补投消息于 2026-12-31 随 3.1.0 交付，补投信封实现在 `src/roles/assistant.ts`，见 [CHANGELOG](../CHANGELOG.md)。
 - 子会话工具失败提醒 `packages/tool-failure-advice` 作为独立私有包于 2027-01-01 随 4.0.0 交付，见 [CHANGELOG](../CHANGELOG.md)。
 
 > 相关：[开发标准](DEVELOPMENT-STANDARDS.md)（取舍与验收）· [DSH 内置机制与 Hook](DSH-BUILTINS.md)（官方契约）· [架构](ARCHITECTURE.md) · [工具](TOOLS.md) · [已知限制](LIMITATIONS.md)
@@ -18,7 +19,7 @@
 | 1 | M1（1.9.0） | 轻量 worktree 隔离 + `workspace_active_branches` 通用工具 | ✅ 已完成（2026-12-16） | 标准 §2.3；通用工具 + 删除派发期 worktree 逻辑均已落地 |
 | 2 | M2（1.10.x） | 智能编排设置「预设模型」：按内置预设配置首选模型/思考强度 | ✅ 已完成（3.2.0；3.2.1 修复设置页字段重叠；3.3.0 增加提示层难度自选；3.4.0 统一显示名与原生分组选择器） | 五个预设静态配置生效（协调者提示非强制 + 哨兵直传），assistant/coordinator 跟随默认；3.3.0 加入协调者提示层按难度自选规程（静态优先、插件不强制/不自动回退）；3.4.0 使用宿主分组/模型/思考强度名称与原生分组 select/optgroup + 手填回退，raw id 不变；插件硬选型与性能学习仍后续，#77 仅部分覆盖 |
 | 3 | M3（1.11.x） | 会话「任务关系图」tab | 📋 已排期 | 基于 `conversation.view` slot 与当前会话 `agentTeam` 投影；展示逻辑参考旧任务组关系图 |
-| 4 | M4（待定） | 按领域整理工程目录结构 | 📋 已排期 | 无前置，不依赖 M2/M3；仅调整目录/导入与同步文档，不改运行时行为 |
+| 4 | M4（待定） | 按领域整理工程目录结构 | ✅ 已完成（2027-01-02） | 无前置；`src/` 按 host/roles/guard/prompt/sentinel 五域分层，`src/index.ts` 保留为包入口；仅目录/导入/路径与文档同步，运行时行为与对外契约不变 |
 | 5 | M5（待定） | 重启恢复：主助理自动收到「继续未完成的任务」提示 | 📋 已排期 | 独立于 M2–M4；默认开启，仅对确有未完成待核对派发的主助理受控唤醒，可在设置关闭；官方恢复闸门与宿主能力待真机验证 |
 
 > 版本号只是顺序建议（minor）；每项完成并过验收后再发版，CHANGELOG 记录旧/新行为与兼容影响。粗估为开发波次参考，不是承诺。
@@ -32,12 +33,6 @@
 - **展示（移植旧图）**：旧 `client/src/workbench/graph.tsx` 与 `logic.ts` 的 `dependencyGraph` / `impactOf` / `edgeShape`（git `5278744^`；旧测试 `test/client/client-workbench.test.ts:217-285`）可移植：把 `dependsOn` 映射为 `blockedBy`、节点字段换 TeamTaskView，保留竖向分层 DAG（前置在上、下游在下）、DFS 最长路径分层、层内重心排序+换行、父卡居中、干道最长链、4 色分支（宿主状态 token）、直连 S 曲线（官方保证闭合 DAG，右侧通道/环红虚线只留防御）、hover/键盘 focus 高亮上下游闭包、只读详情（subject/description/状态/ready/owner/blockedBy 跳转/writeScopes/writeScopeWarnings/revision；可选「打开负责会话」走 `ctx.uiWorkspace.openSession`）。节点状态：待认领（pending+ready+无 owner）/等前置（pending+!ready）/进行中/已完成 + 写域警告角标；摘要条显示总数/各状态计数/警告数。**不重建**旧图的优先级、分组/归档、交付/验收/产物、失败态、耗时/时间戳——官方 `agentTeam` 没有这些数据；要就需宿主/官方扩展，另立前置。
 - **空态/降级**：能力缺失（中性空态，不报错）；`enabled=false` 无任务（提示开启 Agent Teams）；`enabled=false` 有历史任务（只读显示 +「编队已关闭」提示，产品取舍）；`enabled=true` 无任务；仅子代理无任务（委派树）；`failure` 非空（warning banner + 保留最后有效任务）；根投影 loading / migration-required / error（对应文案/重试/打开主会话，不显示假空态）。
 - **验收**：`pnpm run build:client` + 真机出现 tab / 顺序 / 切换 / More 折叠；空白会话隐藏；子会话上溯根；真实流程（协调者 `team_task_*` 建/认领/完成后图实时变化）；空态矩阵、owner/warnings、删除任务无悬挂边、256 任务性能、浅深色/窄窗无横向滚动、无轮询与写请求、卸载后无残留。风险：`conversation.view` 非永久稳定 API，DSH 升级需真机回归；与 dsh-context「编队」Fleet 有重叠——本图聚焦任务依赖 DAG/就绪与阻塞/负责人，不重复消息时间线与事件检查；实现与发布前按[兼容性说明](compat.md)核对目标宿主。粗估 2–3 个开发波次。
-## M4 · 按领域整理工程目录结构
-目标：按工程最佳实践为 `src/` 做轻量、按领域/分层的目录划分，让每项职责有清晰归属和模块边界，降低定位、评审、测试与并行修改成本；独立于 M2/M3，可单独排期验收。
-- **现状问题**：`src/` 仍是 27 个文件的扁平布局（`git ls-files src`）——`index.ts`、`assistant.ts`、`guards.ts`、`sentinel.ts` 等全部平铺在同一层；入口接线、会话派发、执行后守卫、状态与 gitignore、提示词/看门狗、哨兵/心跳、报告写盘等职责混在同一命名空间，文件多、职责混杂，维护者只能通读全文辨认模块边界与依赖方向，增加维护、评审和并行修改成本。
-- **建议划分（按当前职责举例，目录名待实现时定）**：入口与宿主适配（`index`、`context`、`cabin`）；角色交互与报告（`assistant`、`communication`、`agents`、`report-write`）；守卫、状态与仓储（`guards`、`state`、`gitignore`、`worktree`）；提示与提醒（`prompt`、`watchdog`）；哨兵与心跳（`sentinel*`、`progress-watch`）。按职责与依赖方向分层，不为每个文件建目录，不引入新框架或抽象层。
-- **范围与原则**：只移动/归组文件并同步内部相对导入、构建入口与测试引用，保持包入口、预设/工具注册名与调用方式兼容既有导入与构建；保持轻量，不新增运行时状态、服务、持久化或配置，继续复用官方 worktree、Team、技能与工具注册等机制；不改变运行时行为，不做无关重构（不同时改逻辑、重命名导出或替换依赖）；全量测试与门禁保持通过。
-- **验收（逐项勾验，不依赖 M2/M3）**：□ `src/` 目录按领域分层，树形结构与命名规则清晰，新增文件能按规则归类；□ 每个模块职责明确、依赖方向可读，无职责混杂的杂物目录；□ 迁移仅含目录、导入/路径及必要文档变更，运行时行为、包入口与对外契约不变；□ 迁移后全量 `pnpm test`（含 typecheck、构建、check:metrics/boundaries/contracts/docs/docrefs）通过；□ `ARCHITECTURE.md` 的内核模块/路径表等涉及目录结构的文档已同步，`check:docs`/`check:docrefs` 绿。
 ## M5 · 重启恢复：主助理自动收到「继续未完成的任务」提示
 目标：DSH 重启后，仍有未结清派发的 `orch-assistant` 主会话无需用户先打开会话，自动收到一条含「继续未完成的任务」的系统提示并自行核对续办；只负责唤醒，不代替模型判断，也不保证其一定行动。
 - **现状与触发（选 B）**：官方会话续跑只恢复上一 Host 中仍在运行的普通会话回合（默认关闭、排除子代理），无法唤醒正常 idle 等回报的主助理。本项不依赖真实 `resume` 事件或用户先打开会话，而由插件在宿主启动后经受控冷恢复主动投递（B）；仅指向当前确为普通根会话且有效 preset 为 `orch-assistant` 的既有会话，普通会话、子/协调会话及其他角色零投递。

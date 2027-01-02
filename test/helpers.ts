@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '../src/context.ts'
+import type { Context } from '../src/host/context.ts'
 
 /** 建一个隔离临时目录并返回路径。 */
 export function tempDir(prefix: string): string {

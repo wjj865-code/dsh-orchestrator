@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply, cabinPath, inject, name } from '../../src/cabin.ts'
+import { apply, cabinPath, inject, name } from '../../src/host/cabin.ts'
 import { asContext } from '../helpers.ts'
 
 const tempRoot = (): string => mkdtempSync(join(tmpdir(), 'dsh-cabin-'))

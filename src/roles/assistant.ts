@@ -3,15 +3,15 @@
 import { randomUUID } from 'node:crypto'
 import { TextDecoder } from 'node:util'
 import { z } from 'zod'
-import { livePresetOf } from './agents.ts'
+import { livePresetOf } from '../host/agents.ts'
 import {
   brandId, workspaceDirectoryOf,
   type Context, type HostToolOutput, type HostWorkspace, type SessionId, type SessionRequestId,
-} from './context.ts'
-import type { GuardExecution } from './guards.ts'
+} from '../host/context.ts'
+import type { GuardExecution } from '../guard/guards.ts'
 import { renderReportInstruction } from './communication.ts'
 import { admitDispatch } from './dispatch-limit.ts'
-import { recordDispatchBinding } from './dispatch-ledger.ts'
+import { recordDispatchBinding } from '../guard/dispatch-ledger.ts'
 import { ensureQuestionForwarder } from './question-forward.ts'
 
 export const name = 'dsh-orchestrator-assistant'

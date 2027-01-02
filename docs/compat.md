@@ -36,8 +36,8 @@
 | `subagent/end` 载荷 | 带 `agent` / `session` | 只带 `runId` / `parentSessionId` / `id` | 看门狗以 `id` 销档；`parentSessionId` 只在 `subagent/start` 用来反查父 agent 建档；不写状态、不参与门禁 |
 | 宿主自带 worktree 行 | forge bundle 会插入 | 同左 | `disabled: !!js` 用 `ctx.loader.entries()` 在组合期去重 |
 | PTC / 工具根注册表 | 旧 `setExecutor` 机制，无 native 根插件 | `setRoot` 按 scope 取最近的 native / PTC 根；`0.4.0-rc.1` 的 native `allow` 也过滤 agent-own 工具 | 受限预设条件挂 native 根以遮住原生 `run_code`，执行者继承宿主根。哨兵的 native `allow: []` 隐藏包括私有 CUA 在内的全部工具；无此能力的旧宿主仍由 `sentinel-surface` 遮继承工具。执行限制见[已知限制](LIMITATIONS.md#后检不是沙箱) |
-| 工作区主目录 | `Workspace.path` | 旧版 `Workspace.path`；`0.4.0-rc.1` 用 `Workspace.defaultEnvironmentId` 指向默认环境 | `src/context.ts` 用 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)`，旧宿主回退 `path`；对外工具名及字段不变 |
-| 类型声明面 | 0.2.x 的 `tools.view` | typecheck 的 DSH devDependencies 钉 `0.4.0-rc.1` | `src/context.ts` 本地补合并 `tools.view`；可选能力仍按运行时形状读取 |
+| 工作区主目录 | `Workspace.path` | 旧版 `Workspace.path`；`0.4.0-rc.1` 用 `Workspace.defaultEnvironmentId` 指向默认环境 | `src/host/context.ts` 用 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)`，旧宿主回退 `path`；对外工具名及字段不变 |
+| 类型声明面 | 0.2.x 的 `tools.view` | typecheck 的 DSH devDependencies 钉 `0.4.0-rc.1` | `src/host/context.ts` 本地补合并 `tools.view`；可选能力仍按运行时形状读取 |
 
 ## 3. 冒烟
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import {
   defaultState, findRepoRoot, findStateRoot, isLinkedWorktreeRoot, readStateAt, stateFileForRoot, updateStateAt,
   writeStateAt,
-} from '../../src/state.ts'
+} from '../../src/guard/state.ts'
 import { tempDir } from '../helpers.ts'
 
 const makeRepo = (): string => {

@@ -5,9 +5,9 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { orchestratorStateDir } from './dispatch-ledger.ts'
+import { orchestratorStateDir } from '../guard/dispatch-ledger.ts'
 
-export { latestBindingsByTarget, readSentinelBindings, readSessionEvents, sentinelBindingsPath, type SentinelBinding } from './dispatch-ledger.ts'
+export { latestBindingsByTarget, readSentinelBindings, readSessionEvents, sentinelBindingsPath, type SentinelBinding } from '../guard/dispatch-ledger.ts'
 
 export const SENTINEL_STATE_FILE = 'sentinel-state.json'
 

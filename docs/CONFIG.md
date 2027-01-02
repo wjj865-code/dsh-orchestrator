@@ -25,7 +25,7 @@
 | `maxActiveTaskSessions` | `4` | 派发并发上限（正整数）：`assistant_create_coordinator` 新建或唤醒空闲/冷复用前，宿主内除当前主会话外所有 `status='running'` 的顶层普通会话（含手动打开的与 `side`/`rewind`，不含 `origin='subagent'`）加上本插件启动窗口内的暂占名额达上限即拒绝；只拒绝新增，不排队、不取消已有任务，向已运行会话续派不受限；每次派发热读，非法整份配置回落默认 |
 | `presetModels` | `{}` | 按预设指定首选路由：键为七个宿主预设全名 `orch-assistant` / `orch-coordinator` / `orch-explorer` / `orch-planner` / `orch-executor` / `orch-verifier` / `orch-sentinel`，值为 `{ provider?, model?, reasoningEffort? }`（字符串去首尾空白，空串/缺省=继承）。只有 `provider` 与 `model` 同时非空才产生路由，`reasoningEffort` 为空表示模型默认；字段类型错误的条目、未知键与旧短名键被忽略，`presetModels` 非对象按 `{}` 处理、不触发整份配置回落或告警。只有五个预设可生效，见[预设模型](#预设模型) |
 
-字段规格按插件行各有一个消费面：根 `src/index.ts` 的 `Config`/`kernelConfigSchema` 含 `protectDefaultBranch`、看门狗 3 键、`maxActiveTaskSessions` 与 `presetModels`（`Config` 6 键全 volatile；`kernelConfigSchema` 对 `presetModels` 单独宽松归一化，坏条目只降级为继承，不触发整份配置回落）；独立哨兵插件 `src/sentinel-plugin.ts` 的 `Config`（schemastery，13 键全部 volatile）/`sentinelConfigSchema`（zod，由既有默认值生成）含哨兵 9 键与心跳 4 键，由自己的 `apply` 解析并驱动运行时。默认值仍从 `DEFAULT_WATCHDOG_*`、`SENTINEL_DEFAULTS`、`PROGRESS_HEARTBEAT_DEFAULTS` 与 `DEFAULT_MAX_ACTIVE_TASK_SESSIONS` 派生。退避与冷却序列、提醒次数上限、置信度阈值等内部固定常量不是配置键。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。哨兵/心跳配置经热更新生效；关闭 `sentinel` 会取消在飞审视，关闭 `progressHeartbeat` 立即停止新增心跳催办；并行上限每次派发经根 getter 热读，调高或恢复默认后下一次派发即可用，调低只阻止新增/唤醒，不取消或抢占已有 running。
+字段规格按插件行各有一个消费面：根 `src/index.ts` 的 `Config`/`kernelConfigSchema` 含 `protectDefaultBranch`、看门狗 3 键、`maxActiveTaskSessions` 与 `presetModels`（`Config` 6 键全 volatile；`kernelConfigSchema` 对 `presetModels` 单独宽松归一化，坏条目只降级为继承，不触发整份配置回落）；独立哨兵插件 `src/sentinel/sentinel-plugin.ts` 的 `Config`（schemastery，13 键全部 volatile）/`sentinelConfigSchema`（zod，由既有默认值生成）含哨兵 9 键与心跳 4 键，由自己的 `apply` 解析并驱动运行时。默认值仍从 `DEFAULT_WATCHDOG_*`、`SENTINEL_DEFAULTS`、`PROGRESS_HEARTBEAT_DEFAULTS` 与 `DEFAULT_MAX_ACTIVE_TASK_SESSIONS` 派生。退避与冷却序列、提醒次数上限、置信度阈值等内部固定常量不是配置键。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。哨兵/心跳配置经热更新生效；关闭 `sentinel` 会取消在飞审视，关闭 `progressHeartbeat` 立即停止新增心跳催办；并行上限每次派发经根 getter 热读，调高或恢复默认后下一次派发即可用，调低只阻止新增/唤醒，不取消或抢占已有 running。
 
 ## 预设模型
 - **入口与七预设**：DSH 设置页「智能编排 → 预设模型」逐行列出主会话助手 `orch-assistant`、协调者 `orch-coordinator`、探索者 `orch-explorer`、规划者 `orch-planner`、执行者 `orch-executor`、验收者 `orch-verifier`、哨兵 `orch-sentinel`。探索者/规划者/执行者/验收者/哨兵五行各有「提供商 / 模型 / 思考强度」原生选择器（目录可用时显示宿主名称，`deepseek-account` 显示「DeepSeek 账号」，缺名/旧 id/自定义值回退原始 id；保留「手动填写…」输入回退），留空或点「跟随默认」即继承（页面另有「全部跟随默认」）；主会话助手与协调者两行锁定只读「跟随默认（宿主暂不支持按预设指定）」。配置存于根 `id: orchestrator` 行的 `presetModels`（不是 `orch-sentinel-runtime` 行）。
@@ -63,14 +63,14 @@
 | `<当前检出根>/.dsh-orch/state.json` | `version` / `active` / `phase` / `evidence` / `violations` / `taskBoundary` / `lastWriteAt` / `updatedAt`；`taskBoundary` 可选，形如 `{ teamRoot, watermark }`；不再含写域。旧文件里的 `writeScopes` 读取时忽略、下次写入丢弃；`requireWorktreeOnParallel` 与 `lastSubagentEndAt` 仅为读取兼容保留，不更新/返回/参与判定 |
 | `<当前检出根>/.dsh-orch/evidence.jsonl` | `verify` 与 `stale` 审计事件 |
 | `<当前检出根>/.dsh-orch/violations.jsonl` | 违规审计追加记录：`{ time, agent, reason, paths }` |
-| `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本（派发侧中性模块 `src/dispatch-ledger.ts` 所有，助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账；独立哨兵插件只读，文件名与格式沿用旧版） |
+| `$DSH_HOME/state/orchestrator/sentinel-bindings.jsonl` | 派发关联账本（派发侧中性模块 `src/guard/dispatch-ledger.ts` 所有，助理新建/复用并投递成功后追加来源/目标会话、派发时间与目标日志水位；失败投递不入账；独立哨兵插件只读，文件名与格式沿用旧版） |
 | `$DSH_HOME/state/orchestrator/sentinel-state.json` | 独立哨兵插件私有运行态：审视限频/退避/最近错误/类别窗口/指纹与每目标可选 `heartbeat` 锚点（原子写，损坏回默认；旧版本无 `heartbeat` 或含已删诊断字段仍可读，旧诊断键下次写入自然丢弃；路径与版本不变） |
 
 - 状态根是当前检出根：主仓与每个 linked worktree 各一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态。`orch_mode` 写动作（start/phase/complete）只允许在 linked worktree 根执行，`scope` 已删除；`status` 任意目录只读可用，`cancel` 任意目录可用作旧主仓 active 清理出口。
 - 原子写（`.tmp` + rename）；损坏文件改名为 `state.json.corrupt-<时间戳>` 后回落默认值。
 - 全局 git ignore 由插件在任何角色 enter/create 与 W 内 orch_mode 写动作前幂等补齐 `.agents/` 与 `.dsh-orch/`（优先 `core.excludesfile` 最后非空值、相对路径按目标检出根解析，否则 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则、保留原格式、不改 git 配置键、不改仓库 `.gitignore`，同进程单飞；失败则拒绝进入/start 且不写状态，不静默退回本地 ignore）。`.dsh-orch` 下的路径由写后快照无条件豁免；`status`/`cancel`/`read`/`glob`/`grep` 不 ensure。
 - `violations` 上限 50 条，超过丢最旧；`start` / `complete` / `cancel` 都保留历史。写域不在状态文件；写任务门禁只读官方公开 `agentTeam` 投影中 `ownerId===调用者 id && status==='in_progress'` 且数字 task id 高于当前检出根 `taskBoundary.watermark`、边界 Team 根一致的本人任务，空/畸形 `write_scopes` 也合格，不要求 `state.active` 或 Team enabled，不按路径拦截。投影不可用/缺失/failure/tasks 非数组、无本人 `in_progress` 任务、任务 id ≤ 水位或边界缺失/Team 根不一致时 executor 的非豁免写工具在 `tools/pre-execute` 被拒（`ORCH_TASK_REQUIRED`）；缺边界/旧任务/Team 根不一致由当前执行者所属 Team 的协调者用自身当前 Team root 调 orch_mode start/cancel 重建边界（旧边界 Team 重建无效；目标被他 Team active 占用先结束占用 Team），已在 linked worktree 内连续直接做先 cancel。`complete`/`release`/owner 变更/删除后下一次调用即拒写，工具体不执行。重启读取当前 state 的任务边界；`start` 另要求投影可用、enabled=true 且无遗留 in_progress。
-- 旧版 SQLite/台账/日志数据不被读取或删除；同目录下本版只使用 `workspace/`（指挥舱，`src/cabin.ts`）、`logs/`（`preset-tools` 审计）与 `sentinel-bindings.jsonl`/`sentinel-state.json`（哨兵/心跳）。
+- 旧版 SQLite/台账/日志数据不被读取或删除；同目录下本版只使用 `workspace/`（指挥舱，`src/host/cabin.ts`）、`logs/`（`preset-tools` 审计）与 `sentinel-bindings.jsonl`/`sentinel-state.json`（哨兵/心跳）。
 
 ## 已删除的配置
 

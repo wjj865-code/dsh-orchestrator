@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PostToolDecision, ToolDispatchExecution, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { createWriteGuard } from '../../src/guards.ts'
-import { defaultState, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
+import { createWriteGuard } from '../../src/guard/guards.ts'
+import { defaultState, readStateAt, stateFileForRoot, writeStateAt } from '../../src/guard/state.ts'
 import { asContext, tempDir, withIsolatedGitEnv } from '../helpers.ts'
 
 const ok = (text = 'ok'): ToolExecutionResult => ({ isError: false, value: {}, content: [{ type: 'text', text }] })

@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import * as sentinelSurface from '../../src/sentinel-surface.ts'
-import { MANAGED_PRESETS } from '../../src/guards.ts'
+import * as sentinelSurface from '../../src/sentinel/sentinel-surface.ts'
+import { MANAGED_PRESETS } from '../../src/guard/guards.ts'
 
 interface ScopeHandle {
   ctx: Context

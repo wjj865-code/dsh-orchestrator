@@ -3,11 +3,11 @@
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { agentById, effectivePresetOf } from './agents.ts'
-import type { Context } from './context.ts'
-import { workingDirectoryOf } from './context.ts'
-import { COORDINATOR_PRESET, cwdOf, type GuardAgent } from './guards.ts'
-import type { PresetModelRoute } from './preset-models.ts'
+import { agentById, effectivePresetOf } from '../host/agents.ts'
+import type { Context } from '../host/context.ts'
+import { workingDirectoryOf } from '../host/context.ts'
+import { COORDINATOR_PRESET, cwdOf, type GuardAgent } from '../guard/guards.ts'
+import type { PresetModelRoute } from '../prompt/preset-models.ts'
 import {
   evaluateProgressHeartbeat, extractProgressSignals, heartbeatNoticeCommitted, renderHeartbeatNotice,
   type HeartbeatReminder, type ProgressSignals,
@@ -21,7 +21,7 @@ import {
   defaultHeartbeatState, latestBindingsByTarget, readSentinelBindings, readSentinelStore, readSessionEvents, sentinelBindingsPath, sentinelStorePath, writeSentinelStore,
   type SentinelBinding, type SentinelHeartbeatState, type SentinelStore, type SentinelTargetState,
 } from './sentinel-state.ts'
-import { findStateRoot, peekStateAt, stateFileForRoot } from './state.ts'
+import { findStateRoot, peekStateAt, stateFileForRoot } from '../guard/state.ts'
 
 export const DEFAULT_SENTINEL_AUDIT_TIMEOUT_MS = 5 * 60_000
 const MAX_TARGETS = 64

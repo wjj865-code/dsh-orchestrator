@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import {
   appendSentinelBinding, dispatchWatermarkFromEvents, latestBindingsByTarget, readSentinelBindings, sentinelBindingsPath,
-} from '../../src/dispatch-ledger.ts'
-import { readSentinelStore, sentinelStorePath, writeSentinelStore } from '../../src/sentinel-state.ts'
-import { defaultState, peekStateAt, readStateAt, stateFileForRoot, writeStateAt } from '../../src/state.ts'
+} from '../../src/guard/dispatch-ledger.ts'
+import { readSentinelStore, sentinelStorePath, writeSentinelStore } from '../../src/sentinel/sentinel-state.ts'
+import { defaultState, peekStateAt, readStateAt, stateFileForRoot, writeStateAt } from '../../src/guard/state.ts'
 import { tempDir } from '../helpers.ts'
 
 test('账本：追加式 JSONL、半行与坏行容错、新记录不粘在半行上；按目标取最后派发', () => {

@@ -21,7 +21,7 @@ import {
 } from '../../client/src/settings-panel/preset-models.ts'
 import type { CatalogState, PresetModelDraft, PresetModelId } from '../../client/src/settings-panel/preset-models.ts'
 
-// 键名必须与运行端 src/preset-models.ts 的 PRESET_MODEL_IDS / 宿主 agentPreset 全名一致，否则 UI 保存的配置不会生效。
+// 键名必须与运行端 src/prompt/preset-models.ts 的 PRESET_MODEL_IDS / 宿主 agentPreset 全名一致，否则 UI 保存的配置不会生效。
 const ASSISTANT = 'orch-assistant'
 const COORDINATOR = 'orch-coordinator'
 const EXPLORER = 'orch-explorer'

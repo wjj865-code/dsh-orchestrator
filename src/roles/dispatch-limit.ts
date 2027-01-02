@@ -1,6 +1,6 @@
 // 派发并发准入：只读宿主官方 agents 运行态，仅为本插件已准入、宿主尚未反映为 running 的启动窗口保留瞬时名额。
-import type { Context } from './context.ts'
-import { agentsOf } from './context.ts'
+import type { Context } from '../host/context.ts'
+import { agentsOf } from '../host/context.ts'
 
 export const DEFAULT_MAX_ACTIVE_TASK_SESSIONS = 4
 

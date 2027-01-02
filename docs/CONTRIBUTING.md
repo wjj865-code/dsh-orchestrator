@@ -12,7 +12,12 @@
 ## 仓库结构
 
 ```text
-src/              27 个文件（git ls-files src）；入口 src/index.ts，模块职责见 docs/ARCHITECTURE.md 的内核模块表
+src/index.ts      根入口（package main 固定 lib/src/index.js）；模块职责见 docs/ARCHITECTURE.md 的内核模块表
+src/host/         宿主适配（context / agents / cabin / volatile-config）
+src/roles/        角色交互与报告（assistant / communication / question-forward / dispatch-limit / report-write / report-writer）
+src/guard/        守卫、状态与仓储（guards / state / team / gitignore / worktree / dispatch-ledger）
+src/prompt/       提示与提醒（prompt / preset-models / watchdog）
+src/sentinel/     哨兵与心跳（sentinel* / progress-watch）
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
 cordis.patch.yml  bundle、官方依赖插件、七个静态预设（含零工具哨兵）

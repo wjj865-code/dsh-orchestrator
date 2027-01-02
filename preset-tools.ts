@@ -37,7 +37,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from './src/context.ts'
+import type { Context } from './src/host/context.ts'
 
 export const name = 'dsh-orchestrator-preset-tools'
 export const inject: string[] = ['tools']
