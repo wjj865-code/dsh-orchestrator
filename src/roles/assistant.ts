@@ -93,7 +93,7 @@ const createParameters: Record<string, unknown> = {
     task: { type: 'string', description: '交给目标会话的任务描述；下发用〈任务单〉模板：目标写可观测结果，范围写任务范围或交付物（只读写只读；write_scopes 仅 advisory），验收写通过标准与必跑命令/输出摘要（直接做档必写验收命令），边界写隔离要求、禁止事项、依赖与已知风险；可指定其他回报模板（id 或中文名），未指定时工具按目标 preset 动态追加。上下文按 Guard the Context Window 原则（principle-guard-the-context-window）：只给 file:line 或相对路径指针与命令，不粘贴大段源码、日志或历史台账；要求对方先定位再切片读取、只回结论摘要与关键输出。正文尽量≤200字，超长细节由有写权限的角色落当前 W 下 .dsh-orch/reports/ 并引用相对路径' },
     workspace_id: { type: 'string', description: '从 assistant_list_workspaces 结果里选中的工作区 id；新建会话必填。先列工作区按标题/路径判断，判断不了就用 ask_user_question 问用户，不猜' },
     title: { type: 'string', description: '会话标题（可选）' },
-    reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；复用沿用当前权限，永不新增隔离块，尾部按目标 live 当前有效 preset 动态追加回报模板，查不到或未知回退〈通用回报〉，任务显式指定以任务为准。新建 coordinator/executor 首投失败时可把失败文案给出的整行补投标记逐字放在 task 第一行并传同一 reuse_session_id 显式补投；普通复用不要带此标记' },
+    reuse_session_id: { type: 'string', description: '已有会话 id；延续同一目标时传入，不再新建。与 agent_preset、isolation 互斥；普通复用沿用当前权限、不注入隔离块，尾部按目标 live 当前有效 preset 动态追加回报模板（查不到或未知回退〈通用回报〉），任务显式指定以任务为准。新建 coordinator/executor 首投失败后，可把失败文案给出的整行补投标记逐字放在 task 第一行、换行接原任务正文并传同一 reuse_session_id 显式补投：工具按原创建角色还原同源隔离块与回报模板（仍不能传 isolation/agent_preset；标记畸形或缺正文报参数错误）；普通复用不要带此标记' },
     agent_preset: {
       type: 'string',
       description: '目标会话 preset（可选）：默认 orch-coordinator。按协调者常驻四档表只做派发投影：纯只读查证传 orch-explorer；直接做档传 orch-executor 并优先传 isolation（执行者自行进入 worktree、自建/claim 本人 in_progress 官方任务后施工自测，不调用 orch_mode start/complete；未传 isolation 时按 workspace_active_branches 兜底；写任务门禁、主分支/写后守卫与验证仍生效）；其余写任务（先确认/先计划）省略本参数交协调者。与 reuse_session_id 互斥；仅 orch-coordinator 或 orch-executor 可配 isolation，其他 preset 或复用传 isolation 报参数错误',
@@ -460,7 +460,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register({
     name: 'assistant_create_coordinator',
-    description: '创建会话并投递首条任务，或向已有会话投递任务。先按协调者常驻四档表判级并只做派发投影（纯只读查证传 orch-explorer；直接做档传 orch-executor 并优先传 isolation；其余交协调者；直答不派会话）。派会话前用 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问，不猜。新任务传 task+workspace_id；延续传 task+reuse_session_id（与 agent_preset/isolation 互斥）。隔离仅用于新建 coordinator/executor，name/from 语义见 parameters。派发只给〈任务单〉目标/范围/验收/边界与 file:line 或相对路径指针，不粘贴大段原文（Guard the Context Window 原则）；要求对方切片读取、只回结论摘要与关键输出。隔离块、汇报模板与失败补投标记由工具按上述参数动态拼装；返回 session_id、是否复用与目标名称。',
+    description: '创建会话并投递首条任务，或向已有会话投递任务。先按协调者常驻四档表判级并只做派发投影（纯只读查证传 orch-explorer；直接做档传 orch-executor 并优先传 isolation；其余交协调者；直答不派会话）。派会话前用 assistant_list_workspaces 按标题/路径判断工作区，判断不了用 ask_user_question 问，不猜。新任务传 task+workspace_id；延续传 task+reuse_session_id（与 agent_preset/isolation 互斥）。隔离仅用于新建 coordinator/executor，name/from 语义见 parameters。派发只给〈任务单〉目标/范围/验收/边界与 file:line 或相对路径指针，不粘贴大段原文（Guard the Context Window 原则）；要求对方切片读取、只回结论摘要与关键输出。隔离块、汇报模板与失败补投标记由工具按上述参数动态拼装；成功返回 {sessionId, reused}，新建另带 cwd、permission 与可选 title。',
     parameters: createParameters,
     output: textOutput,
     async execute(rawArgs, exec): Promise<string> {
