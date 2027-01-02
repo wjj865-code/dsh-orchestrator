@@ -22,6 +22,7 @@ interface ForwardMessage { id?: string; role?: string; content?: Array<{ type: s
 interface PromptRecord { request: { requestId: string; sessionId: string; mode: string; content: Array<{ type: string; text: string }> }; signal: AbortSignal }
 const messageText = (message: unknown): string => (message as ForwardMessage | undefined)?.content?.[0]?.text ?? ''
 const resultText = (result: ToolExecutionResult): string => result.content.map(block => block.type === 'text' ? block.text : '').join('\n')
+const codeOf = (result: ToolExecutionResult): string | undefined => result.isError ? result.error.info?.code : undefined
 const questionIdOf = (text: string): string => { const match = /question_id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/.exec(text); assert.ok(match?.[1], `找不到 question_id:\n${text}`); return match[1] }
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 const waitFor = async (predicate: () => boolean, label: string, timeoutMs = 3000): Promise<void> => { const started = Date.now(); while (!predicate()) { if (Date.now() - started > timeoutMs) throw new Error(`等待超时：${label}`); await sleep(5) } }
@@ -261,8 +262,9 @@ test('投递失败：live steer 抛错不偷偷回落 prompt；prompt 失败时�
   try {
     const result = await runTool(h.tools, sessionAgent(liveTarget, 'orch-coordinator'), 'ask_user_question', { questions: [{ id: 'q', question: 'live 投递失败' }] }, 'fail-live')
     assert.equal(result.isError, true); assert.equal(result.value, undefined)
-    const text = resultText(result)
-    for (const phrase of ['未转发到主会话助理', 'inbox locked', '用户没有看到该问题', '未得到用户回答', '不得视为用户同意、跳过或授权', '最终回报']) assert.ok(text.includes(phrase), `失败文案缺少「${phrase}」：${text}`)
+    assert.equal(codeOf(result), 'ORCH_QUESTION_NOT_DELIVERED')
+    assert.ok(resultText(result).includes('inbox locked'), '应透传原始失败原因')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '失败文案保留安全提示')
     assert.deepEqual([h.askCalls.count, h.prompts.length], [0, 0], '投递失败不得回落到子会话本地提问或普通 prompt')
     await expectExpired(h, liveSource, questionIdOf(messageText(captured)), 'fail-live-late')
   } finally { await h.close() }
@@ -272,13 +274,14 @@ test('投递失败：live steer 抛错不偷偷回落 prompt；prompt 失败时�
   try {
     const result = await runTool(p.tools, sessionAgent(promptTarget, 'orch-coordinator'), 'ask_user_question', { questions: [{ id: 'q', question: 'prompt 投递失败' }] }, 'fail-prompt')
     assert.equal(result.isError, true); assert.equal(result.value, undefined)
-    const text = resultText(result)
-    for (const phrase of ['未转发到主会话助理', 'session was deleted', '未得到用户回答', '不得视为用户同意、跳过或授权']) assert.ok(text.includes(phrase), `失败文案缺少「${phrase}」：${text}`)
+    assert.equal(codeOf(result), 'ORCH_QUESTION_NOT_DELIVERED')
+    assert.ok(resultText(result).includes('session was deleted'), '应透传原始失败原因')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '失败文案保留安全提示')
     assert.deepEqual([p.askCalls.count, p.prompts.length], [0, 1])
     await expectExpired(p, promptSource, questionIdOf(p.prompts[0]!.request.content[0]!.text), 'fail-prompt-late')
   } finally { await p.close() }
 })
-test('等待超时：返回未回答安全失败，不伪造跳过/同意，清理 pending 使迟到回答失效', async () => {
+test('未得到回答的安全结算：超时、调用方中止或源会话销毁都返回 UNANSWERED，清理 pending 使迟到回答失效且不伪造跳过/同意', async () => {
   const f = await forwardCase('timeout-9', { timeoutMs: 25 })
   const keepAlive = setInterval(() => {}, 10)
   try {
@@ -286,41 +289,41 @@ test('等待超时：返回未回答安全失败，不伪造跳过/同意，清�
     const pending = runTool(f.h.tools, sessionAgent(f.target, 'orch-coordinator'), 'ask_user_question', { questions: [{ id: 'q', question: '要发布吗？' }] }, 'timeout-call')
     const result = await pending
     assert.equal(result.isError, true); assert.equal(result.value, undefined)
-    const text = resultText(result)
-    for (const phrase of ['未得到用户回答', '等待主会话超时', '不得视为用户同意、跳过或授权', '最终回报']) assert.ok(text.includes(phrase), `超时文案缺少「${phrase}」：${text}`)
+    assert.equal(codeOf(result), 'ORCH_QUESTION_UNANSWERED')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '超时失败文案保留安全提示')
     assert.ok(Date.now() - started < 1000, '应使用注入的短超时')
     assert.equal(f.steered.length, 1); assert.equal(f.h.askCalls.count, 0)
     await expectExpired(f.h, f.source, questionIdOf(messageText(f.steered[0])), 'late-answer')
   } finally { clearInterval(keepAlive); await f.h.close() }
-})
-test('AbortSignal 取消：挂起调用返回未回答安全失败，清理 pending 且不触发本地 ask', async () => {
-  const f = await forwardCase('abort-10', { timeoutMs: 5000 })
+
+  const aborted = await forwardCase('abort-10', { timeoutMs: 5000 })
   try {
     const controller = new AbortController()
-    const { pending, questionId } = await f.ask([{ id: 'q', question: '取消后不应再等' }], 'abort-call', { signal: controller.signal })
+    const { pending, questionId } = await aborted.ask([{ id: 'q', question: '取消后不应再等' }], 'abort-call', { signal: controller.signal })
     controller.abort()
-    const result = await pending
+    const result = await Promise.race([pending, sleep(1000).then(() => undefined)])
+    assert.ok(result !== undefined, '中止应立结算而非等待超时')
     assert.equal(result.isError, true); assert.equal(result.value, undefined)
-    const text = resultText(result)
-    for (const phrase of ['未得到用户回答', '取消', '不得视为用户同意、跳过或授权']) assert.ok(text.includes(phrase), `取消文案缺少「${phrase}」：${text}`)
-    assert.equal(f.h.askCalls.count, 0)
-    await expectExpired(f.h, f.source, questionId, 'abort-late-answer')
-  } finally { await f.h.close() }
-})
-test('主会话 Agent 销毁：仅销毁源主会话才结算其待答问题，返回未回答安全失败', async () => {
-  const f = await forwardCase('dispose-11', { timeoutMs: 5000 })
+    assert.equal(codeOf(result), 'ORCH_QUESTION_UNANSWERED')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '取消失败文案保留安全提示')
+    assert.equal(aborted.h.askCalls.count, 0)
+    await expectExpired(aborted.h, aborted.source, questionId, 'abort-late-answer')
+  } finally { await aborted.h.close() }
+
+  const disposed = await forwardCase('dispose-11', { timeoutMs: 5000 })
   try {
-    const { pending, questionId } = await f.ask([{ id: 'q', question: '主会话销毁后会怎样？' }], 'dispose-call')
-    f.h.app.emit('agent/disposed', { agent: { id: 'unrelated-agent' } } as never)
+    const { pending, questionId } = await disposed.ask([{ id: 'q', question: '主会话销毁后会怎样？' }], 'dispose-call')
+    disposed.h.app.emit('agent/disposed', { agent: { id: 'unrelated-agent' } } as never)
     assert.equal(await Promise.race([pending.then(() => 'settled'), sleep(30).then(() => 'pending')]), 'pending', '销毁无关 Agent 不应结算该问题')
-    f.h.app.emit('agent/disposed', { agent: { id: f.source } } as never)
-    const result = await pending
-    assert.equal(result.isError, true)
-    const text = resultText(result)
-    for (const phrase of ['未得到用户回答', '主会话已关闭', '不得视为用户同意、跳过或授权']) assert.ok(text.includes(phrase), `销毁文案缺少「${phrase}」：${text}`)
-    assert.equal(f.h.askCalls.count, 0)
-    await expectExpired(f.h, f.source, questionId, 'dispose-late')
-  } finally { await f.h.close() }
+    disposed.h.app.emit('agent/disposed', { agent: { id: disposed.source } } as never)
+    const result = await Promise.race([pending, sleep(1000).then(() => undefined)])
+    assert.ok(result !== undefined, '源会话销毁应立结算而非等待超时')
+    assert.equal(result.isError, true); assert.equal(result.value, undefined)
+    assert.equal(codeOf(result), 'ORCH_QUESTION_UNANSWERED')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '销毁失败文案保留安全提示')
+    assert.equal(disposed.h.askCalls.count, 0)
+    await expectExpired(disposed.h, disposed.source, questionId, 'dispose-late')
+  } finally { await disposed.h.close() }
 })
 test('插件卸载：未答问题全部结算为安全失败并清空 pending；回传工具之后只能报问题已不存在；重载后持久账本仍生效', async () => {
   const f = await forwardCase('unload-12', { install: 'plugin', timeoutMs: 5000 })
@@ -331,8 +334,8 @@ test('插件卸载：未答问题全部结算为安全失败并清空 pending；
     await fiber.dispose()
     const result = await first.pending
     assert.equal(result.isError, true); assert.equal(result.value, undefined)
-    const text = resultText(result)
-    for (const phrase of ['未得到用户回答', '插件已卸载', '不得视为用户同意、跳过或授权']) assert.ok(text.includes(phrase), `卸载文案缺少「${phrase}」：${text}`)
+    assert.equal(codeOf(result), 'ORCH_QUESTION_UNANSWERED')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '卸载失败文案保留安全提示')
     await expectExpired(f.h, f.source, first.questionId, 'unload-late')
     const reloaded = f.h.app.plugin({ name: 'orch-question-forward-test-plugin-reload', apply(ctx: Context) { installQuestionForward(ctx, { timeoutMs: 5000 }) } })
     await sleep(20)
