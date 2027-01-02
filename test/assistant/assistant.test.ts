@@ -243,6 +243,15 @@ test('非法 workspace_id 返回可选路径且不创建会话', async () => {
   const { call, created } = setup(); const message = await call('assistant_create_coordinator', { task: '改一下那个项目', workspace_id: 'ws-nope' }); assert.match(message, /工作区不在已登记列表中/); assert.match(message, /C:\\work\\web/); assert.deepEqual(created, [])
 })
 
+test('isolation 入参 schema 仅声明字符串 name/from，name 必填、from 可选且不允许额外字段', () => {
+  const tool = setup().tools.get('assistant_create_coordinator'); assert.ok(tool)
+  const { isolation } = (tool.parameters as { properties: Record<string, unknown> }).properties as {
+    isolation: { type?: string; properties?: Record<string, { type?: string }>; required?: string[]; additionalProperties?: boolean }
+  }
+  assert.equal(isolation.type, 'object'); assert.deepEqual(Object.keys(isolation.properties ?? {}).sort(), ['from', 'name']); assert.equal(isolation.properties?.name?.type, 'string'); assert.equal(isolation.properties?.from?.type, 'string')
+  assert.deepEqual(isolation.required, ['name']); assert.equal(isolation.additionalProperties, false)
+})
+
 test('并发派发不串行：未满时第一个 create 未返回第二个已投递，放行后第一个投递', async () => {
   let releaseFirst!: () => void
   const gate = new Promise<void>(resolve => { releaseFirst = resolve })
