@@ -100,6 +100,10 @@ test('cordis.patch.yml 可解析，v1 bundle 收口 7 个静态 preset、内核�
   const directIds = config.children.map(node => { const own = keyOf(node.text); return own?.key === 'id' ? own.value : undefined })
   const expected = ['orchestrator', 'orch-sentinel-runtime', 'orch-cabin', 'orch-worktree-service', 'orch-assistant-preset', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-planner-preset', 'orch-executor-preset', 'orch-verifier-preset', 'orch-sentinel-preset']
   assert.deepEqual(expected.filter(id => !directIds.includes(id)), [], 'bundle 组缺少顶层静态行')
+  const sentinelRows = rowsWhereId('orch-sentinel-runtime'); assert.equal(sentinelRows.length, 1, '必须且只有一行 orch-sentinel-runtime')
+  const sentinelRow = sentinelRows[0] as YamlRow
+  assert.equal(nameOf(sentinelRow), '@wjj865-code/dsh-orchestrator/sentinel', '哨兵运行时入口名不符'); assert.equal(childOf(sentinelRow, 'config'), undefined, '默认不写 config，由独立插件 Config 默认值驱动')
+  assert.equal(PKG.exports?.['./sentinel'], './lib/src/sentinel/sentinel-plugin.js', 'package.json 必须导出哨兵独立插件入口'); assert.ok(PKG.files?.includes('lib/'), '编译后的 sentinel 插件随 lib/ 进入发布包')
   for (const [preset, innerId] of [['orch-assistant-preset', 'orch-assistant'], ['orch-coordinator-preset', 'orch-coordinator'], ['orch-explorer-preset', 'orch-explorer'], ['orch-planner-preset', 'orch-planner'], ['orch-executor-preset', 'orch-executor'], ['orch-verifier-preset', 'orch-verifier'], ['orch-sentinel-preset', 'orch-sentinel']]) assert.equal(valueOf(configOf(presetRow(preset)), 'id'), innerId, `${preset} 的内层 id 不符`)
   // worktree 是根服务：宿主已有同名件时本行必须跳过，否则重复注册会让整行激活失败并回滚插件安装。
   const worktreeRows = rowsWhereId('orch-worktree-service'); assert.equal(worktreeRows.length, 1, '必须只有一行 orch-worktree-service')
@@ -114,14 +118,6 @@ test('cordis.patch.yml 可解析，v1 bundle 收口 7 个静态 preset、内核�
   const agentTeam = rowsWhereId('agent-team'); assert.equal(agentTeam.length, 1, '必须有一行 agent-team 覆盖'); assert.equal(valueOf(configOf(agentTeam[0] as YamlRow), 'defaultEnabled'), 'true')
 })
 
-test('独立哨兵运行时行：bundle 内恰一条，直属 bundle 组，加载本包 /sentinel 入口且无默认 config 覆盖', () => {
-  const rows = rowsWhereId('orch-sentinel-runtime'); assert.equal(rows.length, 1, '必须且只有一行 orch-sentinel-runtime')
-  const row = rows[0] as YamlRow
-  assert.equal(nameOf(row), '@wjj865-code/dsh-orchestrator/sentinel', '哨兵运行时入口名不符'); assert.equal(childOf(row, 'config'), undefined, '默认不写 config，由独立插件 Config 默认值驱动')
-  const config = configOf(rowsWhereId('dsh-orchestrator-bundle')[0] as YamlRow)
-  assert.ok(config.children.some(node => { const own = keyOf(node.text); return own?.key === 'id' && own.value === 'orch-sentinel-runtime' }), '哨兵运行时必须是 bundle 组的直属行')
-  assert.equal(PKG.exports?.['./sentinel'], './lib/src/sentinel/sentinel-plugin.js', 'package.json 必须导出哨兵独立插件入口'); assert.ok(PKG.files?.includes('lib/'), '编译后的 sentinel 插件随 lib/ 进入发布包')
-})
 
 test('第七预设 orch-sentinel：仅 persona、条件 native 根与专用空工具面，不挂工具插件，不在协调者子代理白名单', () => {
   const plugins = presetPlugins('orch-sentinel-preset')

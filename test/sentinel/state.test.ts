@@ -39,10 +39,8 @@ test('私有状态 v1：旧文件含已删诊断字段仍可读；失败原因�
   const store = readSentinelStore(path), { lastAuditFinishedAt: _finished, lastAuditOutcome: _outcome, ...kept } = target
   assert.deepEqual(store, { version: 1, audits: [1, 5], targets: { t: kept }, updatedAt: 9 }, '已删诊断键被忽略，其余运行状态完整保留'); assert.equal(readFileSync(path, 'utf8'), legacyText, '读取不改写旧文件')
   writeSentinelStore(path, store); assert.equal(/lastAudit(?:FinishedAt|Outcome)/.test(readFileSync(path, 'utf8')), false, '重写后剥离已删诊断键'); assert.deepEqual(readSentinelStore(path), store, '重写后仍保留失败原因、退避、指纹、窗口与心跳')
-})
-test('私有状态 v1：heartbeat 可选兼容，缺失保持 undefined，部分对象补齐默认次数 0/未催停滞', () => {
-  const path = sentinelStorePath({ DSH_HOME: tempDir('orch-sentinel-heartbeat-state-') }), baseTarget = { bindingId: 'b', goalRevision: 'r', firstSeenAt: 1, lastSeenAt: 2 }
-  const readTarget = (heartbeat?: { notices?: number }) => { writeSentinelStore(path, { version: 1, audits: [], targets: { legacy: { ...baseTarget, ...(heartbeat === undefined ? {} : { heartbeat }) } }, updatedAt: 2 } as never); return readSentinelStore(path).targets.legacy }
+  const partialPath = sentinelStorePath({ DSH_HOME: tempDir('orch-sentinel-heartbeat-branch-') }), baseTarget = { bindingId: 'b', goalRevision: 'r', firstSeenAt: 1, lastSeenAt: 2 }
+  const readTarget = (heartbeat?: { notices?: number }) => { writeSentinelStore(partialPath, { version: 1, audits: [], targets: { legacy: { ...baseTarget, ...(heartbeat === undefined ? {} : { heartbeat }) } }, updatedAt: 2 } as never); return readSentinelStore(partialPath).targets.legacy }
   assert.equal(readTarget()?.heartbeat, undefined); assert.deepEqual(readTarget({})?.heartbeat, { notices: 0, stallNotified: false }); assert.deepEqual(readTarget({ notices: 2 })?.heartbeat, { notices: 2, stallNotified: false })
 })
 test('目标 state.json 纯窥视：损坏返回不可判定，不回落默认、不改名、不写盘', () => {

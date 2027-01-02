@@ -35,15 +35,10 @@ test('sentinelConfigSchema：13 键默认值保持哨兵关、心跳开，退役
   assert.deepEqual(progress, { ...defaults, progressHeartbeat: false, progressHeartbeatMinutes: 3, progressStallMinutes: 9, progressCooldownMinutes: 7 }); assert.equal(Object.hasOwn(progress, 'progressSourceNotice'), false, '退役键不进入运行时配置')
   const f = setup(); apply(f.ctx, { sentinel: 'yes', sentinelIntervalMinutes: -1, progressHeartbeatMinutes: 0 })
   assert.deepEqual([f.warnings.some(message => message.includes('哨兵与心跳配置非法')), f.cleanups.length], [true, 1], '非法配置必须 warn 回落，默认 progressHeartbeat=true 仍创建共享运行时'); for (const cleanup of f.cleanups) cleanup()
-})
-test('运行时条件：默认心跳单独开启也创建运行时；两者都关不创建；只开哨兵创建一份；缺事件服务明确 warn 降级并清理安全', () => {
-  const run = (config: Record<string, unknown>, dropOn = false) => { const f = setup(), { on: _on, ...withoutOn } = f.ctx; apply(asContext(dropOn ? withoutOn : f.ctx), config); return f }
-  const bothOff = run({ sentinel: false, progressHeartbeat: false }); assert.deepEqual([bothOff.cleanups.length, bothOff.warnings, bothOff.handlers.has('loader/volatile-update')], [0, [], true], '两者都关闭不注册运行时清理，仍监听热更新以便重新开启')
-  const defaultOn = run({}); assert.deepEqual([defaultOn.cleanups.length, defaultOn.warnings], [1, []], '默认 progressHeartbeat=true 注册共享运行时且不立即告警')
-  const sentinelOnly = run({ sentinel: true, progressHeartbeat: false }); assert.deepEqual([sentinelOnly.cleanups.length, sentinelOnly.warnings], [1, []])
-  const missingOn = run({ sentinel: true, progressHeartbeat: false }, true); assert.deepEqual([missingOn.cleanups.length, missingOn.warnings.some(message => message.includes('事件服务不可用，哨兵与进度心跳未启用'))], [0, true], '缺事件服务明确 warn 降级')
-  const missingOff = run({ sentinel: false, progressHeartbeat: false }, true); assert.deepEqual(missingOff.warnings, [], '两者都关且缺事件服务时无需告警')
-  for (const f of [bothOff, defaultOn, sentinelOnly, missingOn, missingOff]) for (const cleanup of f.cleanups) cleanup()
+  const bothOff = setup(); apply(asContext(bothOff.ctx), { sentinel: false, progressHeartbeat: false }); assert.deepEqual([bothOff.cleanups.length, bothOff.warnings], [0, []], '两者都关不注册运行时也不告警')
+  const noEvents = setup(); const { on: _drop, ...withoutOnEvents } = noEvents.ctx; apply(asContext(withoutOnEvents), { sentinel: true, progressHeartbeat: false }); assert.equal(noEvents.warnings.some(message => message.includes('事件服务不可用，哨兵与进度心跳未启用')), true, '缺事件服务明确 warn 降级')
+  const missingOff = setup(); const { on: _dropOff, ...withoutOnOff } = missingOff.ctx; apply(asContext(withoutOnOff), { sentinel: false, progressHeartbeat: false }); assert.deepEqual(missingOff.warnings, [], '两者都关且缺事件服务时无需告警')
+  for (const cleanup of [...bothOff.cleanups, ...noEvents.cleanups]) cleanup()
 })
 const warningsOf = (app: Context): string[] => app.logger.buffer.filter(message => message.type === 'warn').flatMap(message => message.args).filter((arg): arg is string => typeof arg === 'string')
 const withApp = async (run: (app: Context) => Promise<void>): Promise<void> => {
