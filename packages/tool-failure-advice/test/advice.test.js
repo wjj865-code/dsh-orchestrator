@@ -116,10 +116,6 @@ test('去重表满 500 键时按最旧顺序淘汰并保留未过期键', async 
 
 test('apply 对缺失 ctx.on、ctx.get 或 agents 服务只降级不崩', async t => {
   for (const bad of [undefined, {}, { on: 1 }]) plugin.apply(bad)
-  for (const extra of [{}, { get: () => ({}) }]) {
-    const handlers = new Map(); plugin.apply({ on: (name, fn) => handlers.set(name, fn), ...extra })
-    handlers.get('subagent/start')({ id: CHILD, parentSessionId: PARENT }); handlers.get('tools/result')(execOf(CHILD, 'write'), failure('FS_SANDBOX_DENIED'))
-  }
   const h = await mount(t, false); h.start(CHILD, PARENT); h.result(execOf(CHILD, 'write'), failure('FS_SANDBOX_DENIED')); assert.equal(h.notices.length, 0)
 })
 

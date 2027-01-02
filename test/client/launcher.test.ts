@@ -178,13 +178,11 @@ test('查询指挥舱期间目录更新则退出，不重复新建；重试可�
   response.resolve(Response.json({ workspaceId: CABIN }))
   const conflict = await opening
   assert.equal(conflict.ok, false); assertPreserved(h, undefined); assert.deepEqual(await openMain(h.ctx), { ok: true }); assert.deepEqual(h.created, []); assert.deepEqual(h.opened, ['just-created'])
+  const archivedResponse = deferred<Response>(); const archived = harness({ rows: [assistant('main')], archived: ['main'], lookupCabin: () => archivedResponse.promise }); const openingArchived = openMain(archived.ctx); await flush(); archived.setArchived([])
+  archivedResponse.resolve(Response.json({ workspaceId: CABIN }))
+  assert.equal((await openingArchived).ok, false); assertPreserved(archived, undefined)
 })
 
-test('查询指挥舱期间已有主会话被解除归档时退出，不重复新建', async () => {
-  const response = deferred<Response>(); const h = harness({ rows: [assistant('main')], archived: ['main'], lookupCabin: () => response.promise }); const opening = openMain(h.ctx); await flush(); h.setArchived([])
-  response.resolve(Response.json({ workspaceId: CABIN }))
-  assert.equal((await opening).ok, false); assertPreserved(h, undefined)
-})
 
 test('新建后打开失败或尚未完成不写入口；打开成功后才持久化', async () => {
   const rejected = Promise.reject(new Error('open rejected')); rejected.catch(() => undefined)

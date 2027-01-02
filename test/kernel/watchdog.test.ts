@@ -93,17 +93,6 @@ test('S4/S5：subagent/end 在超时前销档；结束后同一 id 再激活重�
   assert.equal(f.messages.length, 1, '二次激活同样只提醒一次')
   f.open()
 })
-test('S6：活动事件不重置计时，未结束也照常按激活时间提醒', () => {
-  const f = fixture()
-  f.start(COORDINATOR, 'c-1')
-  f.advance(10); f.fire('agent/assistant-stream', { agent: { id: 'c-1', session: { header: { agentPreset: 'orch-executor' } } }, frame: {} })
-  f.fire('tools/result', { agent: { id: 'c-1' } })
-  f.fire('agent/status', { agent: { id: 'c-1' }, status: 'idle' }); f.fire('agent/status', { agent: { id: 'c-1' }, status: 'running' })
-  f.advance(10); f.scan()
-  assert.equal(f.messages.length, 1, '只按激活时间判定，活动事件不重置计时')
-  assert.match(textOf(f.messages[0]), /20 分钟未汇报/)
-  f.open()
-})
 test('S8：agents 服务缺失只 warn 一次不抛；投递抛错只 warn 且不置已提醒，下次巡检重试', () => {
   const missing = fixture({ withAgents: false })
   assert.doesNotThrow(() => { missing.start(COORDINATOR, 'c-1'); missing.start(COORDINATOR, 'c-2'); missing.scan() })

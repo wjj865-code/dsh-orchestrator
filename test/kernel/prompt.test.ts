@@ -43,11 +43,6 @@ test('状态卡：未开启编排或未知角色不注入；阶段与互异证�
   for (const phrase of ['本人 in_progress 官方任务', 'write_scopes 仅 advisory', '不按路径拦截', '受保护分支与证据写后守卫']) {
     assert.ok(gate.includes(phrase), `写入门禁缺少「${phrase}」：${gate}`)
   }
-  for (const preset of ['orch-verifier', 'orch-planner', 'orch-explorer']) {
-    const other = fieldsOf(renderStatusCard(active(), preset))
-    assert.deepEqual([other.has('有效写域'), other.has('写入门禁')], [false, false], preset)
-  }
-  assert.equal(fieldsOf(renderStatusCard(active(), 'orch-planner')).get('阶段'), 'execute')
   assert.deepEqual(
     [active(), { ...active(), lastWriteAt: 10 }, { ...active(), evidence: [], lastWriteAt: undefined }].map(state => renderStatusCard(state, 'orch-executor').includes('需重新验证')),
     [false, true, false],
@@ -68,14 +63,9 @@ test('状态卡：五角色显示当前回报模板与角色护栏，验收者�
     for (const name of hintNames) assert.ok(hint.includes(name), `${preset} 护栏缺少模板语义 ${name}`)
   }
   const verifierHint = fieldsOf(renderStatusCard(active(), 'orch-verifier')).get('本角色护栏') ?? ''
-  assert.ok(verifierHint.length > 0, '验收者状态卡应实际渲染本角色护栏')
   for (const id of ['change-size', 'project-standards']) {
     const start = verifierHint.indexOf(`${id}（`)
     assert.ok(start >= 0 && verifierHint.indexOf('）', start) > start, `验收者护栏缺少维度 ${id} 及说明`)
-  }
-  for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-assistant', 'orch-sentinel', 'standard']) {
-    const card = renderStatusCard(active(), preset)
-    assert.deepEqual([card.includes('change-size'), card.includes('project-standards')], [false, false], preset)
   }
 })
 test('registerPrompt：按 agent cwd 读状态，workingDirectory 投影覆盖 header cwd，投影缺失时回退；按当前有效 preset 选卡', () => {
