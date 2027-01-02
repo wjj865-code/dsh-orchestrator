@@ -13,7 +13,10 @@
 // 用法：
 //   node scripts/check-metrics.ts            # 与基线比较（pretest）
 //   node scripts/check-metrics.ts --json     # 只打印当前值
-//   node scripts/check-metrics.ts --update   # 冻结/更新基线
+//   node scripts/check-metrics.ts --update   # 冻结/更新基线（含未分类 JSON.parse 时拒绝写入）
+//
+// JSON.parse 站点的人工分类（classification + reason）按 (file, snippet) 一对一继承：snippet 是所在语句去多余空白后的文本，
+// 上方增删行只改行号不影响继承；新增或改写语句得到 unclassified，必须人工审核分类后才能 --update，避免旧行号分类被冒领。
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, sep } from 'node:path'
 import { z } from 'zod'
@@ -48,13 +51,14 @@ const LongFunction = z.object({
 const JsonSite = z.object({
   file: z.string(),
   line: z.number(),
+  snippet: z.string().min(1),
   classification: Classification,
   reason: z.string(),
 })
 const RegexSite = z.object({ file: z.string(), line: z.number(), text: z.string() })
 const ExportSite = z.object({ file: z.string(), name: z.string(), line: z.number(), kind: z.enum(['value', 'type']) })
 
-const BaselineSchema = z.object({
+export const BaselineSchema = z.object({
   version: z.literal(1),
   frozenAt: z.string(),
   definition: z.object({
@@ -304,18 +308,34 @@ function isAssertCall(node: Node): boolean {
   return false
 }
 
-function previousJsonClassification(file: string, line: number): { classification: Classification; reason: string } | null {
-  if (!existsSync(BASELINE_PATH)) return null
-  try {
-    const previous = BaselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, 'utf8')))
-    const site = previous.jsonParse.sites.find(item => item.file === file && item.line === line)
-    return site === undefined ? null : { classification: site.classification, reason: site.reason }
-  } catch {
-    return null
+type JsonSiteEntry = Baseline['jsonParse']['sites'][number]
+
+export function classifyJsonSites(
+  current: readonly { file: string; line: number; snippet: string }[],
+  previous: readonly JsonSiteEntry[],
+): JsonSiteEntry[] {
+  const pools = new Map<string, Array<{ site: JsonSiteEntry; used: boolean }>>()
+  for (const site of previous) {
+    const key = `${site.file}\u0000${site.snippet}`
+    const bucket = pools.get(key) ?? []
+    bucket.push({ site, used: false })
+    pools.set(key, bucket)
   }
+  return current.map(site => {
+    const entry = pools.get(`${site.file}\u0000${site.snippet}`)?.find(item => !item.used)
+    if (entry === undefined) return { ...site, classification: 'unclassified', reason: '待人工审核后在 metrics-baseline.json 填写 classification 与 reason' }
+    entry.used = true
+    return { ...site, classification: entry.site.classification, reason: entry.site.reason }
+  })
 }
 
-function collectMetrics(): Metrics {
+const statementSnippet = (file: SourceFile, node: Node): string => {
+  let current: Node | undefined = node
+  while (current !== undefined && !isStatement(current)) current = current.parent
+  return (current ?? node).getText(file).replace(/\s+/g, ' ').trim()
+}
+
+export function collectMetrics(): Metrics {
   const api = new API()
   const snapshot = api.updateSnapshot({
     openProjects: ['tsconfig.json', 'tsconfig.test.json', 'tsconfig.scripts.json'],
@@ -354,7 +374,7 @@ function collectMetrics(): Metrics {
     )
     let roleIdentifierOccurrences = 0
     const roleRegexLiterals: Array<z.infer<typeof RegexSite>> = []
-    const jsonSites: Array<z.infer<typeof JsonSite>> = []
+    const jsonSites: Array<{ file: string; line: number; snippet: string }> = []
     const exported = new Map<string, ExportSiteInternal[]>()
     const usedByFile = new Map<string, Set<string>>()
     const starUsed = new Set<string>()
@@ -414,16 +434,16 @@ function collectMetrics(): Metrics {
           && node.expression.expression.text === 'JSON'
           && node.expression.name.text === 'parse') {
           const line = lineOf(file, node)
-          const previous = previousJsonClassification(rel, line)
-          jsonSites.push({
-            file: rel,
-            line,
-            classification: previous?.classification ?? 'unclassified',
-            reason: previous?.reason ?? 'P0 待分类',
-          })
+          jsonSites.push({ file: rel, line, snippet: statementSnippet(file, node) })
         }
       })
     }
+
+    const previousJsonSites = existsSync(BASELINE_PATH)
+      ? BaselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, 'utf8'))).jsonParse.sites
+      : []
+    const classifiedJsonSites = classifyJsonSites(jsonSites, previousJsonSites)
+      .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
 
     for (const file of all) {
       for (const use of importsOf(file, known)) {
@@ -467,7 +487,7 @@ function collectMetrics(): Metrics {
     const docsFiles = ['README.md', ...readdirSync(join(ROOT, 'docs')).filter(name => name.endsWith('.md')).sort().map(name => `docs/${name}`)]
     const docsLines = docsFiles.reduce((sum, file) => sum + physicalLines(readFileSync(join(ROOT, file), 'utf8')), 0)
     const testLines = testFiles.reduce((sum, file) => sum + physicalLines(file.text), 0)
-    const unvalidatedCount = jsonSites.filter(site => site.classification === 'unvalidated' || site.classification === 'unclassified').length
+    const unvalidatedCount = classifiedJsonSites.filter(site => site.classification === 'unvalidated').length
 
     return {
       baseline: {
@@ -497,7 +517,7 @@ function collectMetrics(): Metrics {
           longFunctionCount: longFunctions.length,
           longFunctions: longFunctions.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line),
         },
-        jsonParse: { sites: jsonSites.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line), unvalidatedCount },
+        jsonParse: { sites: classifiedJsonSites, unvalidatedCount },
         helpers,
         roleId: { identifierOccurrences: roleIdentifierOccurrences, regexLiterals: roleRegexLiterals },
         deadExports,
@@ -517,7 +537,20 @@ function collectMetrics(): Metrics {
 const longFunctionKey = (item: { file: string; name: string }): string => `${item.file}:${item.name}`
 const exportKey = (item: { file: string; name: string }): string => `${item.file}:${item.name}`
 
-function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
+export function jsonParseProblems(sites: readonly JsonSiteEntry[]): string[] {
+  return sites
+    .filter(site => site.classification === 'unclassified')
+    .map(site => `JSON.parse 未分类：${site.file}:${site.line}（${site.snippet}）——请先人工审核并在 test/architecture/metrics-baseline.json 对应 snippet 条目填写 classification 与 reason，再运行 --update`)
+}
+
+export function writeBaselineUpdate(current: Baseline, path: string = BASELINE_PATH): boolean {
+  if (jsonParseProblems(current.jsonParse.sites).length > 0) return false
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${JSON.stringify(current, null, 2)}\n`)
+  return true
+}
+
+export function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
   const problems: string[] = []
   const atMost = (label: string, now: number, frozen: number): void => {
     if (now > frozen) problems.push(`${label} 从 ${frozen} 增到 ${now}（棘轮只允许下降）`)
@@ -548,9 +581,7 @@ function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
     }
     atMost(`helper ${family} 声明`, value.declarations, frozen.declarations)
   }
-  for (const site of current.jsonParse.sites) {
-    if (site.classification === 'unclassified') problems.push(`JSON.parse 未分类：${site.file}:${site.line}`)
-  }
+  problems.push(...jsonParseProblems(current.jsonParse.sites))
   return problems
 }
 
@@ -574,8 +605,12 @@ function main(): void {
     return
   }
   if (args.has('--update')) {
-    mkdirSync(dirname(BASELINE_PATH), { recursive: true })
-    writeFileSync(BASELINE_PATH, `${JSON.stringify(current, null, 2)}\n`)
+    if (!writeBaselineUpdate(current)) {
+      for (const problem of jsonParseProblems(current.jsonParse.sites)) console.error(`  - ${problem}`)
+      console.error('check-metrics: 拒绝写入含未分类 JSON.parse 的基线（未修改原文件）；请人工分类后重试。')
+      process.exitCode = 1
+      return
+    }
     printSummary(current)
     console.log(`check-metrics: 基线已写入 ${toRepo(BASELINE_PATH)}`)
     return

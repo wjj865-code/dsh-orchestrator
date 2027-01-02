@@ -57,7 +57,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 | `check:docrefs` | 文档引用了已删除的 `.js` / `.mjs` 文件或仓库根目录开头的 `.ts` 路径（上游包路径与裸文件名除外；符号不在自动检查范围，靠人工/类型检查） |
 | `check:version` | README 与 CHANGELOG 落后于 `package.json` |
 
-基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。清理测试只需保留等价行为/契约证据。
+基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。`check:metrics` 的 `JSON.parse` 分类按 `(file, snippet)`（所在语句去多余空白后的文本）一对一继承：上方增删行只改 `line` 不影响继承；新增或改写 `JSON.parse` 所在语句会判为 `unclassified` 并同时拦住门禁与 `--update`（`--update` 拒绝写盘），须先人工审核并在 `test/architecture/metrics-baseline.json` 对应 `snippet` 条目填写 `classification`（`validated` / `checked-cast` / `best-effort` / `unvalidated`）与 `reason`（标 `unvalidated` 须经评审并随 `--update` 更新 `unvalidatedCount`），再重跑 `--update`。清理测试只需保留等价行为/契约证据。
 
 ## 4. 真机 E2E（`pnpm run probe`）
 
