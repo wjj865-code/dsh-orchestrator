@@ -7,6 +7,8 @@
 - 用途：P4「原生优先编排」的预算推导与 P3 入口门；**expected 合计 ≥1,000** 才允许启动 P3。
 - 证据状态：P4.0 探针尚未执行，本矩阵的证据列是**待验证探针编号**，不是已完成结论；探针清单与阈值见 [native-first-evidence.md](native-first-evidence.md)。
 
+<!-- docrefs:history:start -->
+
 ## 口径
 
 - **总行 / 代码行**：按 `scripts/check-metrics.ts` 的行口径统计；目录行含其下全部 `.ts`。
@@ -65,3 +67,5 @@
 - [ ] 执行 E1–E12，把 PASS/FAIL 与命令写入 `native-first-evidence.md`。
 - [ ] 用真实任务语料复核 `task_message` 离线排队与 `task_report` 交付记录是否可被原生面等价替代。
 - [ ] P3 启动前由用户确认矩阵 expected 与阶段预算。
+
+<!-- docrefs:history:end -->

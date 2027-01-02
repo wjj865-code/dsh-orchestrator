@@ -11,6 +11,8 @@
 
 > 探针插件只装进 `$DSH_HOME/profiles/settle-probe`（从 headless 模板复制），**不装 desktop profile、不随包发布**。
 
+<!-- docrefs:history:start -->
+
 ## 结论 1：stopReason 取值域（源码权威）
 
 ```ts
@@ -114,3 +116,5 @@ dsh settle-probe --json "回复 ok 即可，不要调用工具。"
 结果写在 `docs/probes/out/settle-probe.json`（`events` 是生命周期/session 事件时间线，`scenarios` 是 7 个场景的步骤与结论）。
 
 > 注意：headless 进程跑完场景后不自行退出（根的回合已结束后仍有驻留），验证时手动结束即可；探针结果在场景结束时就已落盘。
+
+<!-- docrefs:history:end -->
