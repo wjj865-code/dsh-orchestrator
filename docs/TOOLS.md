@@ -94,15 +94,15 @@
 
 | 预设 | 技能目录 | 技能 |
 |---|---|---|
-| 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-memory`（模型仅在看得到相应 `memory_*` 工具时使用）、`orch-plan`（仅「先计划」档的规划流程，不再重复四档判据）、`orch-execute`（先计划后的波次、fresh worker 与续派规则、并发、〈任务单〉与回报模板路由）、`orch-model-routing`（未配置静态路由时按任务难度自选模型与思考强度，按需加载）、`orch-verify`（按需复核与交付汇报）、`plan-protocol` |
+| 协调者 | `skills/coordinator`、`skills/planner`、`skills/worker` | `grill-me`、`orch-memory`（模型仅在看得到相应 `memory_*` 工具时使用）、`orch-plan`（仅「先计划」档的规划流程，不再重复四档判据）、`orch-execute`（先计划后的波次、fresh worker 与续派规则、任务板与回报模板路由，写门禁引用 `executor-protocol`）、`orch-model-routing`（未配置静态路由时按任务难度自选模型与思考强度，按需加载）、`orch-verify`（按需复核与交付汇报）、`plan-protocol`、`executor-protocol`（只读加载核对执行者门禁与自测口径，不新增写/Shell 工具） |
 | 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
-| 执行者 | `skills/worker` | `executor-protocol`（写任务门禁、隔离、真实自测、〈执行回报〉模板结算与长报告落盘）、`karpathy-guidelines` |
-| 验收者 | `skills/worker` | `karpathy-guidelines`（按需加载，作为改动量与简化审查的参考；通用写码准则，不等于项目规范清单）；同一目录实际还含 `executor-protocol`，共享工作流与生成器 `create-verification-skill` 见下方共享行；验收者用 `skill` 加载目标仓库的 `.dsh/skills/verify-<app>` 项目技能复跑 |
-| 协调者 / 计划者 / 执行者 / 验收者 | `skills/principles`、`skills/workflows` | principles：`engineering-principles`（原则索引与署名约定）与 24 个 `principle-*` 叶子原则；workflows：`bug-fix`、`perf-issue`、`prototype`、`throughput-checkpoint`、`refactor`、`create-verification-skill`（按任务或需要加载） |
+| 执行者 | `skills/worker` | `executor-protocol`（写任务门禁、隔离、真实自测、〈执行回报〉结算与长报告落盘） |
+| 验收者 | `skills/principles`、`skills/workflows`（见下方共享行） | 按需加载 `principle-laziness-protocol`（最小改动/删减判据参考）等 `principle-*` 叶子与工作流，并用 `skill` 加载目标仓库的 `.dsh/skills/verify-<app>` 项目技能复跑 |
+| 协调者 / 计划者 / 执行者 / 验收者 | `skills/principles`、`skills/workflows` | principles：`engineering-principles`（原则索引与署名约定）与 24 个 `principle-*` 叶子原则；workflows：`bug-fix`、`perf-issue`、`prototype`、`throughput-checkpoint`、`refactor`、`create-verification-skill` 及 poteto 原版辅助技能 `architect`、`tdd`、`benchmark-checklist`、`why`、`typescript-best-practices`（按任务或需要加载） |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。
 
-七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（额外根工具取决于实际宿主组合），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/roles/assistant.ts` 的工具 description 与 schema；coordinator 常驻 persona 承载唯一四档表与直接做契约，其余细节在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-model-routing` / `orch-verify`，协调者与计划者都用 `plan-protocol`，executor 在 `executor-protocol`（含验证写出未忽略产物会自我作废的证据规则）；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/worker`、`skills/principles` 与 `skills/workflows`（复用执行者同一官方配置，不新增写文件/Shell 能力），改动量与项目规范符合度审查项既常驻 persona，也由运行时状态卡的本角色护栏输出稳定维度 `change-size` / `project-standards`（`src/prompt/prompt.ts` 的 ROLE_HINT，仅 verifier 携带），需要简化/外科手术式改动的判据时按需引用 `karpathy-guidelines`，技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
+七个预设的 persona 只留核心决策与安全不变量，细节下放：assistant 不随包专属技能，但挂官方 `skill-filesystem`+`tool-skill`（默认用户/项目技能目录）只读加载技能正文，不挂 `tool-fs`、无文件读写/任意 `read`/Shell 工具（额外根工具取决于实际宿主组合），返回的 `resourceBase` 只是位置不能打开附件；分级、工作区/base、isolation、续派与汇报细则都在 `src/roles/assistant.ts` 的工具 description 与 schema；coordinator 常驻 persona 承载唯一四档表与直接做契约，其余细节在 `grill-me` / `orch-memory` / `orch-plan` / `orch-execute` / `orch-model-routing` / `orch-verify`，并挂载 `skills/worker` 按需加载 `executor-protocol`（写任务门禁、自测与验证产物作废证据规则的统一所有者），协调者与计划者共用 `plan-protocol`；explorer 不挂技能，只读检索/证据分级核心自含 persona；verifier 挂官方 `skill-filesystem`+`tool-skill` 只读加载随包 `skills/principles` 与 `skills/workflows`（不新增写文件/Shell 能力），改动量与项目规范符合度审查项既常驻 persona，也由运行时状态卡的本角色护栏输出稳定维度 `change-size` / `project-standards`（`src/prompt/prompt.ts` 的 ROLE_HINT，仅 verifier 携带），最小改动/删减判据按需加载 `principle-laziness-protocol`（原则定义非体量阈值），技能不可用时不假装已加载；sentinel 不挂技能，只保留三把尺与 JSON 纪律，协议细则随运行时数据包发送。
 
 ## 旧工具
 

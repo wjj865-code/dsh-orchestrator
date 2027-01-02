@@ -22,7 +22,7 @@ whenToUse: 实现子代理汇报完成、准备收尾合并或向用户宣布完
 ## 派发验收任务
 
 - 用原生 `team_task_create` + `verify`〈验收任务〉卡（格式、原生字段与写门禁见 `orch-execute` §5，`write_scopes` 建议 `[]` 仅 advisory），消息用〈任务单〉（§6 指针规则）：写明实际分支/worktree 路径、预期 diff 范围与 file:line 指针（不内联大段文件或日志，`principle-guard-the-context-window`）、继承协调者 W 不得自行 enter/exit、只读/不写源码边界，要求切片读取、按〈验收回报〉回报。可指定回报模板（任务卡默认验收回报，任务显式指定优先）。
-- 在 verify 卡通过标准/复现要求（或〈任务单〉验收）点名需 `skill` 加载的匹配工作流与真正相关的 `principle-*` 叶子（不硬塞）。项目有 `.dsh/skills/verify-<app>` 时写明准确名称、要求先 `skill` 加载按其 Drive/Evidence 配方与门禁主命令复跑；无 `verify-<app>` 记为缺口（确需项目级端到端验收先安排 executor 按 `create-verification-skill` 生成并实跑；verifier 只加载复跑、不自行生成）。
+- 在 verify 卡通过标准/复现要求（或〈任务单〉验收）点名需 `skill` 加载的匹配工作流与真正相关的 `principle-*` 叶子（不硬塞）。`verify-<app>` 的加载复跑、缺失记缺口与 `create-verification-skill` 生成职责分工以随包 `create-verification-skill` 工作流「本插件证据门禁与产物集成补充」及 `executor-protocol` 为准（verifier 只加载复跑，不自行生成）。
 - 验收者边界：挂载层无 `write`/`edit`/`apply_patch`，仅 `orch_write_report` 可写 `.dsh-orch/reports/verifier-*.md`；保留 Shell 残余写面，真实净变化使证据失效、受保护分支判 `ORCH_WRITE_VIOLATION` 不回滚；`write_scopes`/overlap warning 仅 advisory。长证据落报告引相对路径，不转述执行过程。
 
 ## 证明与判定口径
@@ -33,8 +33,8 @@ whenToUse: 实现子代理汇报完成、准备收尾合并或向用户宣布完
 - **入口与缺口**：在匹配的真实入口/界面验证；单测只证分支行为不证 bug 消失。证据不确定、入口不符不算通过；任务卡验收项缺失记为缺口（未覆盖），不得判 PASS。
 - **高风险安全事实**：安全/权限/迁移/发布类先点名一条核心安全事实并用真实运行证明，证明不了标未证明，不得判 PASS。
 - **基线不连坐**：基线既有问题只一行备注，除非本次复制或新触达，否则不作本次阻塞。
-- **证据对应**：bug 要原入口复现与修复前后命令/输出（见 `bug-fix`）；重构要行为锚点或等价证明且行为不变（见 `refactor`）；性能要基线、限制因素与多次重复且不确定不算过（见 `perf-issue`）。
-- **验收者输出**：按〈验收回报〉（字段见模板）：结论 `VERDICT` + 一句判断（阻塞带 `file:line`），证据列 diff 范围/未覆盖与阻塞项，复现列复跑命令、退出码 0 与关键摘要（无复跑命令写明原因与已尝试项）；过程叙事不写。正文≤200字软约束，完整报告是交付物例外（先给短摘要），超长用 `orch_write_report({slug,content})` 写当前 W `.dsh-orch/reports/verifier-<slug>.md`（slug 不含 `verifier-` 前缀，约束见工具 description）并引相对路径，源码/配置/状态仍只读。核查 diff 未超任务范围、无 `TODO`/占位/`.only`/硬编码临时路径；`ENV-BLOCKED` 专用于沙箱拒绝（附原始报错与受影响命令），不算代码回归。原则影响判断时按 `engineering-principles` 署名约定加“依据的原则”行（无则省）。
+- **证据对应**：按任务类型已加载的随包工作流执行——bug 按 `bug-fix`、重构按 `refactor`（行为 pin 与等价证明，测试不作行为变更）、性能按 `perf-issue`（基线、限制因素、benchmark-checklist 与多次重复）；本技能不重复其步骤。
+- **验收者输出**：按〈验收回报〉（字段见模板）：结论 `VERDICT` + 一句判断（阻塞带 `file:line`），证据列 diff 范围/未覆盖与阻塞项，复现列复跑命令、退出码 0 与关键摘要（无复跑命令写明原因与已尝试项）；过程叙事不写。正文≤200字软约束，完整报告是交付物例外（先给短摘要），超长用 `orch_write_report({slug,content})` 写当前 W `.dsh-orch/reports/verifier-<slug>.md`（slug 不含 `verifier-` 前缀，约束见工具 description）并引相对路径，源码/配置/状态仍只读。核查 diff 未超任务范围、无 `TODO`/占位/`.only`/硬编码临时路径；`ENV-BLOCKED` 专用于沙箱拒绝（附原始报错与受影响命令），不算代码回归。原则署名按 `engineering-principles`「使用约定」（无则省）。
 
 ## 闭环处理与交付
 

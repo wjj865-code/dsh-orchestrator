@@ -1,14 +1,17 @@
 ---
 name: principle-type-system-discipline
-description: 类型系统纪律原则：设计类型、审查函数签名或在静态类型语言中写代码时应用，让非法状态不可表示、给语义原始类型打品牌、在边界解析外部数据并穷举变体。
-whenToUse: 设计类型或函数签名、处理外部 JSON/配置/环境变量、维护 schema 或分支穷举逻辑时加载。
+description: "Apply when designing types, reviewing a function signature, or writing code in any statically-typed language. Make illegal states unrepresentable, brand semantic primitives, parse external data at boundaries, exhaust variants, derive from authoritative schemas."
 license: MIT
 ---
 
 # Type System Discipline
 
-让编译器拒绝不可能的状态、含义不同的原始类型混用和未处理的变体。
+> DSH 自包含说明：本技能已随包打包，无需外部文档；按正文用类型/边界判据执行，环境差异按宿主实际可用工具落地。
 
-- 让非法状态不可表示：用判别联合或精确类型替代可任意组合出矛盾组合的松散字段与布尔。
-- 给有语义的原始类型打品牌（brand）：两个参数底层类型相同但含义不同（如 UserId 与 OrderId）时各给独立类型，只在创建时校验一次。
-- 外部数据未解析前一律视为无类型：JSON、RPC 载荷、CLI 参数、配置、环境变量和数据库行都在边界经过 parse 函数返回领域类型；schema 文件拥有形状时从权威 schema 派生类型，不手写平行类型；对变体分支做穷举检查。
+Make the compiler reject impossible states, mismatched primitives, and unhandled variants.
+
+- **Brand semantic primitives.** If two arguments share a primitive type but mean different things, give each its own type. Validate once at creation.
+- **External data is untyped until parsed.** JSON, RPC payloads, CLI args, config, environment variables, and database rows go through a parse function at the boundary that returns the typed model.
+- **Derive types from authoritative schemas.** When a schema file owns a shape, derive the type from it instead of hand-rolling a parallel one.
+
+For TypeScript syntax, see the **typescript-best-practices** skill.

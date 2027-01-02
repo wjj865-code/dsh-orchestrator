@@ -1,50 +1,56 @@
 ---
 name: create-verification-skill
-description: 从目标仓库代码生成项目级 .dsh/skills/verify-<app> 验收技能，驱动真实应用证明用户可观察行为，并用端到端实跑与证据门禁打通交付。
-whenToUse: 目标项目缺少脚本化方式驱动真实 UI/CLI/服务证明行为、用户要求「为这个仓库做验收/控制技能」，或高风险改动需要可重复的真实界面验收时；执行者写盘生成，协调者写入验收字段，验收者复跑。
+description: "Generate a project-local verification skill that drives your app the way a user does — any language, framework, or platform. Use for /create-verification-skill, \"make a control skill for this repo\", or when a project has no scripted way to prove UI/CLI/service behavior."
 license: MIT
 ---
 
-# create-verification-skill：生成并实证项目级验收技能
+> DSH 自包含使用说明（代替外部 adapter 文档，插件运行时不需要安装 pstack）：
+> - 本包 `skills/` 内的所有技能都已去掉 `disable-model-invocation`，直接用原生 `skill` 工具按 `name` 加载即可；不要按外部文件路径寻找它们。
+> - 文中 Cursor 名称按 DSH 对应关系执行：`Task` → 宿主 `subagent`（本插件按角色传 `agent_preset`）；`AskQuestion` → `ask_user_question`；`Grep`/`Glob` → `grep`/`glob`；`/loop` → `create_goal` 自动续跑（或后台脚本/结束回合接力）；`/deslop` → 环境内的 `deslop` 技能（无则手工清理 diff 中的冗余/样板代码）；`create-skill` → 直接编写并校验 `SKILL.md`。模型 slug 忽略，按本插件模型路由（`presetModels` / `orch-model-routing`）选择模型与 `reasoning_effort`。
+> - 控制面（control skill）：用目标表面上的可编程驱动手段（优先项目自带驱动脚本/CLI/HTTP/测试驱动；若当前环境确有 `control-ui`/`control-cli` 技能也可用）。`.cursor/skills/` 路径一律对应 `.dsh/skills/`。
+> - 若原文点名未随包的技能或 playbook（如 `arena`、`interrogate`、`figure-it-out`、`Hillclimb`、`poteto-agent`）：环境里有就加载；没有则按 poteto DSH 规则写明 `Skipped in DeepSeek Harness: <step>. <reason>.` 并继续；`arena` 缺位时可改用 `principle-exhaust-the-design-space` + `prototype` 工作流并行产出对比变体替代），跳过不算通过。
 
-> 来源：改编自 pstack `create-verification-skill`（Lauren Tan / poteto，MIT License），按 DeepSeek Harness 与 dsh-orchestrator 的技能目录、证据门禁和角色边界重写。生成物的读者是冷启动、第一次接触该仓库的下一个 agent。
+# Create a verification skill
 
-## 1. 何时使用与分工边界
+Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a project-local skill (`.dsh/skills/verify-<app>/`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
 
-- **何时用**：仓库没有一条命令就能启动真实应用、驱动核心旅程并留下可复跑证据的技能；或改动需要用户路径证明而非单测代理。
-- **角色边界**：只有 `orch-executor` 写目标仓库文件与脚本；协调者只读规划，把复跑命令与证据要求写进 execute 卡**既有 `验收` 字段**与 verify 卡**既有 `通过标准` 字段**（不增改字段）；`orch-verifier` 只读加载目标仓库生成的 `verify-<app>` 技能并重跑，不改目标文件。
+## 1. Interview the repo, not the user
 
-## 2. 从代码访谈仓库，不问能查到的事
+Answer these from the codebase and only ask the user what you cannot observe:
 
-从代码、package scripts、README、现有测试与配置回答五个问题，只问观察不到的：
+- **Surface:** what does a user actually touch? A web UI, a CLI/TUI, a desktop app, an API, a mobile app, a library? A repo can have several; pick the primary one and note the rest.
+- **Run:** how does the app start locally? Prefer the repo's own documented dev command (package scripts, Makefile, README quickstart). Note ports, env vars, seed data, auth.
+- **Drive:** how can an agent interact with it programmatically? Existing harnesses first — Playwright/Cypress specs, expect scripts, PTY helpers, curl-able endpoints, a debug port. Only then pick a generic recipe: browser/CDP for web and Electron, a tmux/PTY harness for CLI/TUI, plain HTTP for services.
+- **Observe:** what evidence can be captured? Screenshots, terminal transcripts, response bodies, logs, exit codes, DB state.
+- **Isolate:** can two instances run side by side (ports, data dirs, profiles)? If not, say so in the generated skill: refusing to double-drive a shared instance beats corrupting the user's session.
 
-- **Surface（界面）**：用户真正触碰什么——Web UI、CLI/TUI、桌面应用、HTTP API 还是库？多个界面选主界面并列出其余。
-- **Run（启动）**：本地怎么起？优先仓库自带 dev 命令；记端口、环境变量、种子数据、鉴权与从空数据目录到可用状态的初始化/迁移。
-- **Drive（驱动）**：agent 怎么以编程方式操作？先找现成 harness（Playwright/Cypress、PTY/tmux 脚本、curl 接口、调试端口），再选通用方案（浏览器/CDP、PTY、HTTP）。
-- **Observe（观测）**：能抓什么证据——截图、终端 transcript、响应体、日志、退出码、数据库行或落盘文件。
-- **Isolate（隔离）**：能否用独立端口、数据目录、profile 并排跑？不能就在技能里写明禁止同时驱动共享实例，绝不操作用户正在用的实例。
+If the checkout doesn't build or start as-is, fix that first (or report it precisely) before generating; a skill written against a broken base teaches wrong steps. When an irrelevant missing asset blocks startup (a static dir the API never serves, a sample config), the generated skill may create it, clearly marked as verification scaffolding, and remove it in cleanup.
 
-基线本身不能构建或启动时，先如实报告确切命令、退出码、报错与卡点（或在任务范围内修复后再继续）；不要对着坏基线编一份写着错误步骤的技能。
+## 2. Generate the skill
 
-## 3. 生成项目技能与功能地图
+Write `.dsh/skills/verify-<app>/SKILL.md` with YAML frontmatter (`name: verify-<app>` and a `description` that names the app, the surface, and when to reach for it — without frontmatter the skill never registers) and these sections, each grounded in what the interview actually found (no placeholders left):
 
-写到目标仓库根的 `.dsh/skills/verify-<app>/SKILL.md`（优先且应使用该路径，**绝不写 `.cursor/skills`**；本插件全局忽略规则包含 `.agents/`，写到 `.agents/skills` 下的技能不会进入 git）。frontmatter 含 `name: verify-<app>` 与点明应用、界面和触发场景的 `description`。`<app>` 必须是宿主接受的小写 kebab-case（仅小写字母、数字与连字符，如 `order-api`），目录名与 frontmatter `name` 都必须是 `verify-<app>`（如 `verify-order-api`）；不能用大写、下划线、空格或中文，否则生成的技能会被静默忽略。正文包含六节，全部填实测值不留占位符：
+- **Launch:** the exact command that starts the app for verification, and how to tell it's ready (a log line, a prompt). Launch must reach a usable state from an empty data dir, including any migrations and seed data. Ready means usable, not just that a process answers. A database health check can pass while its init scripts are still running. Include teardown. For a short-lived CLI or TUI there is no server to keep alive: launch means build the binary (or install deps) once, then start each drive in its own isolated PTY or tmux session.
+- **Doctor:** one read-only check that answers "is this instance worth driving?" — process up, right version/build, port owned by us, auth valid. An agent runs this first whenever anything looks off.
+- **Drive:** the harness recipe with real selectors/commands from this repo, not examples. Prefer stable handles (ARIA labels, data attributes, prompt strings, route paths) over coordinates and tab order.
+- **Evidence:** what to capture for a proof and where it goes. State the proof standards: exercise the real user path, not internal setters or test-only endpoints; capture the action and the resulting state, not just the final screen; verify side effects (files written, rows inserted, messages sent) alongside what's visible; mocks only where a production boundary already isolates the external system. When the safe path is a dry-run or test mode, verify what it actually skips by observing (files, network, git refs) rather than trusting its name: some dry-runs still touch the network or open a browser.
+- **Cleanup:** how to tear down instances the run created. Never kill by process name; kill what you started. Cleanup removes instances and scratch state, never the evidence: proof artifacts survive the teardown, in a location the skill names.
+- **Helpers:** any script the skill ships is executable and its invocation is shown in the skill body. A helper the reader has to reverse-engineer is not a helper.
 
-- **Launch**：精确启动命令与就绪判据（日志行/提示符/可服务状态），从空数据目录可达可用态（含迁移与种子数据），短命令 CLI 说明每次驱动如何在隔离 PTY 中起；附停止方法。
-- **Doctor**：一条只读检查，确认进程存活、版本/构建正确、端口归本次运行、鉴权有效；异常时先跑它。
-- **Drive**：带本仓库真实选择器/命令的驱动配方，优先 ARIA 角色、data 属性、提示符、路由路径等稳定句柄，不用屏幕坐标或 Tab 顺序。
-- **Evidence**：抓什么、放哪里。走真实用户路径而非内部 setter 或 test-only 端点；同时记录动作与结果状态及副作用（文件、行、消息）；mock 仅限生产边界本就隔离的外部系统；dry-run/test 模式要靠文件、网络、git ref 观察它实际跳过了什么。
-- **Cleanup**：只按本次记录的 PID/句柄停自己启动的进程，绝不按进程名乱杀；清理实例与临时数据但**绝不删证据**，证据留在技能指定位置。
-- **Helpers**：自带辅助脚本必须可执行，且在正文给出原样调用命令与参数说明。
+## 3. Seed the feature map
 
-同时生成 `features/README.md` 索引与 **3–5 个**核心用户功能文件（从路由、命令、菜单或文档找出）。README 写基线前置条件、驱动约定与证据标准；每个功能文件一段用户视角说明加四个固定 H2：`Sub-features`、`How to get to it (user POV)`、`Driving it with <harness>`（以 `Preconditions:` 开头，逐条列动作→精确命令→可观察结果）、`Gotchas`。种子数据缺旅程前置条件时旅程报失败并写进 `Gotchas`，**绝不削弱旅程来骗过验收**。
+Create `.dsh/skills/verify-<app>/features/README.md` plus one file per user-facing feature you can identify (aim for the top 3-5 to start, from routes, commands, menus, or docs). Follow the shape in [`references/feature-map-example/`](references/feature-map-example/), with a README index and one file per feature. Each file answers, from the user's point of view: what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works. The four H2s are `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`. If the seed data lacks a precondition that a journey needs, the journey reports a failure and the reason goes in that feature's `Gotchas`. Never weaken the journey to make it pass. The map is the repo's maintained verification source; a proof that drives one convenient entry point is incomplete when the map lists others.
 
-## 4. DSH 与 dsh-orchestrator 集成规则
+## 4. Prove the generated skill before handing it over
 
-- **过证据门禁的命令**：复跑主命令必须是当前证据门禁实际识别的既有入口（以当前门禁规则或任务卡说明为准，优先使用项目自带的测试/类型检查/lint 入口；非 Node 项目不强制 `package.json` 或 pnpm），并由目标项目已有工具链执行；不单靠任意脚本或辅助脚本。生成的 SKILL.md 写明实际主命令与参数；辅助脚本只做启动/驱动辅助，由 Helpers 调用，不能代替主验收命令。
-- **产物不自我作废**：证据与临时输出写到已 gitignore 的 `.dsh-orch/reports/verify-<app>/`（或仓库已忽略的目录）。验证过程中落出未忽略文件会让本次验证不计证据并使旧证据失效。
-- **验收写入位置**：协调者在 execute 卡既有 `验收` 字段与 verify 卡既有 `通过标准` 字段写明验证主命令（必须是当前证据门禁识别的既有入口）、要驱动的功能 ID 与期望证据文件；生成的技能位于 `.dsh/skills/verify-<app>`，验收者加载目标仓库的该技能并按同一验收复跑。
+Run its own instructions end to end once: launch, doctor, drive ONE mapped feature (one is enough; the map exists so later runs can cover the rest), capture evidence, clean up. After cleanup, confirm the evidence still exists at the named location — a cleanup that eats the proof fails this step. Fix what fails, and run the generated cleanup after every failed iteration too, so broken attempts don't strand processes and ports. A generated skill that was never executed is a draft, not a deliverable. If you proved it in a stand-in for the real target (a container in place of a fresh VM, a local stack in place of a remote one), list every setup step the stand-in did that the target will not. Those steps stay unverified until a run on the real target covers them.
 
-## 5. 交付前自己端到端跑一次
+## 5. Offer the maintenance loop
 
-移交前严格按生成技能的指令完整执行一次（**Prove It Works**）：Launch → Doctor → 驱动功能地图中**一个**功能（地图供后续覆盖其余）→ 抓证据到指定目录 → Cleanup → 确认清理后证据文件仍存在且可读。每轮失败迭代后也跑 Cleanup，避免残留进程占端口。没实跑过的生成技能只是草稿不是交付物；若借用了替身环境（如本地栈代替远端），列出替身额外做的准备步骤并标为未在真实目标验证。交付后随仓库演进同步更新 `features/` 地图保持其诚实。
+Point the user at `/maintain-verification-skill` for keeping the map honest as the app changes. Suggest a cadence only if they ask.
+
+
+## 本插件证据门禁与产物集成补充（dsh-orchestrator 特有）
+
+- **计入状态证据的命令**：插件证据门禁只认前台 Shell 成功执行（退出码 0、未超时/未中止）且命中既有识别入口的命令：`pnpm (run|-r run) test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn (run) test|typecheck|build|lint`、`bun test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`。生成的技能照常驱动用户旅程取证；若需要同时计入插件的写后证据门禁，在生成技能的 `SKILL.md` 中另写明上述入口里的项目门禁主命令，协调者把它写进 execute 卡 `验收` / verify 卡 `通过标准`（不新增任务卡字段）。
+- **产物不自我作废**：证据截图/日志/临时输出放到已被 gitignore 的 `.dsh-orch/reports/verify-<app>/`（或项目已忽略的目录）。验证过程中写出未被忽略的源码外产物会使本次验证不计证据并作废旧证据。验收者加载 `.dsh/skills/verify-<app>` 时只复跑不自行重新生成；生成新技能由执行者承担。

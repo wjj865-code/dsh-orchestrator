@@ -1,16 +1,15 @@
 ---
 name: principle-attack-the-premise
-description: 攻击前提原则：当两个以上共享同一前提的修复都未通过同一门禁时应用，先写下并直接验证该前提再写下一个修复。
-whenToUse: 多个基于同一假设的修复连续在同一检查或验收门禁失败、准备再试一次同类补丁时加载。
+description: "Apply when two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it."
 license: MIT
 ---
 
 # Attack the Premise
 
-当两个或以上共享同一前提的修复栽在同一门禁时，该怀疑的是前提本身，而不是继续微调修复细节。
+When two or more fixes that share one premise have failed the same gate, suspect the premise, not the fixes.
 
-- 写下前提：用一句话写出所有失败修复共同默认的假设。
-- 先测前提再写修复：找一个若前提为假结果就会不同的观察或实验，直接运行它；看失败如何分布，不只看失败幅度。
-- 若证据推翻前提，找出失败案例共有而旧前提未解释的共性；若某部分总落在失败一侧，改掉让它落在那里的结构，而不是再加一层善后机制。
+- Write the premise down: the one sentence every failed fix assumed.
+- Test it before the next fix. Find an observation that would come out differently if the premise were false, and make it. Look at how the failures are distributed, not only at how large they are.
+- If the evidence contradicts the premise, look for what the failures share that it did not predict. If one part always lands on the losing side, change what puts it there instead of adding a mechanism that cleans up after it.
 
-前提未写下并测试之前，不开始下一个修复。
+Do not start the next fix before the premise is written down and tested.

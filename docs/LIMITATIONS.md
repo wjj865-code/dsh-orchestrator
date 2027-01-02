@@ -45,7 +45,7 @@
 - 子代理、任务板、worktree、技能、文件与 Shell 工具全部来自官方插件。某个官方插件被裁掉或版本不兼容时，对应能力直接消失；本插件没有替代实现。
 - `team_task_*` 与公开 `agentTeam` 投影需要官方 `dsh-agent-team`/`sessionProjections`/`subagents`。Team 未启用时协调者没有任务板，只能靠 `subagent` 直接派活；此时 `orch_mode start` 拒绝，executor 的写任务门禁也因投影不可用或无本人 `in_progress` 任务而 fail-closed 拒绝（即使 Team `enabled=false` 时投影仍可读，门禁仍按本人 `in_progress`、任务 id 高于边界水位与同 Team root 判定）。官方 Team 工具结果里的 owner 名仅是 `ownerId` 的展示映射，插件比较原始 `ownerId`。
 - worktree 工具挂载在协调者与执行者预设（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`）；默认流程协调者先进入一次、常规派发的 executor 继承 W 无需再 enter/exit，但 executor 仍保留工具以支持助理直派自行进入/切换，导航守卫不 blanket 拒绝受管子代理。协调者已在 linked worktree 时二次 enter/create 被拒，活动编排期间 exit 被拒（complete/cancel 后可退出），该守卫仅作用于协调者 preset，不误伤直派 executor。任何角色 enter/create 前都先 ensure 全局 ignore；本包配置目录 `<repo>/.agents/worktrees`（宿主可改），由全局 ignore ensure 保护。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
-- 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。verifier 的 `skill` 工具也依赖官方 `skill-filesystem`/`tool-skill` 与随包 `karpathy-guidelines`，缺失时只是无法加载，不扩大写权限。
+- 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。verifier 的 `skill` 工具也依赖官方 `skill-filesystem`/`tool-skill` 与随包 `skills/principles`、`skills/workflows` 技能目录，缺失时只是无法加载，不扩大写权限。
 
 ## 助理与会话入口
 

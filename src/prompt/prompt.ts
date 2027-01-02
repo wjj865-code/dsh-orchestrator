@@ -16,9 +16,9 @@ import { invoke } from '../guard/team.ts'
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, ...MANAGED_PRESETS])
 
 const ROLE_HINT: Record<string, string> = {
-  [COORDINATOR_PRESET]: '禁止写文件/Shell；按 persona 四档表判级并加载对应技能；派发默认新派 fresh worker（规则见 throughput-checkpoint），仅当依赖该代理独有状态（未提交改动、checkout、仍在运行进程）才 send_message 续派；有依赖串行、独立才并行；任务板用原生 subject/description（首行声明回报模板）；派发即上下文指针（Guard the Context Window 原则 / principle-guard-the-context-window）：〈任务单〉只给目标/范围/验收/边界与 file:line 或相对路径指针，不粘贴大段源码、日志或台账，子代理切片读取、只回模板短字段与关键输出，长细节落 .dsh-orch/reports/ 并引相对路径；默认〈交付汇报〉，过程按需〈进度心跳〉；你只引已有报告相对路径，不写盘；验收先看证据，高风险或自证不足才派 orch-verifier。',
-  [EXECUTOR_PRESET]: '技能路由：先 skill 加载 engineering-principles，按需加载 principle-<slug> 与 verify-<app>，需端到端证明且无对应技能时评估 create-verification-skill；继承协调者 worktree 直接工作，直派任务按 isolation 切换；可自建/claim 写任务，完成/释放/改派/删除后立即拒写；守任务范围；按任务单给的 file:line/路径切片读取、不重复读；默认〈执行回报〉填实际 task id（无则省），字段与超长报告落点以 executor-protocol 与当前回报模板为准。',
-  [VERIFIER_PRESET]: '技能路由：先 skill 加载 engineering-principles，按需加载 principle-<slug> 与工作流（bug-fix/refactor/perf-issue/prototype），项目已有 verify-<app> 先加载复跑；只读复查改动面与直接依赖，不写源码/配置/状态；只按 persona 与已加载原则/工作流核对证据，必审 change-size 与 project-standards；验证须在最后一次写入之后；按 diff 与给定 file:line 切片读取；默认〈验收回报〉给 VERDICT（PASS/FAIL/ENV-BLOCKED）/证据(file:line 与未覆盖)/复现(命令、退出码、关键输出)，完整报告是交付物例外，超长落报告引相对路径；沙箱拒绝记 ENV-BLOCKED。',
+  [COORDINATOR_PRESET]: '只读；判级、fresh worker/续派与指针规则按 persona；任务板与波次按 orch-execute 与 throughput-checkpoint，回报模板见上。',
+  [EXECUTOR_PRESET]: '写入门禁见下行；隔离、自测与回报结算按 executor-protocol，模板见上。',
+  [VERIFIER_PRESET]: '只读复查改动面与直接依赖；审查维度、证明底线与回报模板按 persona 与已加载原则/工作流。',
 }
 
 export function renderStatusCard(state: OrchState, preset: string | undefined): string {

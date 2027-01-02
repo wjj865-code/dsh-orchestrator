@@ -6,7 +6,7 @@ whenToUse: 「先计划」档批准后任务图就绪、准备波次派发子代
 
 # orch-execute：poteto 波次执行在插件内的落地
 
-本技能只写插件特有的运行契约；拆波与 worker 选择按 `throughput-checkpoint`，任务类型流程按 `bug-fix` / `refactor` / `perf-issue` / `prototype`，上下文按 `principle-guard-the-context-window`，完成证明按 `principle-prove-it-works`，提交节奏按 `principle-sequence-verifiable-units`（均在随包技能目录，按需 `skill` 加载）。
+本技能写协调者侧的波次、任务板与派发契约；执行者门禁/自测/结算细节直接引用 `executor-protocol`（已挂载到协调者 `customSkillDirs`，按需 `skill` 加载），拆波与 worker 选择按 `throughput-checkpoint`，任务类型流程按 `bug-fix` / `refactor` / `perf-issue` / `prototype`，上下文按 `principle-guard-the-context-window`，完成证明按 `principle-prove-it-works`，提交节奏按 `principle-sequence-verifiable-units`（均在随包技能目录，按需 `skill` 加载）。
 
 ## 1. 拆波与顺序
 
@@ -23,9 +23,9 @@ whenToUse: 「先计划」档批准后任务图就绪、准备波次派发子代
 
 ## 3. 派发硬规则（`subagent`）
 
-- 顶层显式传 `agent_preset`：探索 `orch-explorer`、计划 `orch-planner`、执行 `orch-executor`、验收 `orch-verifier`；不得只靠 `name`/`description`/`prompt` 或默认值。逐个直接调用，不塞进可能丢字段的包装。派发后、授权写前核对实际角色/工具面（可让执行者 `orch_mode status` 自报）；错派即停，换名新建（`send_message` 改不了角色）。
-- 模型路由：静态 `presetModels` 已配完整路由的角色按其运行时「预设模型路由」给定的 `provider`/`model`（列了 `reasoning_effort` 同时传）派发，`orch-assistant`/`orch-coordinator` 跟随部署默认；未配静态路由的受管角色新建前加载 `orch-model-routing` 按难度选型。`send_message` 续派沿用既有会话模型。
-- 每次派发在「边界」（或验收字段）点名需 `skill` 加载的匹配工作流、真正相关的 `principle-*` 叶子；项目已有 `verify-<app>` 时点名准确名称与门禁主命令/旅程要求先加载复跑；确需项目级端到端验收且缺 `verify-<app>` 时点名 `create-verification-skill` 让 executor 生成并实跑（不硬塞无关原则/技能，不强制署名）。
+- 顶层显式传 `agent_preset`：探索 `orch-explorer`、计划 `orch-planner`、执行 `orch-executor`、验收 `orch-verifier`；不得只靠 `name`/`description`/`prompt` 或默认值。优先逐个直调、不塞进可能丢字段的包装；确需并行调用时逐个确认每次调用都带 `agent_preset`。派发后、授权写前核对实际角色/工具面（可让执行者 `orch_mode status` 自报）；错派即停，换名新建（`send_message` 改不了角色）。
+- 模型路由：静态 `presetModels` 已配完整路由的角色按其运行时「预设模型路由」给定的 `provider`/`model`（列了 `reasoning_effort` 同时传）派发，`orch-assistant`/`orch-coordinator` 跟随部署默认；未配静态路由的选型规则见 `orch-model-routing`（按需加载）。续派沿用会话模型。
+- 每次派发在「边界」（或验收字段）点名需 `skill` 加载的匹配工作流、真正相关的 `principle-*` 叶子；项目验收技能（`verify-<app>` 复跑与 `create-verification-skill` 生成）按随包 `create-verification-skill` 工作流「本插件证据门禁与产物集成补充」与 `executor-protocol` 执行：在 `验收` 字段写明技能名或主命令要求，缺技能且需端到端证明时点名 executor 先 `skill` 加载该工作流生成并实跑（不硬塞无关原则/技能）。
 
 ## 4. Worktree 与并发边界
 
@@ -36,17 +36,17 @@ whenToUse: 「先计划」档批准后任务图就绪、准备波次派发子代
 ## 5. 官方 Team 任务板与写门禁
 
 - `team_task_create` 用原生 `subject`（动作开头短标题）/`description`/`write_scopes`/`blocked_by`；`status`/`owner`/`ready`/`revision`/`writeScopeWarnings` 由板维护，用 `claim`/`release`/`complete`/`edit`/`set_dependencies`/`reassign`/`delete` 与 `expected_revision` CAS 更新，不写进 subject/description。正式流程 Lead `reassign` 给具名执行者，执行者也可自建/claim。`blocked_by` 只放原生前置 id。
-- 五型任务卡是提示层约定（宿主 schema 不变）：首行 `【<中文卡名>｜回报：<中文模板名>（<report id>）】`，随后按字段顺序写 `字段：值`，空/缺省可选整项省略，未知 key 忽略，不解析不校验。五型对应与字段：
+- 五型任务卡是提示层约定（宿主 schema 不变）：首行 `【<中文任务卡名>｜回报：<中文模板名>（<report id>）】`（中文任务卡名为探索任务/计划任务/执行任务/验收任务/通用任务），随后按字段顺序写 `字段：值`，空/缺省可选整项省略，未知 key 忽略，不解析不校验。五型对应与字段：
 
 | 任务卡（report id） | 字段（加粗为可省可选项） |
 | :--- | :--- |
-| explore 探索（`exploration-report`） | 问题 / 范围 / 证据要求 / **边界** |
-| plan 计划（`plan-summary`） | 决策 / 约束 / 交付 / **边界** |
-| execute 执行（`execution-report`） | 目标 / 交付 / 验收 / **边界** |
-| verify 验收（`verification-report`） | 复核对象 / 通过标准 / 复现要求 / **边界** |
-| general 通用（`general-report`） | 目标 / 范围 / 验收 / **边界** |
+| explore 探索任务（`exploration-report`） | 问题 / 范围 / 证据要求 / **边界** |
+| plan 计划任务（`plan-summary`） | 决策 / 约束 / 交付 / **边界** |
+| execute 执行任务（`execution-report`） | 目标 / 交付 / 验收 / **边界** |
+| verify 验收任务（`verification-report`） | 复核对象 / 通过标准 / 复现要求 / **边界** |
+| general 通用任务（`general-report`） | 目标 / 范围 / 验收 / **边界** |
 
-- `write_scopes` 仅 advisory 非锁（explore/plan/verify 建议 `[]`，execute/general 按相对 W 根填写）。写任务门禁只认本人 `in_progress` 官方任务、id 高于当前边界水位、Team root 与边界一致（空/畸形 `write_scopes` 也合格；不要求 active/enabled；投影缺失/异常 fail-closed；`team_task_*`、只读/控制工具豁免），不按路径拦截、不拒绝自授权；任务 `complete`/`release`/改派/删除后下一次非豁免写立即拒写。缺边界/水位旧/Team root 不一致由当前执行者所属 Team 协调者用自身 root 调 `orch_mode start/cancel` 重建（旧边界 Team 无效；目标被其他 Team active 占用先结束占用）。官方 `writeScopeWarnings` 仅提示不阻断不授权，pending-pending/completed/大小写或别名可能漏报，没 warning 不等于授权；插件不复制 warning。
+- `write_scopes` 仅 advisory 非锁（explore/plan/verify 建议 `[]`，execute/general 按相对 W 根填写），不按路径拦截。写任务门禁的完整口径（本人 `in_progress`、id 高于水位、同 Team root、投影 fail-closed、豁免与任务结束即拒写）见 `executor-protocol`「权限、写任务门禁与范围」，协调者已挂载 `skills/worker`，需要核对时 `skill` 加载。缺边界/旧水位/Team root 不一致由当前执行者所属 Team 的协调者用自身 root 调 `orch_mode start/cancel` 重建（旧边界 Team 无效；目标被其他 Team active 占用先结束占用）。官方 `writeScopeWarnings` 仅提示不阻断不授权且可能漏报，没 warning 不等于授权；插件不复制 warning。
 
 ## 6. 派发消息、回报模板与落盘
 
@@ -61,9 +61,11 @@ whenToUse: 「先计划」档批准后任务图就绪、准备波次派发子代
 | 执行回报 | 改动 / 验证 /（风险） |
 | 验收回报 | 结论 / 证据 / 复现 |
 | 交付汇报 | 交付 / 验证 /（风险）/（后续） |
-| 进度心跳 | 阶段 / 进度 /（阻塞）（首字段为任务） |
-| 通用回报 | 结论 /（改动）/ 验证 /（风险）（首字段为任务） |字段语义：改动写实际文件、分支与 worktree 路径（无改动或阻塞写明）；验证写实际命令/退出码/关键输出（有验证动作必写）；风险/待定/建议写未决与阻塞；验收结论以 `VERDICT: PASS`/`FAIL`/`ENV-BLOCKED` 开头，证据写 diff 范围/阻塞 file:line/未覆盖项，复现写命令/退出码/输出；探索发现写事实/根因/阻塞，证据写分级+file:line+复现。
-- 子代理结束消息即报告，默认不落盘；超短消息承载的详细版：explorer/planner/verifier 用 `orch_write_report({slug,content})` 写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`（slug 不含角色前缀，参数约束见工具 description），executor 用常规写文件工具写 `executor-<slug>.md`（小写 kebab、同 W 唯一）。报告目录已 gitignore、豁免快照守卫、不进 commit/tag/tarball、不刷新 `lastWriteAt`/不使证据 stale、不记违规；禁写 `src/`、`docs/`、`reports/`。消息只留短字段并引相对路径；planner 完整计划草稿与 verifier 完整验收报告是交付物例外（不受 200 字限制，先给短摘要，不为字数删证据）；assistant/coordinator/sentinel 不写盘，只引用已有报告并按需 `present`（协调者引用前确认路径存在于当前 W）。写回报/结论若原则影响了决定，按 `engineering-principles` 署名约定在末尾加“依据的原则”行（只列已加载且真正用到的叶子，无则省略；协调者汇总子代理该行）。
+| 进度心跳 | 阶段 / 进度 /（阻塞） |
+| 通用回报 | 结论 /（改动）/ 验证 /（风险） |
+
+字段语义：执行回报按 `executor-protocol`、计划摘要按 `plan-protocol`、验收回报按 `orch-verify`（协调者均已挂载，直接引用不重复展开）；探索回报（explorer 无技能）按——发现写事实/根因/阻塞，证据写证据分级 + file:line + 复现，建议写下一步/待确认分叉（可省）。
+- 子代理结束消息即报告，默认不落盘；超短消息承载的详细版：explorer/planner/verifier 用 `orch_write_report({slug,content})` 写当前 W 的 `.dsh-orch/reports/<role>-<slug>.md`（slug 不含角色前缀，参数约束见工具 description），executor 用常规写文件工具写 `executor-<slug>.md`（小写 kebab、同 W 唯一）。报告目录已 gitignore、豁免快照守卫、不进 commit/tag/tarball、不刷新 `lastWriteAt`/不使证据 stale、不记违规；禁写 `src/`、`docs/`、`reports/`。消息只留短字段并引相对路径；planner 完整计划草稿与 verifier 完整验收报告是交付物例外（不受 200 字限制，先给短摘要，不为字数删证据）；assistant/coordinator/sentinel 不写盘，只引用已有报告并按需 `present`（协调者引用前确认路径存在于当前 W）。原则署名与子代理署名行的汇总保留按 `engineering-principles`「使用约定」。
 
 ## 7. 执行期管理与阻塞
 

@@ -1,17 +1,21 @@
 ---
 name: throughput-checkpoint
-description: 派发前吞吐检查点：阻塞前置、独立工作流、共享可变状态、最小安全拆分四项检查；默认 fresh worker，仅独有状态才续派。
+description: poteto 吞吐检查点：Blocking first steps、Independent workstreams、Shared mutable state、Smallest safe decomposition 四项检查；Fresh subagents by default。
 whenToUse: 协调者拆分任务 DAG、准备并行派发或进入下一波次前加载；单任务或串行派发时也可用于确认无需并行。
 license: MIT
 ---
 
-# throughput-checkpoint：派发前四项检查
+# throughput-checkpoint：poteto 派发前四项检查
 
-> 来源：改编自 pstack feature playbook 的 throughput checkpoint（poteto / Lauren Tan，MIT License），按 dsh-orchestrator 编排术语重写。
+> 来源：poteto `feature` playbook 的 throughput checkpoint 与 code-coupled 段落，以及 `poteto-mode` Subagents 的 Fresh subagents 规则（pstack / Lauren Tan，MIT License），逐条对应翻译，随包自包含。
 
-派发前逐项回答并写进计划/任务卡（不适用写 `n/a` 原因），阶段边界重估：
+派发前把四项检查写成四项 todo 项并逐项回答（真正不适用的项如单文件、无扇出也保留该项并写 `n/a: <原因>`，不要删掉该项），阶段边界重写检查：
 
-- **Blocking first steps**：哪些前置与门禁必须先过，过了再扇出。
-- **Independent workstreams**：哪些分片能独立验收、写域不重叠，可并行；有依赖或写域重叠的串行。
-- **Shared mutable state**：并发写同一文件/状态/key 先拆所有权（`principle-separate-before-serializing-shared-state`），拆不了再串行；同一 worktree 内写任务串行。
-- **Smallest safe decomposition**：强耦合改动（同一功能、一次迁移）归一个 owner，把四项检查内联给它；父级并行只给独立产物（审计、跨子系统调查、独立实验）。**Fresh subagents by default**：修复、追问、重试、下一队列项默认新派 worker（`subagent`），附原任务单、后续指令与上一代理报告/分支；只有依赖该代理独有且难迁移的状态（未提交改动、checkout、仍在运行进程）才 `send_message` 续派；不靠打断在跑代理，也不为省重读而续派。
+- **Blocking first steps（阻塞前置）**：门禁必须在扇出之前先跑过——列出哪些前置与门禁必须先通过，过了才扇出。
+- **Independent workstreams（独立工作流）**：不相交的文件、服务或层可以并行；共享写入的必须串行。
+- **Shared mutable state（共享可变状态）**：默认把目标拆开（`principle-separate-before-serializing-shared-state` 原则）；只有真正的不变量才串行化。
+- **Smallest safe decomposition（最小安全拆分）**：如果单个 worker 最好，就明确说出为什么。
+
+**Code-coupled work / Parent fan-out / Fresh owner（poteto feature 原版约束）：** 代码强耦合的工作（同一个功能、一次迁移）交给单个 owner 并把 checkpoint 内联给它，由它在阻塞阶段之后内部扇出。父级层面的扇出只给产出独立工件的分片（审计、跨子系统调查、相互竞争的实验）。阶段边界重写 checkpoint。开一个新的 owner，而不是靠打断串起一串指令。
+
+**Fresh subagents by default（poteto Subagents 原版规则）：** 修复轮、追问、重试或下一个队列项默认交给新子代理，附原 brief、后续全部指令以及上一代理的报告与分支；只有当工作依赖存在该代理里且搬运代价高的状态（它的 checkout、未提交改动或它仍在运行的进程）时才恢复（resume/`send_message`）已有子代理。

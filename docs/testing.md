@@ -9,7 +9,7 @@
 | `pnpm test` | `pretest`：typecheck → build:client → check:client → build:server → check:metrics → check:boundaries → check:contracts → check:tests → check:docs → check:docrefs，然后 `node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning "test/**/*.test.ts"` | 0 fail，无挂起 |
 | `pnpm run test:tool-failure-advice` | `packages/tool-failure-advice` 的独立测试，不在 `pnpm test` 里，CI 单独一步 | 0 fail |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.client.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
-| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、代码/类型棘轮；断言数只统计报告，不设下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
+| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类与类型/错误处理硬棘轮（`as`、`any`、`@ts-ignore`、`catch`）；代码行、AST 语句、`?:` token 与断言数只报告不设限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
 | `pnpm run check:tests` | 测试卫生：`test.skip`/`test.only`/TODO 占位、白名单外读取 `src/`/`skills/`/`cordis.patch.yml` 源码文本（词法门禁：路径放在常量里、`t.skip`、行尾内联 TODO 不在检测范围） | exit 0 |
@@ -50,7 +50,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 | 门禁 | 防的是什么 |
 |---|---|
 | `check:boundaries` | 内核反向依赖脚本/测试、根模块 import `src` 之外的东西 |
-| `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、代码/类型棘轮；断言数只报告，不作下限 |
+| `check:metrics` | 死导出回流（含新增死导出）、绕过 zod 的裸 `JSON.parse`、类型与错误处理质量棘轮及超长函数；代码行/语句/`?:` token/断言数只报告 |
 | `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
 | `check:tests` | 测试被跳过或占位、白名单外读源码文本做实现锁 |
 | `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404、阶段产物目录（`docs/superpowers`、`docs/probes`、`reports`）回流 |
@@ -64,7 +64,7 @@ test/release/       tarball 冒烟（打包后加载入口）
 `scripts/probe-dsh-bundle.mjs` 打包当前工作树，在临时 `DSH_HOME` 安装并启动本机 Desktop 的 `dsh web`，隔离 HOME/GIT_CONFIG_GLOBAL/XDG，不改真实 profile。目标仓不预置 worktree 池或状态目录的 ignore 规则。检查项：
 
 - **工作区**：宿主登记指挥舱与目标仓；助理工具列出两者的 ID 和目录，分别按 ID 向指挥舱派协调者、向目标仓直派探索者，核对新会话的工作区归属与有效 cwd。指挥舱的协调者再按目标 `workspace_id` 调用 `workspace_active_branches`，必须返回目标仓目录和 `main`，不能误用自身 cwd（`checks.assistant`、`checks.activeBranches`）。
-- **预设和工具**：七个预设加载，哨兵工具表空且不在派发白名单；其他六个能查活跃分支。根夹具工具对 `standard` 可见，窄 deny 对协调者与四个受管角色生效；助理按完整允许清单检查，隔离环境不加载自动记忆。协调者与执行者有 worktree 导航，协调者另带只读 read/glob/grep 且无写与 Shell，三只读子角色无写文件工具但保留只读检索和 Shell，四受管角色均有 `ask_user_question`、无 `job_*`；验收者实调 `skill` 读取 `karpathy-guidelines`。
+- **预设和工具**：七个预设加载，哨兵工具表空且不在派发白名单；其他六个能查活跃分支。根夹具工具对 `standard` 可见，窄 deny 对协调者与四个受管角色生效；助理按完整允许清单检查，隔离环境不加载自动记忆。协调者与执行者有 worktree 导航，协调者另带只读 read/glob/grep 且无写与 Shell，三只读子角色无写文件工具但保留只读检索和 Shell，四受管角色均有 `ask_user_question`、无 `job_*`；验收者实调 `skill` 读取 `principle-laziness-protocol`。
 - **原生 PTC 与 Desktop CUA**：`--ptc-root --skip-build` 核对受限预设无原生 `run_code`，执行者继承 PTC 根并实调读写绑定，内置 `ptc` 作正控制。`checks.cuaProbe` 单列 `cua_run_code` 的 agent-own 注册、可见性、拒绝码和副作用：五个受限预设仍能看到宿主注册的 schema，但调用应被守卫拒绝；哨兵空 native 根可先返回 `UNKNOWN_TOOL`。执行者在 overlay 的 CUA 正控制按实际 `ran`、`environmentBlocked` 和错误详情记录；环境阻塞不证明可执行。守卫本身的角色分支见 `test/kernel/program-tool-guard.test.ts`。
 - 主仓里协调者 `orch_mode start` 被拒且无 `.dsh-orch/state.json`/全局 ignore 副作用，`status` 只读可读；受管子代理调 `orch_mode` 写动作被拒；协调者首次 `enter_worktree({ name, from: 'main' })` 前幂等 ensure 临时全局 ignore 含 `.agents/`、`.dsh-orch/`，`git check-ignore` 在目标仓生效而本地 `.gitignore` 未变；二次 enter 被导航守卫拒绝且工作目录不变。
 - A/B 各自进入唯一 worktree 并 `orch_mode start`（公开 `agentTeam` 投影需可用、enabled 且无遗留 in_progress；主仓与无 Team 的路径 fail-closed）。用确定性 fixture 在两个 W 内创建 executor/verifier 会话并走宿主 `tools.execute`（不宣称完整多会话模型调度已实跑）：executor fixture 的任务边界由测试在其 W state 写入与自身 Team 根匹配的种子（watermark 0），不声称 probe 创建了真实非 Lead 子代理或端到端验证了旧任务水位拒绝（由 kernel 行为测试覆盖）；真实公开面 `subagents.rootOf → root.session → sessionProjections.getProjections(root.session,['agentTeam'])` 预检记录视图/`enabled`/tasks/无 failure，再由 executor 自建并 claim/reassign 官方任务获得本人 `in_progress`；无任务写被 pre-execute 拒绝为 `ORCH_TASK_REQUIRED` 且不落盘；B 写/验只改 W B、A 写/验只改 W A；A 持任务写 `write_scopes` 之外路径成功（advisory 不按路径拦截），无写域违规但证据 stale、`orch_mode complete` 被拒、B 状态逐字节不变；A 复验后官方 `release` 立即拒写为 `ORCH_TASK_REQUIRED`，自 `claim` 恢复，官方 `complete` 再拒写且文件内容不变，受管 status 只含阶段/身份/违规摘要；最终复验通过 `orch_mode complete`、`exit_worktree` 退回主仓；B 保留自己的任务/证据/零违规并以新鲜证据 `complete`；另以直派 executor 真机调用 `enter_worktree`/`exit_worktree`（含 `directExecutorWorktree` 报告项）。

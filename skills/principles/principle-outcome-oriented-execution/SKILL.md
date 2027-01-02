@@ -1,14 +1,21 @@
 ---
 name: principle-outcome-oriented-execution
-description: 结果导向执行原则：执行有明确阶段边界的计划内重写或迁移时应用，向可验证的目标架构收敛，不保留一次性兼容代码来维持平滑中间态。
-whenToUse: 进行有明确阶段划分的重写、迁移或架构替换，需要决定是否保留临时兼容层时加载。
+description: "Apply during planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture; don't preserve smooth intermediate states with throwaway compatibility code."
 license: MIT
 ---
 
 # Outcome-Oriented Execution
 
-优化目标是预期且可验证的终态，而不是让每一步中间状态都平滑可用。
+Optimize for the intended, verifiable end state rather than preserving smooth intermediate states.
 
-- 终态完整性优先于过渡态稳定：要求每个中间步骤都不破，往往会造出长命债式的临时兼容代码。直接收敛到目标架构，在明确的验证边界证明正确性。
-- 护栏：只用于有明确阶段边界的计划内重写或迁移；事先声明哪些临时破坏是可接受的（有界、已规划、可逆）。
-- 迁移期间对正在改动的区域保留高信号检查；计划完成时必须通过完整的静态检查与运行时验证。
+**Why:** Keeping every intermediate step fully stable often creates temporary compatibility code that becomes long-lived debt. Converge on the target architecture and prove correctness at explicit verification boundaries.
+
+**Core rule:**
+- Prioritize end-state integrity over transitional stability
+- Intermediate breakage is acceptable when it is planned, scoped, and reversible
+
+**Guardrails:**
+- Use this for planned rewrites and migrations with explicit phase boundaries
+- Declare where temporary breakage is acceptable
+- Keep high-signal checks for actively touched areas while migrating
+- Require full static and runtime verification at plan completion

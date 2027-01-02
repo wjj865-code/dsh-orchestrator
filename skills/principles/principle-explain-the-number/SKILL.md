@@ -1,15 +1,14 @@
 ---
 name: principle-explain-the-number
-description: 解释数字原则：在测量前以及信任、报告或依据任何测量数字（加速比、回归、吞吐、延迟、评测结果）决策前应用，找出限制因素并排除测错对象。
-whenToUse: 准备跑性能/评测基准、汇报一个测量数字，或根据某个数字下结论和做决定时加载。
+description: "Apply before you measure, and before you trust, report, or act on a number you measured: a speedup, a regression, a throughput, a latency, or an eval result. Find what limits it, and rule out that it measured something other than the work you think."
 license: MIT
 ---
 
 # Explain the Number
 
-测量数字只有解释了来源和边界才可用。
+- **Write the decision before you run.** Name the result that would change it, and the noise floor. Stop when the run-to-run spread is larger than the effect.
+- **Ask "why not double?"** Name the resource or code path that bounds the result, from a profile or counters taken during a run. A guess from reading the code is not a limiter.
+- **List what else the number could be measuring** (errors, skipped or cached work, code that never ran, an untuned side, noise, a piece too small to matter) and rule out each one with evidence.
+- **Keep the run count, the spread, and the limiter with the number.**
 
-- 先写下决策再运行：说明什么结果会改变决定、噪声底线是多少；若多次运行的波动大于效应本身，先停手改测量方法。
-- 追问「为什么不能翻倍」：从运行中的 profile 或计数器指出限制它的资源或代码路径；只读代码猜出的瓶颈不算限制因素。
-- 列出这个数字还可能在测什么（报错、跳过或命中缓存的工作、没跑到的代码、未调优的一侧、噪声、小到无关紧要的片段），逐一用证据排除；评测还要核对每次是否真完成了任务、差距是否跨试验与模型稳定、场景是否重要。
-- 报告数字时一并带上运行次数、波动范围与限制因素。
+For a performance number, run the [benchmark-checklist](../../workflows/benchmark-checklist/SKILL.md) skill. For an eval result, ask whether every run did the task, whether the gap holds across trials and models, and whether the scenario matters.

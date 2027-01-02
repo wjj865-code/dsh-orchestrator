@@ -1,14 +1,10 @@
 ---
 name: principle-laziness-protocol
-description: 懒惰协议原则：重构、评估 diff 大小或想添加抽象、层、信号传递时应用，偏向删除与能解决当前问题的最小改动。
-whenToUse: 做重构、审查 diff 体量、准备新增一层抽象/封装或把信号在多模块间穿线时加载。
+description: "Apply when refactoring, evaluating diff size, or tempted to add abstractions, layers, or signal threading. Bias toward deletion and the smallest change that solves the problem."
 license: MIT
 ---
 
 # Laziness Protocol
 
-偏向删除和最小改动，用最少的代码解决当前真实存在的问题。
-
-- 合并决策点：同一个选择不要在多处重复做。把它收拢到一个真源，再把结果作为简单标志或参数传出去。
-- 最小化 diff：只做解决当前问题所需的最小修改；更少的行数胜过「优雅」的样板代码。
-- 想加抽象或新层时先问它删掉了什么分支或重复；答不上来就不加。
+- **Consolidate decisions.** Do not repeat the same choice in several places. Put it behind one source of truth and pass the result as a simple flag.
+- **Minimize the diff.** Make the smallest change that solves the problem. Fewer lines beat "elegant" boilerplate.

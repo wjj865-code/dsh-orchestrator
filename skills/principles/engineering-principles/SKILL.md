@@ -1,56 +1,50 @@
 ---
 name: engineering-principles
-description: 共享工程原则索引与原则署名约定：按触发场景查找并加载对应 principle-<slug> 叶子技能，按触发场景用名字引用工程原则并在回报末尾注明原则改变了哪个决定。
-whenToUse: 协调者、计划者、执行者或验收者在计划、实现、重构、验收或交付中需要用名字引用工程原则，或准备写「依据的原则」回报行时按需加载。
+description: 共享工程原则索引与署名约定：条目直接采用 poteto 原版 principle-* 叶子的定义与 description，按触发场景加载叶子并署名。
+whenToUse: 协调者、计划者、执行者或验收者在计划、实现、重构、验收或交付中需要按名字引用工程原则，或准备写「依据的原则」回报行时按需加载。
 license: MIT
 ---
 
-# engineering-principles：用名字使用原则
+# engineering-principles：poteto 原则索引与署名约定
 
-来源：原则名、分组与规则骨架取自 pstack（MIT），以中文重写。原则是决策工具，不是必选清单；只引用真正影响决定的原则。
+来源：下列 `principle-*` 叶子正文逐字来自 poteto（pstack / Lauren Tan，MIT License），仅去掉 `disable-model-invocation` 以便本插件通过 `skill` 工具直接加载；中文触发摘要不在此另写，避免与原版定义漂移。
 
 ## 使用约定
 
-- 在最终答复或任务回报末尾，若原则影响了决定，另起一行写：`依据的原则：<Principle Name>（它改变了哪个决定）；...`。只列实际用到的，没有就省略。
-- 回报格式仍以当前角色模板与任务要求为准；原则行是提示层软约定，不新增字段、不解析、不校验。与当前会话的门禁或审批冲突时以门禁为准。
-- 子代理回报含原则行时，协调者汇总进最终回报；助理向用户总结时保留该行。
-- 本技能是原则索引与署名约定；每条原则的完整定义在对应的 `principle-<slug>` 技能，应用前加载该叶子技能。角色技能只写本角色的落地动作并引用原则名，不复制定义；定义变更只改对应叶子技能。
-- 下方索引条目只是触发摘要；摘要与叶子技能不一致时，一律以对应 `principle-<slug>` 叶子技能为准。
+- 原则名、触发摘要与完整定义一律以加载到的 `principle-<slug>` 叶子为准；应用前先加载对应叶子技能。索引条目只是原版 `description` 的搬运。
+- 在最终答复或任务回报末尾，若原则影响了决定，另起一行写“依据的原则：<Principle Name>（它改变了哪个决定）；...”（只列本会话实际加载并用到的原则，没有则省略）。
+- 回报格式仍以当前角色模板与任务要求为准；原则行是软约定，不新增字段、不解析、不校验。与当前会话的门禁或审批冲突时，安全/权限/发布门禁不放宽。
 
 ## Core
-- **Laziness Protocol**（`principle-laziness-protocol`）：重构、评估 diff 或想加抽象/层/信号时，偏向删除与最小改动，只解决当前问题。
-- **Foundational Thinking**（`principle-foundational-thinking`）：先定核心数据形状、访问方式与并发共享；先删死代码，再搭脚手架与功能。
-- **Redesign from First Principles**（`principle-redesign-from-first-principles`）：接入新需求先读全受影响文件，按「一开始就这样设计」推演，并把变更传播到类型、文档、示例与理由，再分步交付。
-- **Attack the Premise**（`principle-attack-the-premise`）：两个以上共享同一前提的修复栽在同一门禁时，先写下前提并直接测试它，再写下一个修复。
-- **Subtract Before You Add**（`principle-subtract-before-you-add`）：先删死代码、重复校验与多余引用，再在更简单的基础上构建。
-- **Minimize Reader Load**（`principle-minimize-reader-load`）：减少从问题到答案的层数与隐含状态；合并单一调用方的透传层，缩小可变状态作用域。
-- **Outcome-Oriented Execution**（`principle-outcome-oriented-execution`）：有明确阶段边界的重写或迁移以目标架构和可验证终点为准，不保留临时兼容层。
-- **Experience First**（`principle-experience-first`）：产品、界面与范围取舍优先用户可感知体验，少而精，每个功能或选项都要值得。
-- **Exhaust the Design Space**（`principle-exhaust-the-design-space`）：没有先例的交互或架构决策先做 2–3 个并列原型比较，再承诺方案。
-- **Build the Lever**（`principle-build-the-lever`）：同类改动重复多处、容易漏改或需要可重跑证明时，造最小可复用工具；两三处显而易见的小改直接手改，不为小任务新建脚本。
+- **Laziness Protocol**（`principle-laziness-protocol`）：Apply when refactoring, evaluating diff size, or tempted to add abstractions, layers, or signal threading. Bias toward deletion and the smallest change that solves the problem.
+- **Foundational Thinking**（`principle-foundational-thinking`）：Apply before writing logic: choosing core types and data structures, sequencing scaffold-vs-feature work, asking what concurrent actors share. Get the data structures right so downstream code becomes obvious.
+- **Redesign From First Principles**（`principle-redesign-from-first-principles`）：Apply when integrating a new requirement into an existing design.
+- **Attack the Premise**（`principle-attack-the-premise`）：Apply when two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it.
+- **Subtract Before You Add**（`principle-subtract-before-you-add`）：Apply when sequencing an addition, refactor, or rewrite. Remove dead code, redundant validators, and stub references first, then build on the simpler base.
+- **Minimize Reader Load**（`principle-minimize-reader-load`）：Apply when reviewing or shaping code that's hard to trace. Count layers between question and answer, and hidden state in the reader's head; collapse one-caller wrappers and shrink mutable scope.
+- **Outcome-Oriented Execution**（`principle-outcome-oriented-execution`）：Apply during planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture; don't preserve smooth intermediate states with throwaway compatibility code.
+- **Experience First**（`principle-experience-first`）：Apply when product, UX, or feature-scope tradeoffs come up. Choose user delight over implementation convenience; ship fewer polished features over more rough ones.
+- **Exhaust the Design Space**（`principle-exhaust-the-design-space`）：Apply when facing a novel UI interaction or architectural decision with no precedent in the codebase. Build 2-3 competing prototypes and compare side by side before committing.
+- **Build the Lever**（`principle-build-the-lever`）：Apply to any non-trivial work, not just bulk work: edits, migrations, analyses, checks. Build the tool that does it or proves it (codemod, script, generator, or a skill your subagents follow) instead of working by hand. The tool is the artifact a reviewer can rerun.
 
 ## Architecture
-- **Model the Domain**（`principle-model-the-domain`）：用状态机、类型模型、表或注册表、判别联合或归一化集合表达领域；形态清楚且本地时保留直白代码，不硬套抽象。
-- **Boundary Discipline**（`principle-boundary-discipline`）：在系统边界解析与校验输入，内部信任类型，业务逻辑保持纯函数。
-- **Type System Discipline**（`principle-type-system-discipline`）：让类型系统拒绝非法状态；区分语义不同的原始类型，外部数据解析为领域类型，从权威 schema 派生类型并穷举分支。
-- **Make Operations Idempotent**（`principle-make-operations-idempotent`）：状态变更从当前状态推导目标、只补差异，崩溃或重试后收敛到同一结果；临时写后原子替换，残留可识别。
-- **Migrate Callers Then Delete Legacy APIs**（`principle-migrate-callers-then-delete-legacy-apis`）：引入新内部 API 时同一波迁移调用方、更新测试并删除旧 API，不留兼容层。
-- **Separate Before Serializing Shared State**（`principle-separate-before-serializing-shared-state`）：并发会写同一文件、分支、键或对象时先拆开各自写入目标；只有单一共享写者是真实不变量时才加锁或串行。
+- **Model the Domain**（`principle-model-the-domain`）：Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files.
+- **Boundary Discipline**（`principle-boundary-discipline`）：Apply when wiring validation, error handling, or framework adapters. Concentrate guards at system boundaries (CLI, config, network, external APIs); trust internal types and keep business logic in pure functions.
+- **Type System Discipline**（`principle-type-system-discipline`）：Apply when designing types, reviewing a function signature, or writing code in any statically-typed language. Make illegal states unrepresentable, brand semantic primitives, parse external data at boundaries, exhaust variants, derive from authoritative schemas.
+- **Make Operations Idempotent**（`principle-make-operations-idempotent`）：Apply when designing commands, lifecycle steps, or processing loops that run amid crashes, restarts, and retries. Converge to the same end state regardless of partial prior runs.
+- **Migrate Callers Then Delete Legacy APIs**（`principle-migrate-callers-then-delete-legacy-apis`）：Apply when introducing a new internal API while old callers still exist. Migrate callers and delete the old API in the same wave instead of preserving compatibility layers.
+- **Separate Before Serializing Shared State**（`principle-separate-before-serializing-shared-state`）：Apply when concurrent actors might write to the same file, branch, key, or state object. Eliminate the sharing first; serialize structurally only when one shared writer is a real invariant.
 
 ## Verification
-- **Prove It Works**（`principle-prove-it-works`）：完成后直接验证真实产物，运行功能、读取实际值、检查 diff；不用代理指标、自报或「能编译」。证据要发生在最后一次改动之后。
-- **Fix Root Causes**（`principle-fix-root-causes`）：把症状追到第一处做错或未处理合法状态的地方并修在那里；合法状态才需要 guard，不在症状处加重试或吞错。
-- **Sequence Work into Verifiable Units**（`principle-sequence-verifiable-units`）：多步工作拆成可独立验证的小单元，每单元检查通过再进入下一个；提交按可证明顺序组织。
-- **Test Behavior, Not Implementation**（`principle-test-behavior-not-implementation`）：断言调用方可观察的返回值、错误、状态与外部效果；行为破坏时测试要失败，内部改动时保持通过。
-- **Explain the Number**（`principle-explain-the-number`）：报告或据以决策任何测量数字前先找出限制因素，排除错误、缓存、未做的工作与噪声；带上运行次数、波动范围与限制因素。
+- **Prove It Works**（`principle-prove-it-works`）：Apply after completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'
+- **Fix Root Causes**（`principle-fix-root-causes`）：Apply when debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate.
+- **Sequence work into verifiable units**（`principle-sequence-verifiable-units`）：Apply to multi-step work (sweeps, migrations, runs of similar edits) and to how you stack commits and PRs. Break work into small units that each end in a verifiable state, check each before the next, and order delivery so the sequence proves itself to a reviewer.
+- **Test Behavior, Not Implementation**（`principle-test-behavior-not-implementation`）：Apply when you write, change, or keep a test. Assert what the code's users can observe, so that the test fails when that behavior breaks and keeps passing when only the internals change.
+- **Explain the Number**（`principle-explain-the-number`）：Apply before you measure, and before you trust, report, or act on a number you measured: a speedup, a regression, a throughput, a latency, or an eval result. Find what limits it, and rule out that it measured something other than the work you think.
 
 ## Delegation
-- **Guard the Context Window**（`principle-guard-the-context-window`）：大输出、长文件、重复读取与扇出规划交给子代理或文件，主线程只保留摘要与证据指针。
-- **Never Block on the Human**（`principle-never-block-on-the-human`）：可逆工作直接推进再呈现；不可逆动作才停下确认。
+- **Guard the Context Window**（`principle-guard-the-context-window`）：Apply when context is filling up: large outputs, long files, repeated reads, fan-out planning. Route bulk to subagents; keep summaries in the main thread, not raw payloads.
+- **Never Block on the Human**（`principle-never-block-on-the-human`）：Apply when tempted to ask 'should I do X?' on reversible work.
 
 ## Meta
-- **Encode Lessons in Structure**（`principle-encode-lessons-in-structure`）：同一规则或纠正写到第二次时，优先用 lint、类型、运行时检查、测试或脚本固定；只有需要判断、无法结构化的，才把说明写得更醒目并给出失败例子。
-
-## 门禁优先
-
-原则不替代当前会话的权限、审批与门禁约束；冲突时以当前门禁为准。
+- **Encode Lessons in Structure**（`principle-encode-lessons-in-structure`）：Apply when you catch yourself writing the same instruction a second time, or notice a recurring correction. Encode the rule as a lint, metadata flag, runtime check, or script instead of more text.

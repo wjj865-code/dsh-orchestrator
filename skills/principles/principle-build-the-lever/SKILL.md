@@ -1,15 +1,14 @@
 ---
 name: principle-build-the-lever
-description: 造杠杆原则：同类改动重复多处、容易漏改或需要可重跑证明时，造最小可复用工具，而不是机械手工重复。
-whenToUse: 面对批量编辑、迁移、分析、检查，或同一模式多处重复且手工执行容易出错时加载；两三处显而易见的局部修改直接手改，不新建脚本。
+description: "Apply to any non-trivial work, not just bulk work: edits, migrations, analyses, checks. Build the tool that does it or proves it (codemod, script, generator, or a skill your subagents follow) instead of working by hand. The tool is the artifact a reviewer can rerun."
 license: MIT
 ---
 
 # Build the Lever
 
-当同一种工作重复多处、手工容易漏改，或需要可重跑的证明时，造一个能完成或证明它的最小工具（codemod、脚本、生成器或检查）。两三处显而易见的小改直接做，不为小任务新建脚本或框架。
+When the work isn't trivial, build the tool that does it (a codemod, script, generator, or rerunnable check) instead of doing it by hand. The bar is triviality, not repetition. Skip the tool only for a couple of obvious edits.
 
-- 先手工做好第一个单元，再造工具并在该单元上重跑验证一致；工具必须可安全重跑。
-- 确定性工具优先于代理扇出；确需扇出时，把步骤配方、验收契约与边界写成子代理只读遵循的说明。
-- 工具要能完成或证明当前验收；跨会话仍有价值才保留并提交，否则用完清理。
-- 只造能完成或证明工作的最小脚本，不造框架。
+- Do the first unit by hand, then build the tool and prove it by rerunning it on that unit. Make it safe to rerun.
+- A deterministic tool beats fan-out. When you do fan out, write the recipe, the verification contract, and the fences as one skill the delegates read and cannot edit.
+- Applying this produces a file. No script, codemod, generator, or delegate skill in the diff means you didn't apply it. Commit it when the work outlives the session.
+- Build the smallest script that does or proves the job, never a framework.

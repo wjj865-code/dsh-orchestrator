@@ -1,7 +1,7 @@
 ---
 name: executor-protocol
 description: 执行者开工协议：写任务门禁与 advisory 写域、worktree 隔离与继承、工作流与原则加载、真实自测、〈执行回报〉结算与沙箱拒绝处理。
-whenToUse: 作为 orch-executor 收到任务开工前先加载；准备改文件、核实隔离、运行验证、写长报告或处理沙箱拒绝时。
+whenToUse: 作为 orch-executor 收到任务开工前先加载；准备改文件、核实隔离、运行验证、写长报告或处理沙箱拒绝时；协调者核对执行者写门禁或自测协议时也可加载。
 ---
 
 # executor-protocol：守任务门禁与范围纪律，真实自测后如实结算
@@ -21,12 +21,12 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备改文件
 
 - 开工前按任务类型 `skill` 加载匹配工作流（修 bug→`bug-fix`、重构→`refactor`、性能→`perf-issue`、一次性原型→`prototype`）并按其取证与自测；其他行为变更写明场景级可观察检查（哪个入口做什么、看到什么结果）。任务卡或任务显式指定的流程优先。
 - 优先加载 brief 点名的技能（工作流、`principle-*` 叶子、项目 `verify-<app>`）；先 `skill` 加载 `engineering-principles` 索引再按触发场景加载对应 `principle-<slug>` 叶子——只引用本会话已加载叶子的原则并署名（索引摘要只是路由指针）。
-- 仓库已有 `verify-<app>`（`.dsh/skills/verify-<app>`）先加载按其配方与门禁主命令自测；brief 点名或任务确需可复用的端到端用户旅程证明且仓库无对应驱动技能时，先加载 `create-verification-skill` 按其规则生成并实跑（普通小改以场景级检查为准，不强制生成）。
+- 仓库已有 `verify-<app>`（`.dsh/skills/verify-<app>`）先 `skill` 加载按其配方与门禁主命令自测；确需端到端用户旅程证明且缺该技能时，先 `skill` 加载并执行随包 `create-verification-skill` 工作流生成并实跑（规则以该工作流正文为准，普通小改不强制生成）。
 
 ## 取舍与验证纪律（定义以叶子为准）
 
 - 只阻塞当前改动后的失败运行或用户会踩到的 bug；基线既有问题一行报告，不当本次阻塞。验证与汇报口径按 `principle-prove-it-works`、`principle-test-behavior-not-implementation`（行为锚点）与 `principle-explain-the-number`（性能数字）。
-- 改动量与结构按 `principle-laziness-protocol`、`principle-subtract-before-you-add`（只解决当前问题、先清理直接相关障碍；无关混乱不顺手改，相关小重构可以做），写码前按需加载 `karpathy-guidelines`；多步改动按 `principle-sequence-verifiable-units` 逐单元验证推进；重复多处易漏改才按 `principle-build-the-lever` 造小工具（两三处手改不造脚本）。
+- 改动量与结构按 `principle-laziness-protocol`、`principle-subtract-before-you-add`（只解决当前问题、先清理直接相关障碍；无关混乱不顺手改，相关小重构可以做）；多步改动按 `principle-sequence-verifiable-units` 逐单元验证推进；重复多处易漏改才按 `principle-build-the-lever` 造小工具（两三处手改不造脚本）。
 - 可逆选择直接做并写明选了什么、为什么（`principle-never-block-on-the-human`）；仍遵守编排的计划批准、不可逆确认与问题转交门禁。
 
 ## 自测与〈执行回报〉结算
@@ -35,7 +35,7 @@ whenToUse: 作为 orch-executor 收到任务开工前先加载；准备改文件
 - 验证命令写出未被 `.gitignore` 忽略的产物时不记证据且旧证据作废——先让产物被忽略或改用不写产物的命令。
 - 短摘要≤200字软约束（不设硬上限、不校验、不截断、证据可略超、不为字数删证据）。**上下文切片**：按任务给的 file:line/路径先定位再只读必要片段，不整读大文件/长日志/台账、不重复读同一材料（`principle-guard-the-context-window`）；回报只给结论与指针。
 - 超长详细版写当前 worktree 根 W 的 `.dsh-orch/reports/`：executor 用常规写文件工具写 `executor-<slug>.md`（`<role>-<topic>` 小写 ASCII 连字符、同 W 唯一，如 `executor-login-retry.md`），结算消息只给短字段摘要并引相对路径；该目录已 gitignore、守卫豁免、不进 commit/tag/tarball，禁写进 `src/`、`docs/`、`reports/`。explorer/planner/verifier 只能用自己的 `orch_write_report` 写各自 `<role>-<slug>.md`（不能写源码/配置/状态），assistant/coordinator/sentinel 不写盘只引路径。
-- 若原则影响做法，按 `engineering-principles` 署名约定在〈执行回报〉末尾另起一行写“依据的原则”（只列实际用到的，无则省）。
+- 原则署名按 `engineering-principles`「使用约定」在〈执行回报〉末尾加一行（无则省）。
 
 ## 沙箱拒绝
 

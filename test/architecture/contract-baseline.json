@@ -189,8 +189,7 @@
       "team_task_get",
       "team_task_list",
       "team_task_update",
-      "wait_agent",
-      "workspace_active_branches"
+      "wait_agent"
     ]
   },
   "skills": {
@@ -228,13 +227,17 @@
       "principles/principle-test-behavior-not-implementation",
       "principles/principle-type-system-discipline",
       "worker/executor-protocol",
-      "worker/karpathy-guidelines",
+      "workflows/architect",
+      "workflows/benchmark-checklist",
       "workflows/bug-fix",
       "workflows/create-verification-skill",
       "workflows/perf-issue",
       "workflows/prototype",
       "workflows/refactor",
-      "workflows/throughput-checkpoint"
+      "workflows/tdd",
+      "workflows/throughput-checkpoint",
+      "workflows/typescript-best-practices",
+      "workflows/why"
     ]
   },
   "assetsMissing": []

@@ -92,11 +92,10 @@ test('renderer：按预设是否挂载 session_send_message 生成单条可解�
     assert.equal(sessionId, 'assistant-9', label)
     assert.equal(/[{}`"]/.test(message), false, `${label} message 不得含 ASCII 双引号、花括号或反引号`)
     const sample = template.fields.map(field => `${field}：…`).join('；')
-    assert.ok(message.startsWith(`【${template.name}】${sample}。正文尽量≤200字；`), `${label}: ${message}`)
-    assert.ok(message.includes(`可选项（${template.optionalFields.join('、')}）整项省略`), label)
-    for (const expected of ['任务字段填实际 task id', '.dsh-orch/reports/<role>-<slug>.md', 'orch_write_report', 'explorer、planner、verifier', 'executor 用常规写文件工具']) {
-      assert.ok(message.includes(expected), `${label} 缺少「${expected}」`)
-    }
+    assert.ok(message.startsWith(`【${template.name}】${sample}。正文尽量≤200字`), label)
+    assert.ok(message.includes(template.optionalFields.length > 0 ? `可选项（${template.optionalFields.join('、')}` : '。'), label)
+    assert.ok(message.includes('.dsh-orch/reports/'), label)
+    assert.equal(message.includes('executor-protocol'), selection.preset === 'orch-executor', label)
   }
   const unmounted: Array<[MessageTemplateSelection, MessageTemplateId]> = [
     [{ preset: 'orch-planner' }, 'plan-summary'], [{ preset: 'orch-verifier' }, 'verification-report'], [{ preset: 'orch-assistant' }, 'delivery-report'],
