@@ -4,11 +4,13 @@
 // 这里把三件事变成 CI 断言：
 //   1. README + 顶层 docs/*.md 总行数 ≤ DOC_LINE_BUDGET（超了直接说改哪篇）；
 //   2. README 首屏（前 60 行）必须能「3 分钟看懂 + 跑通」；
-//   3. package.json.files 里的 docs 都存在，文档内相对链接（含锚点）都可达。
+//   3. package.json.files 里的 docs 都存在，文档内相对链接（含锚点）都可达；
+//   4. 仓库里没有被跟踪的阶段产物目录（docs/superpowers、docs/probes、reports）。
 //
 // 口径：预算只算 README.md + docs/ 顶层 *.md。
 //
 // 用法：`node scripts/check-docs.ts`（有问题退出码 1）；`pnpm run check:docs`（pretest 会跑）。
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
@@ -25,6 +27,33 @@ import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
  * 并记入该版本 CHANGELOG。不随提交、tag、版本、日期或环境变量自动增长；完整规则见 docs/testing.md，本常量仍是唯一硬上限。
  */
 const DOC_LINE_BUDGET = 1250
+
+/**
+ * 阶段产物目录：带日期的计划/规格、探针报告、生成证据与验收截图。
+ *
+ * 2027-01-02 清掉 3.6 万行这类档案（实现代码的 7 倍多）后改成硬门禁：它们只描述已删除或已重写的代码，
+ * 留在仓库里会让后续迭代读到过期事实。要留档就放被忽略的 `.dsh-orch/reports/` 或 PR 评论。
+ */
+const ARCHIVE_DIRS = ['docs/superpowers', 'docs/probes', 'reports'] as const
+
+/** 纯函数：被跟踪的归档目录文件 → 问题清单（空数组 = 通过）。 */
+export function archiveProblems(tracked: readonly string[]): string[] {
+  const hits = tracked.filter(file => ARCHIVE_DIRS.some(dir => file === dir || file.startsWith(`${dir}/`)))
+  if (hits.length === 0) return []
+  return [
+    `仓库内仍有 ${hits.length} 个被跟踪的阶段产物（${ARCHIVE_DIRS.join('、')}）：带日期的计划、规格、探针报告、生成证据与验收截图放被忽略的 .dsh-orch/reports/ 或 PR 评论，不入库；例如 ${hits.slice(0, 3).join('、')}`,
+  ]
+}
+
+/** 当前检出根里被 git 跟踪的归档目录文件；不是 git 仓库或 git 不可用时返回空数组。 */
+function trackedArchiveFiles(root: string): string[] {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', ...ARCHIVE_DIRS], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return out.split('\0').filter(Boolean)
+  } catch {
+    return []
+  }
+}
 
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
 const README_FIRST_SCREEN_LINES = 60
@@ -156,6 +185,9 @@ export function collectProblems(root: string = ROOT): DocProblems {
       problems.push(`README 首屏（前 ${README_FIRST_SCREEN_LINES} 行）缺少${label}：首屏要能 3 分钟看懂 + 跑通，维护细节下沉到 docs/`)
     }
   }
+
+  // —— 1.6 阶段产物不入库 ——
+  problems.push(...archiveProblems(trackedArchiveFiles(root)))
 
   // —— 2. package.json.files 里的 docs 都在 ——
   const pkg = readPackageJsonSync(root)
