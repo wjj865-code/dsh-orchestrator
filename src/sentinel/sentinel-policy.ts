@@ -28,7 +28,7 @@ export function sentinelBackoffMs(failuresBefore: number): number {
 export const severityRank = (severity: SentinelSeverity): number => severity === 'high' ? 3 : severity === 'medium' ? 2 : 1
 
 /** 达到投递门槛：置信度 >= 0.75 且 medium/high；low 只记录不提醒。 */
-export const isNoticeQualified = (finding: SentinelFinding): boolean =>
+const isNoticeQualified = (finding: SentinelFinding): boolean =>
   finding.confidence >= 0.75 && (finding.severity === 'high' || finding.severity === 'medium')
 
 /** high 优先，其次置信度高；完全并列保留模型输出顺序（Array.sort 稳定）。 */

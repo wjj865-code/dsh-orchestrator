@@ -37,7 +37,7 @@ const CONTROL_TOOL_EXACT: ReadonlySet<string> = new Set([
 ])
 const CONTROL_TOOL_PREFIX = /^(?:team_task_|schedule_|subagent_|agent_team_)/
 
-export function isCommunicationOrControlTool(name: string): boolean {
+function isCommunicationOrControlTool(name: string): boolean {
   return CONTROL_TOOL_EXACT.has(name) || CONTROL_TOOL_PREFIX.test(name)
 }
 
@@ -159,7 +159,7 @@ export interface HeartbeatEvaluation {
 }
 
 /** 同一无汇报间隔内已发 n 次后的等待冷却：1→C，2→2C；第 3 次后达到上限不再等待。 */
-export function heartbeatCooldownForNext(noticesSent: number, cooldownMs: number): number {
+function heartbeatCooldownForNext(noticesSent: number, cooldownMs: number): number {
   if (noticesSent <= 0 || noticesSent >= HEARTBEAT_MAX_NOTICES) return 0
   return cooldownMs * 2 ** (noticesSent - 1)
 }
