@@ -4,7 +4,7 @@
 // 正文内联路径（`src/foo.js`、`test/x.test.js`、`scripts/x.mjs`、`src/foo.ts`）完全在盲区。
 //
 // 规则：
-//   - 扫描 README.md、AGENTS.md 与 docs/**/*.md（docs/superpowers/** 是带日期的历史档案，跳过）；
+//   - 扫描 README.md、AGENTS.md 与 docs/**/*.md；
 //   - 反引号路径与 markdown 链接都算引用；`.js`/`.mjs` 仍查任意写法的路径，`.ts` 只查仓库根目录开头的路径
 //     （`src/`、`test/`、`scripts/`、`client/`、`docs/`、`skills/`、`packages/`、`locale/`），
 //     行号后缀（`:12`、`:60-64`、`:60-64,168-174`）不参与比较；上游包路径（`dsh-tools/src/index.ts`、
@@ -39,7 +39,7 @@ const TS_ROOT_PREFIXES = ['src/', 'test/', 'scripts/', 'client/', 'docs/', 'skil
 
 function walkMarkdown(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'superpowers' || entry.isSymbolicLink()) continue
+    if (entry.isSymbolicLink()) continue
     const path = join(dir, entry.name)
     if (entry.isDirectory()) walkMarkdown(path, out)
     else if (entry.name.endsWith('.md')) out.push(path)
