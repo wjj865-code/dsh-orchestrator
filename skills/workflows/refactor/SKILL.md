@@ -7,6 +7,8 @@ license: MIT
 
 # Refactor
 
+> 原则：先立行为锚点或等价证明，小步提交并在同基准复验；重构不改变可观察行为（遵循随包 `principle-laziness-protocol` 原则）。
+
 ## Overview
 
 Improve code structure and readability without changing external behavior. Refactoring is gradual evolution, not revolution. Use this for improving existing code, not rewriting from scratch.
