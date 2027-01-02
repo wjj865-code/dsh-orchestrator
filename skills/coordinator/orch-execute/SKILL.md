@@ -1,6 +1,6 @@
 ---
 name: orch-execute
-description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行、互不依赖且写域不重叠的并行；协调者先用 workspace_active_branches 选 base 并进入唯一 worktree，再派发继承同一 W 的子代理；团队任务板按角色五型任务卡（探索/计划/执行/验收/通用）写原生 subject/description/write_scopes/blocked_by 并按 Team 板动作与 expected_revision CAS 更新状态，派发/非任务板消息用〈任务单〉，回报首字段为可选任务 id、其余字段按对应回报模板，长详细版由执行者落 .dsh-orch/reports/ 后只引用相对路径。
+description: 按依赖波次派发子代理执行任务图：每个任务先判「续派已有子代理（send_message）还是新建（subagent）」，有依赖的串行，同一 worktree 内写任务串行，只读子代理可并行，确需并行写时用不同 worktree；协调者先用 workspace_active_branches 选 base 并进入唯一 worktree，再派发继承同一 W 的子代理；团队任务板按角色五型任务卡（探索/计划/执行/验收/通用）写原生 subject/description/write_scopes/blocked_by 并按 Team 板动作与 expected_revision CAS 更新状态，派发/非任务板消息用〈任务单〉，回报首字段为可选任务 id、其余字段按对应回报模板，长详细版由执行者落 .dsh-orch/reports/ 后只引用相对路径。
 whenToUse: 「先计划」档批准后任务图已经就绪、准备按波次派发子代理，或一批任务在并发运行中需要协调波次推进、并发写域、续派与状态更新时；直接做档不加载本技能（判据与契约见协调者常驻四档表）。
 ---
 
@@ -27,7 +27,7 @@ whenToUse: 「先计划」档批准后任务图已经就绪、准备按波次派
 ## 波次派发规则
 
 1. **只派发未阻塞任务**
-   - 查看任务板（`team_task_list`），找出所有 `status === 'pending'` 且 `blocked_by` 已全部 `completed` 的任务，组成当前波次。
+   - 查看任务板（`team_task_list`），找出所有 `status === 'pending'` 且 `blockedBy` 已全部 `completed` 的任务，组成当前波次。
    - 依赖链上的任务等前置完成后再派；同一波次里只有互不依赖且只读的子代理，或写任务各用不同 worktree 时，才并发调用 `subagent`；同一 worktree 内写任务串行。
    - 互不依赖但写域重叠的任务不要并发：留到前一任务结束后，优先 `send_message` 续派给做它的那个执行者。
    - 调研一次只派一个 `orch-explorer`，追问和深挖走续派；只有问题之间互不依赖、且每个问题都要读一批互不重叠的资料时，才并发多个。

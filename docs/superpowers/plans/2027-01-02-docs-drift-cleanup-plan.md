@@ -10,9 +10,9 @@ F 与 O 各项的文件、行号与事实来源已在基准提交上核对。PR 
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | 本计划 | `docs/drift-cleanup-plan` | 无 | 本文件 |
 | 2 | 文档漂移修复与归属收敛，含两个提交 | `docs/drift-cleanup` | 本计划获批准 | `README.md`、`AGENTS.md`、`docs/` 顶层 10 篇、`skills/coordinator/grill-me`、`skills/coordinator/orch-plan`、`docs/superpowers/**`、`docs/probes/*.md` |
-| 3 | 角色技能对齐 | `docs/role-skill-alignment` | PR #91 已合并（d5b2a84），PR 2 合并 | `skills/coordinator/orch-execute`、`skills/coordinator/orch-verify`、`skills/worker/executor-protocol` |
+| 3 | 角色技能对齐 | `docs/role-skill-alignment` | PR #91 已合并（d5b2a84），PR 2 合并 | `skills/coordinator/orch-execute`、`skills/coordinator/orch-verify`、`skills/worker/executor-protocol`、`docs/TOOLS.md` |
 
-本计划获批准后即可开始 PR 2，不必等本 PR 合并。PR 3 仍是独立 PR，排在 PR 2 之后；它依赖的 #91 已合并（d5b2a84）。PR 3 的三个文件 PR 2 不碰，拆开让每个 PR 的 diff 更小。GitHub 编号以实际创建为准。
+本计划获批准后即可开始 PR 2，不必等本 PR 合并。PR 3 仍是独立 PR，排在 PR 2 之后；它依赖的 #91 已合并（d5b2a84）。PR 3 的三条角色技能 PR 2 不碰，拆开让每个 PR 的 diff 更小；`docs/TOOLS.md` 的读视图字段修正只在 PR 3 做。GitHub 编号以实际创建为准。
 
 PR 2 采用审计建议的一个 PR 两个提交。两个提交改同一批文件，拆成两个 PR 会在修订时互相冲突。预算零余量下，事实修正新增的行由同一 PR 的删减支付。
 
@@ -89,7 +89,7 @@ PR 2 采用审计建议的一个 PR 两个提交。两个提交改同一批文�
     - [ ] `git ls-files src` 行数为 27，与模块表和 `docs/CONTRIBUTING.md` 的数字一致。
     - [ ] 读 `src/state.ts:33-44`，字段集合与 F6、F7、F8 改后的三处一致。
     - [ ] 读 `src/guards.ts:248-261`、`:334`、`:340`，与 F12、F13 改后的两处一致。
-    - [ ] `git grep -n "blockedBy" -- skills/coordinator/orch-plan` 无输出（`orch-execute:30` 的同类一处归 PR 3 的 S4）。
+    - [ ] `git grep -n "blockedBy" -- skills/coordinator/orch-plan` 无输出（`orch-execute:30` 读的是 `team_task_list` 返回的任务视图，字段是 `blockedBy`，不改；见 S4）。
     - [ ] `git grep -n "3\.x\|视为 3\.0" -- docs/compat.md` 无输出。
   - [ ] 性能：不适用，无运行时路径改动。
 
@@ -127,14 +127,14 @@ PR 2 采用审计建议的一个 PR 两个提交。两个提交改同一批文�
 ## PR 3：角色技能对齐
 
 - [ ] 依赖：PR #91 已合并（d5b2a84），PR 2 合并。
-- [ ] 文件：`skills/coordinator/orch-execute/SKILL.md`、`skills/coordinator/orch-verify/SKILL.md`、`skills/worker/executor-protocol/SKILL.md`。
+- [ ] 文件：`skills/coordinator/orch-execute/SKILL.md`、`skills/coordinator/orch-verify/SKILL.md`、`skills/worker/executor-protocol/SKILL.md`、`docs/TOOLS.md`。
 - [ ] 这一步建的东西：#91 触及的角色技能文案与运行时契约一致。
 - [ ] 清单，行号来自审计；#91 合并后 `orch-execute` 与 `executor-protocol` 的行号后移，执行前按合并后的文件重新定位：
   - [ ] S1 `orch-execute:41` 与 `:48` 的并行指引冲突，统一为「同一 worktree 内写任务串行，确需并行写时用不同 worktree」。事实来源：4.0.0 的 CHANGELOG 已写该口径。
   - [ ] S2 `orch-execute:69-70` 与 `executor-protocol:55-56` 的汇报责任归属不一致，以 `src/communication.ts:90` 的 `renderReportInstruction` 文本为准统一：explorer、planner、verifier 用 `orch_write_report`，executor 用常规写文件工具写同目录 `executor-<slug>.md`，assistant、coordinator 不写盘。
   - [ ] S3 `orch-verify:49` 把必填的「复现」写成可选，改回必填。事实来源：`verification-report` 模板的复现字段。
-  - [ ] S4 `skills/coordinator/orch-execute/SKILL.md:30` 的 `blockedBy` 改为 `blocked_by`。事实来源：`docs/TOOLS.md:87-89` 的官方字段。
-- [ ] 结果：三条角色技能与运行时契约一致，`skills/principles/**` 与 `skills/workflows/**` 零改动。
+  - [ ] S4 `skills/coordinator/orch-execute/SKILL.md:30` 的 `blockedBy` 保持不改：`team_task_list` 返回任务视图，阻塞字段是 `blockedBy`，`blocked_by` 只是 `team_task_create` 与 `team_task_update` 的入参。同时修正 `docs/TOOLS.md:89`，它把读工具返回的视图字段写成了入参名。事实来源：已安装宿主 `@deepseek-ai/dsh-tool-agent-team` 的 `TASK_VIEW_SCHEMA` 与工具 `parameters`。
+- [ ] 结果：三条角色技能与运行时契约一致，`docs/TOOLS.md:89` 区分读视图字段与写入参，`skills/principles/**` 与 `skills/workflows/**` 零改动。
 - [ ] 验证：`pnpm test` exit 0；技能 frontmatter 必填键的结构检查通过；只读验收者复核。
 
 ## 对审计的修正
@@ -142,6 +142,7 @@ PR 2 采用审计建议的一个 PR 两个提交。两个提交改同一批文�
 - 审计说 `docs/TOOLS.md:105` 的协调者技能清单漏掉 `plan-protocol`。核对后 `:97` 的表格已列出，问题是 `:105` 的散文把 `plan-protocol` 只归给计划者。按 F11 改散文。
 - 审计说 `docs/CONTRIBUTING.md` 列了 27 个 `src` 文件中的 13 个。核对后是 11 个。按 F4 改。
 - 审计说 `docs/ARCHITECTURE.md` 的模块表漏掉 `report-write.ts` 与 `report-writer.ts`。核对后还漏掉 `communication.ts`、`dispatch-limit.ts`、`team.ts`。按 F9 一并补。
+- 计划原 S4 曾按 `docs/TOOLS.md:89` 把 `orch-execute:30` 的 `blockedBy` 改为 `blocked_by`。核对已安装宿主 `@deepseek-ai/dsh-tool-agent-team` 源码后确认：`team_task_list` 与 `team_task_get` 返回任务视图，字段是 `blockedBy` 与 `writeScopes`；`blocked_by` 与 `write_scopes` 只是写工具入参。S4 改为保持 `blockedBy`，并修 `docs/TOOLS.md:89`。
 
 ## 后续跟进
 
