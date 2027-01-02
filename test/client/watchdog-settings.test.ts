@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { kernelConfigSchema } from '../../src/index.ts'
+import { Config as KernelConfig, kernelConfigSchema } from '../../src/index.ts'
 import { sentinelConfigSchema } from '../../src/sentinel/sentinel-plugin.ts'
 import { DEFAULT_SENTINEL_FIELDS, DEFAULT_WATCHDOG_FIELDS } from '../../client/src/settings-panel/defaults.ts'
 import { isConflict, messageOf, SENTINEL_MODEL, WATCHDOG_MODEL } from '../../client/src/settings-panel/model.ts'
@@ -28,6 +28,10 @@ assert.deepEqual(DEFAULT_SENTINEL_FIELDS, { sentinel: false, sentinelIntervalMin
 
   const kernelDefaults = kernelConfigSchema.parse({})
   assert.deepEqual(Object.fromEntries(WATCHDOG_MODEL.editableKeys.map(key => [key, kernelDefaults[key]])), DEFAULT_WATCHDOG_FIELDS)
+  const dict = KernelConfig.dict as Record<string, { meta?: { default?: unknown; volatile?: boolean } }>
+  for (const key of WATCHDOG_MODEL.editableKeys) {
+    assert.deepEqual([dict[key]?.meta?.default, dict[key]?.meta?.volatile], [DEFAULT_WATCHDOG_FIELDS[key], true], `根 Config.${key} 默认值与 volatile`)
+  }
   const sentinelDefaults = sentinelConfigSchema.parse({})
   assert.deepEqual(Object.fromEntries(SENTINEL_MODEL.editableKeys.map(key => [key, sentinelDefaults[key]])), DEFAULT_SENTINEL_FIELDS)
 })
