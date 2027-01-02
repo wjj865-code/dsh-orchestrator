@@ -12,21 +12,12 @@
 ## 仓库结构
 
 ```text
-src/index.ts      插件入口：配置、写任务门禁/写后守卫接线、状态卡、orch_mode、workspace_active_branches、看门狗
-src/context.ts    宿主 ctx 类型面与新旧宿主工作区目录读取
-src/state.ts      状态 schema 与原子读写
-src/guards.ts     写任务门禁与受保护分支写后守卫：pre-execute 门禁、快照、导航守卫/ensure、只读白名单、证据与违规提交
-src/gitignore.ts  全局 git ignore 幂等 ensure（内部 helper，无公开包导出）
-src/prompt.ts     状态卡 provider（宿主在首次非空或整份 runtime context 快照变化时追加）
-src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
-src/worktree.ts   根作用域只读工具 workspace_active_branches：近 N 日本地分支发现与 linked worktree 标记
-src/watchdog.ts   汇报超时提醒（subagent/start|end + 定时巡检）
-src/agents.ts     宿主 agents 服务与 subagent 载荷的反查
-src/cabin.ts      指挥舱工作区：启动时建目录并登记
+src/              27 个文件（git ls-files src）；入口 src/index.ts，模块职责见 docs/ARCHITECTURE.md 的内核模块表
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
 cordis.patch.yml  bundle、官方依赖插件、七个静态预设（含零工具哨兵）
 skills/           coordinator / planner / worker 角色技能、principles（索引与叶子原则）与 workflows（任务工作流）随包技能
+packages/tool-failure-advice/  独立插件：子会话工具失败提醒（不随根包发布；测试 pnpm run test:tool-failure-advice）
 scripts/          门禁、版本口径、发布资产、真机探针
 test/             kernel / assistant / client / architecture / platform / release
 docs/             用户与维护者文档；内置机制与 Hook 速查看 docs/DSH-BUILTINS.md
@@ -47,7 +38,7 @@ pnpm run build:client     # client/src/** → dist/client.js
 安装到桌面做真机验证：
 
 ```powershell
-dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator"
+dsh plugin --profile desktop add "link:<本仓库绝对路径>"
 ```
 
 `link:` 安装后，改服务端代码需要 `pnpm run build:server`，改客户端需要 `pnpm run build:client`，然后**彻底退出 DSH 再启动**（刷新页面不会换服务端代码）。
@@ -62,15 +53,13 @@ dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator
 
 ## 门禁
 
-每个提交都要过：
+`pnpm test` 已含 typecheck、`check:docs`、`check:docrefs` 与其余静态门禁，提交前跑它即可。`check:version` 不在 `pretest` 里，由 CI 单独一步与 `prepublishOnly` 覆盖。`probe` 只在改写任务门禁、写后守卫、状态或预设后必跑。
 
-| 门禁 | 命令 |
-|---|---|
-| 类型 | `pnpm run typecheck` |
-| 测试 | `pnpm test`（含全部静态门禁） |
-| 文档 | `pnpm run check:docs` / `check:docrefs` |
-| 版本 | `pnpm run check:version` |
-| 真机 | `pnpm run probe`（改写任务门禁/写后守卫 / 状态 / 预设后必跑） |
+| 门禁 | 命令 | 何时跑 |
+|---|---|---|
+| 静态门禁与测试 | `pnpm test` | 每次提交 |
+| 版本口径 | `pnpm run check:version` | 发版前；CI 每次推送单独跑 |
+| 真机 | `pnpm run probe` | 改写任务门禁、写后守卫、状态或预设后 |
 
 契约或度量基线只在确认是设计变更时更新：
 

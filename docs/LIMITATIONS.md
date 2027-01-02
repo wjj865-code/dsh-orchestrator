@@ -6,7 +6,7 @@
 
 - 编排状态落在**当前检出根**的 `.dsh-orch/`：主仓与每个 linked worktree 各自一份，互不覆盖；协调者进入 W 后其子代理继承同一 W 共享该 W 的状态与证据。写域不存这里；写任务门禁只读官方 `agentTeam` 投影（每个 root 自有任务图，不随 W 状态文件复制），`write_scopes` 仅 advisory。不同独立顶层任务各占唯一 W，并行互不影响；同一 W 被两个独立协调者并发占用不在支持范围内（约定 + 二次 enter 守卫拒绝）。
 - 状态根从有效 cwd（`workingDirectory` 投影优先于 `header.cwd`）向上找 `.git`，命中 linked worktree 根就是该 W，不折回主仓。子目录会话能找到根；不在任何 git 仓库内的目录会退回起始目录，状态就落在那里（只能 `status`/`cancel`，写动作被拒）。
-- 非 Git 目录（或 Git 不可用）：受管子代理的非白名单根调用在 before 快照就失败，工具不执行并返回 `ORCH_POSTCHECK_UNAVAILABLE`（fail-closed）；`read`/`glob`/`grep` 白名单不取快照，空写域也成功。普通目录/主仓不能作为 orch_mode 写动作的状态根，也不降级回共享主仓状态。executor 的写任务门禁先于快照，无任务时直接 `ORCH_TASK_REQUIRED`，不执行工具体。
+- 非 Git 目录（或 Git 不可用）：受管子代理的非白名单根调用在 before 快照就失败，工具不执行并返回 `ORCH_POSTCHECK_UNAVAILABLE`（fail-closed）；`read`/`glob`/`grep` 白名单不取快照，只读调用照常成功。普通目录/主仓不能作为 orch_mode 写动作的状态根，也不降级回共享主仓状态。executor 的写任务门禁先于快照，无任务时直接 `ORCH_TASK_REQUIRED`，不执行工具体。
 - 裸仓库（`.git` 是目录但没有 `HEAD` 或是 bare 布局）只做到不抛错，不保证 worktree/分支判定可用。
 
 ## 后检不是沙箱
@@ -16,7 +16,7 @@
 - **`.gitignore` 忽略的文件一律豁免**（对 status 条目 `check-ignore --no-index`）：这包括已跟踪但匹配 ignore 规则的文件——按用户口径，只要匹配 ignore 就不计受管写入，即使它曾被 force-add 或属于源码/测试。不要用 ignore 规则来“保护”必须受管的文件。
 - 路径段含 `.dsh-orch` 的文件**永远豁免**（不论仓库是否忽略该目录）：插件状态、证据、违规日志与子代理报告都不使证据失效；每个 W 的 `state.json` 只影响该 W。`read`/`glob`/`grep` 白名单直接 `next()`，不取状态、不加锁、不快照、不检查变化；其余工具（Shell/写/未知）仍前后快照写后守卫。
 - **全局 git ignore**：插件在**任何角色** `enter_worktree`/`create_worktree` 与 W 内 `orch_mode start/phase/complete` 前幂等 ensure 全局 ignore 含 `.agents/` 与 `.dsh-orch/`，不改用户 git 配置键、不改仓库本地 `.gitignore`：优先用 `git config --global --includes --type=path --get-all core.excludesfile` 的最后非空值（相对路径按目标检出根解析），未设置则回落 `$XDG_CONFIG_HOME/git/ignore` 或 `~/.config/git/ignore`；只追加缺失规则，保留 BOM/CRLF/无尾换行/注释/负向规则，同进程单飞。ensure 失败时进入/start 被拒，不静默退回本地 ignore；`status`/`cancel`/只读工具不 ensure。
-- 插件不解析写入路径，也不比较 `write_scopes` 与真实目标；符号链接、bind mount、Windows junction、`..` 或大小写别名都不会触发写域拦截，任务范围由执行者按任务单自律。
+- 插件不解析写入路径，也不比较 `write_scopes` 与真实目标；符号链接、bind mount、Windows junction、`..` 或大小写别名都不会被拦截，任务范围由执行者按任务单自律。
 - 只在根调用结束后比较：一次调用期间的中间状态不回放，看不到的副作用（见上）不抓；快照指纹覆盖 `git status` 列出的路径与磁盘上实际存在的 assume-unchanged / skip-worktree 文件内容及 flag，缺失的隐藏占位路径不单独计入，其删除或重建由前后快照差异检出。
 - `preset-tools` 的 deny 是**预设层名称过滤**，不是权限锁。四个受管角色与协调者只遮住已知根作用域外部工具（`&managedRootDeny` 不含任何写文件工具名，也不含执行者自己挂载的 worktree 工具；executor 保留 `tool-worktree`，协调者也挂一行，其余角色不挂）。只读三角色在 `tool-fs` 挂载层关闭 `write`/`edit`/`apply_patch`（静态不可见），但仍保留平台 Shell（`pwsh`/`bash`，探索与验证必需）；Shell 写入、未知/新工具不会被写任务门禁检查（只针对 executor），也不因路径被后检拦截，只有受保护分支改动会被 Git 写后守卫发现——只读角色的 Shell 可写是明确残余面。executor 保留写文件工具，由 `tools/pre-execute` 按公开 `agentTeam` 投影中本人 `in_progress` 任务（id 高于当前任务水位、边界 Team 根一致）门禁，不要求 active/enabled，空 `write_scopes` 也合格。
 - **程序工具可见不等于可执行**：在 DSH Desktop `0.4.0-rc.1`，dsh-cua 把 `cua_run_code` 注册在各 Agent 自身作用域，助理、协调者、探索者、计划者、验收者仍可见其 schema，`preset-tools` 无法隐藏。六个受限预设（含哨兵）对 `run_code` 或 `cua_run_code` 的调用如果到达 `tools/execute` 守卫，会以 `ORCH_PROGRAM_TOOL_DENIED` 拒绝，不执行工具；执行者和非编排预设不受这条守卫限制。哨兵的空 native `allow` 会先隐藏包括私有 CUA 在内的所有工具，调用不可解析时可直接收到宿主 `UNKNOWN_TOOL`；无 native `allow` 的旧宿主只靠 `sentinel-surface` 遮继承工具。只读三角色仍有 Shell，写入仍靠 Git 后检而非前置阻止。原生 PTC 根切换见[工具与能力面](TOOLS.md#各角色工具面)。
@@ -27,7 +27,7 @@
 
 ## 证据门禁
 
-- 只认可白名单里的验证命令（`pnpm test|typecheck|build|lint`、`pnpm check:*`、`npm/yarn test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`）。自定义脚本名不在名单里，即使它跑了完整测试也不会产生证据。
+- 只认可白名单里的验证命令（`pnpm [-r|--recursive] [run] test|typecheck|build|lint`、`pnpm check:*`、`npm|yarn [run] test|typecheck|build|lint`、`bun [run] test`、`node --test`、`tsc`、`vitest`、`jest`、`pytest`、`cargo test`、`go test`）。自定义脚本名不在名单里，即使它跑了完整测试也不会产生证据。
 - 证据依据工具名与命令文本判定，不解析输出；前台、未超时、未中止且 `exitCode === 0` 即记录。命令内部吞掉失败（`|| true`）仍会被当成通过。
 - 只有 `orch-executor` / `orch-verifier` 调用 `bash` / `pwsh` 才记证据；协调者或其他预设跑同样的命令不记。`run_in_background: true`、超时、中止或工具自身失败都不记证据。
 - 任何非豁免的真实净变化都会让旧证据失效，包括删除、提交、任意路径改动或无意义写入（改注释、格式化）；同内容重写与 `.dsh-orch/`、ignore 文件不算。门禁只保证“写入或违规之后重新验证过”，不保证验证覆盖了改动。
@@ -40,9 +40,9 @@
 
 ## 编排边界
 
-- 插件状态只有 `active`、`phase`、证据与违规记录（`state.writeScopes` 已删除，旧文件残留只读忽略、不迁移），没有任务队列、自动派发、重试或看板；任务图与写域归官方 Team 板，进度仍靠协调者自己读板与子代理结果。本地进度心跳与默认关闭的独立哨兵提醒只是日志驱动的只读催办/建议，不写入任务状态，也不能替代协调者汇报。
+- 插件状态只有 `version`、`active`、`phase`、任务边界 `taskBoundary`、证据与违规记录（`state.writeScopes` 已删除，旧文件残留只读忽略、不迁移），没有任务队列、自动派发、重试或看板；任务图与写域归官方 Team 板，进度仍靠协调者自己读板与子代理结果。本地进度心跳与默认关闭的独立哨兵提醒只是日志驱动的只读催办/建议，不写入任务状态，也不能替代协调者汇报。
 - `phase` 是提示与状态卡字段，不产生额外拦截；忘记切换阶段不会阻止工具调用。
-- `start` 会清空旧证据与 `lastWriteAt`，并要求官方 Team 可用且无遗留 in_progress 任务；`complete` 置 `active=false`、`phase=deliver`；`cancel` 重置其余插件状态；三者都保留 `violations` 历史（`state.violations` 与 `.dsh-orch/violations.jsonl` 追加，上限 50，超过丢最旧）。三者都不维护写域。没有历史状态回放或自动清理审计。
+- `start` 会清空旧证据与 `lastWriteAt`，并要求官方 Team 可用且无遗留 in_progress 任务；`complete` 置 `active=false`、`phase=deliver`；`cancel` 重置其余插件状态；三者都保留 `violations` 历史（`state.violations` 保留最近 50 条，超过丢最旧；`.dsh-orch/violations.jsonl` 只追加，不截断）。三者都不维护写域。没有历史状态回放或自动清理审计。
 - 每个检出根一个编排状态：同一 W 内的并行子代理共享 `active` 与证据（不按任务再分）；不同 W 各自独立。写任务资格由官方 Team 投影中调用者本人 `in_progress` 任务、任务 id 高于当前检出根任务水位且边界 Team 根一致决定；任务范围 advisory 不隔离仓库写，相邻/重叠任务或自授权可能互相影响；没有按任务的插件状态隔离。
 - 没有自动合并：worktree 里的改动不在用户工作树，是否合并、何时合并由人和协调者决定。官方 worktree 插件不提供合并工具。
 - 预设模型以静态角色偏好优先：`presetModels` 仅在协调者系统提示中给出非强制的 `subagent` 路由建议（静态已配置角色须按给定值，被拒时如实报告；模型可能不遵守，宿主按 `allowedModels`/授权校验并可能拒绝，插件不能强制、不自动改选或回退）。未配置静态路由的角色默认继承，也可由协调者（默认模型）按 `orch-model-routing` 技能自评难度，经 `list_subagent_models` 从当前可用列表自选便宜/均衡/强模型与相应思考强度；查不到、不确定或被拒时可由模型按技能改选列表内可用路由或回退继承默认，但这只是提示层自愿行为，不保证成功或节省成本。哨兵由插件直传 `agentOptions`、被拒时本次启动失败并按既有退避；`orch-assistant`/`orch-coordinator` 在 DSH 0.4.0-rc.2 顶层会话无法按预设指定模型；不含插件内置的自动路由/硬回退或按模型表现学习（#77 仅部分覆盖，#7/#8）。
@@ -77,7 +77,7 @@
 
 - 协调者挂只读 `read`/`glob`/`grep`（无写工具、Shell 与终端类工具），可直接自查代码；需要外部探索或独立核实时仍可派 `orch-explorer`/`orch-planner`。它挂 worktree 导航工具：计划态先进入 W 再 `orch_mode start`，直接做档 base 已知直接进入 W 并派一个 `orch-executor`、不调用 `orch_mode start/complete`（仍受写任务门禁、主分支/写后守卫与验证约束，只跳过 `complete` 证据门禁）；执行者也保留 worktree 工具以支持直派自行切换。要独立复核才派 `orch-verifier`，执行者自证充分的验证证据可直接采信。
 - `working_directory` 被 `preset-tools` 遮掉（协调者与四个受管子代理），避免会话 cwd 漂移。
-- 除哨兵外六个预设挂 `preset-tools`，四个受管子代理共用窄名单，不遮执行者实挂的 worktree 导航工具。哨兵不挂工具插件，独立过滤见上文。空写域、未 active、Team enabled 是动态状态，不改变工具可见性；executor 无本人 `in_progress` 任务、任务 id 不高于水位、边界 Team 根不一致或投影不可用时，非豁免写工具在 `tools/pre-execute` 返回 `ORCH_TASK_REQUIRED` 且不执行；缺边界/旧任务/Team 根不一致时由当前执行者所属 Team 的协调者用自身 root 调 `orch_mode` start/cancel 重建（旧边界 Team 重建无效；目标被他 Team active 占用先结束占用 Team）。改预设需更新 `cordis.patch.yml` 并重启。
+- 除哨兵外六个预设挂 `preset-tools`，四个受管子代理共用窄名单，不遮执行者实挂的 worktree 导航工具。哨兵不挂工具插件，独立过滤见上文。未 active、Team enabled 是动态状态，不改变工具可见性；executor 无本人 `in_progress` 任务、任务 id 不高于水位、边界 Team 根不一致或投影不可用时，非豁免写工具在 `tools/pre-execute` 返回 `ORCH_TASK_REQUIRED` 且不执行；缺边界/旧任务/Team 根不一致时由当前执行者所属 Team 的协调者用自身 root 调 `orch_mode` start/cancel 重建（旧边界 Team 重建无效；目标被他 Team active 占用先结束占用 Team）。改预设需更新 `cordis.patch.yml` 并重启。
 
 ## 哨兵审视与进度心跳
 - 进度心跳默认开启但纯本地：共享 tick（默认 5 分钟，由 `sentinelIntervalMinutes` 控制）读取已绑定协调者的原始日志，只在协调者由助理派发、仍精确在线且编排 active 时催办；不调用模型、不取消/阻塞任务、不写任务状态、证据或代码。
