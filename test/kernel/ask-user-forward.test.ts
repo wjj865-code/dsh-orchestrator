@@ -303,7 +303,9 @@ test('未得到回答的安全结算：超时、调用方中止或源会话销�
     controller.abort()
     const result = await Promise.race([pending, sleep(1000).then(() => undefined)])
     assert.ok(result !== undefined, '中止应立结算而非等待超时')
+    assert.equal(result.isError, true); assert.equal(result.value, undefined)
     assert.equal(codeOf(result), 'ORCH_QUESTION_UNANSWERED')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '取消失败文案保留安全提示')
     assert.equal(aborted.h.askCalls.count, 0)
     await expectExpired(aborted.h, aborted.source, questionId, 'abort-late-answer')
   } finally { await aborted.h.close() }
@@ -316,7 +318,9 @@ test('未得到回答的安全结算：超时、调用方中止或源会话销�
     disposed.h.app.emit('agent/disposed', { agent: { id: disposed.source } } as never)
     const result = await Promise.race([pending, sleep(1000).then(() => undefined)])
     assert.ok(result !== undefined, '源会话销毁应立结算而非等待超时')
+    assert.equal(result.isError, true); assert.equal(result.value, undefined)
     assert.equal(codeOf(result), 'ORCH_QUESTION_UNANSWERED')
+    assert.ok(resultText(result).includes('不得视为用户同意、跳过或授权'), '销毁失败文案保留安全提示')
     assert.equal(disposed.h.askCalls.count, 0)
     await expectExpired(disposed.h, disposed.source, questionId, 'dispose-late')
   } finally { await disposed.h.close() }

@@ -249,7 +249,8 @@ test('advisory 不按路径拦截：持任务时写域外删除、空/畸形 wri
   const cases = [
     { scopes: ['pkg'], enabled: true, active: true, path: 'README.md', remove: true, content: '' },
     { scopes: [], enabled: true, active: false, path: 'docs/any.md', remove: false, content: 'empty' },
-    { scopes: ['/abs', '..', 'src/../x'], enabled: false, active: false, path: 'outside/any.txt', remove: false, content: 'malformed' },
+    { scopes: ['/abs', '..', 'src/../x'], enabled: true, active: false, path: 'malformed/any.txt', remove: false, content: 'malformed' },
+    { scopes: ['src'], enabled: false, active: false, path: 'outside/any.txt', remove: false, content: 'disabled' },
   ] as const
   for (const item of cases) {
     const repo = makeRepo(); seedState(repo, { active: item.active, taskBoundary: boundaryOf('e-1') }); mkdirSync(dirname(join(repo, item.path)), { recursive: true })
@@ -547,4 +548,29 @@ test('证据资格按当前有效 preset：旧 standard 头切到 executor 记�
   await skipGuard.run(callOf('bash', { command: 'pnpm test' }, agentOf(skipRepo, 'orch-executor', 'skip-c')), () => ok('passed', { kind: 'foreground', exitCode: 0, timedOut: false }))
   state = stateOf(skipRepo)
   assert.deepEqual(state.evidence, OLD_EVIDENCE)
+})
+
+test('写任务即时读取：任务完成或改派立即拒写且不执行，新 in_progress 任务立即恢复，不缓存', async () => {
+  const repo = makeRepo(); mkdirSync(join(repo, 'src'), { recursive: true }); mkdirSync(join(repo, 'docs'), { recursive: true })
+  seedState(repo, { taskBoundary: boundaryOf('e-1') })
+  const team = fakeTeam({ tasks: [ownTask('e-1', 'src')] }), g = makeGuard(undefined, true, team), agent = agentOf(repo, 'orch-executor', 'e-1')
+  const allowed = await g.run(callOf('write', { path: 'src/a.ts' }, agent), () => { writeFileSync(join(repo, 'src', 'a.ts'), 'a'); return ok('a') })
+  assert.equal(allowed.result.isError, false)
+  team.control.tasks = [teamTask('e-1', ['src'], 'completed')]
+  const completed = await g.run(callOf('write', { path: 'src/b.ts' }, agent), () => { writeFileSync(join(repo, 'src', 'b.ts'), 'b'); return ok('b') })
+  assert.deepEqual([completed.executed, completed.code, existsSync(join(repo, 'src', 'b.ts'))], [false, 'ORCH_TASK_REQUIRED', false])
+  team.control.tasks = [teamTask('e-1', ['docs'], 'in_progress', 'task-2')]
+  const moved = await g.run(callOf('write', { path: 'README.md' }, agent), () => { writeFileSync(join(repo, 'README.md'), 'c'); return ok('c') })
+  assert.deepEqual([moved.result.isError, readFileSync(join(repo, 'README.md'), 'utf8')], [false, 'c'], '新任务无需覆盖路径即可写')
+  team.control.tasks = [teamTask('e-2', ['docs'], 'in_progress', 'task-2')]
+  const reassigned = await g.run(callOf('write', { path: 'docs/d.md' }, agent), () => { writeFileSync(join(repo, 'docs', 'd.md'), 'd'); return ok('d') })
+  assert.deepEqual([reassigned.executed, reassigned.code, existsSync(join(repo, 'docs', 'd.md')), g.warnings], [false, 'ORCH_TASK_REQUIRED', false, []])
+  assert.deepEqual(team.control.tasks, [teamTask('e-2', ['docs'], 'in_progress', 'task-2')], '门禁只读投影，不改写官方任务板')
+})
+
+test('验收者不再按命令正则前置拦截：授权写域内写 Shell 成功但旧证据失效', async () => {
+  const repo = makeRepo(); seedState(repo); mkdirSync(join(repo, 'src'), { recursive: true })
+  const r = await makeGuard(undefined, true, fakeTeam({ tasks: [ownTask('v-1', 'src')] })).run(callOf('pwsh', { command: 'node -e "write src/fixed.ts"' }, agentOf(repo, 'orch-verifier', 'v-1')), () => { writeFileSync(join(repo, 'src', 'fixed.ts'), 'fixed'); return ok('ran') })
+  const state = stateOf(repo)
+  assert.deepEqual([r.result.isError, r.text, readFileSync(join(repo, 'src', 'fixed.ts'), 'utf8'), state.evidence[0]?.stale, state.violations], [false, 'ran', 'fixed', true, []])
 })
