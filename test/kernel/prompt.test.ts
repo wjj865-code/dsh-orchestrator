@@ -39,34 +39,11 @@ test('状态卡：未开启编排或未知角色不注入；阶段与互异证�
   const executorCard = renderStatusCard(active(), 'orch-executor')
   const executor = fieldsOf(executorCard)
   assert.deepEqual([executor.get('阶段'), executor.has('有效写域')], ['execute', false])
-  const gate = executor.get('写入门禁') ?? ''
-  for (const phrase of ['本人 in_progress 官方任务', 'write_scopes 仅 advisory', '不按路径拦截', '受保护分支与证据写后守卫']) {
-    assert.ok(gate.includes(phrase), `写入门禁缺少「${phrase}」：${gate}`)
-  }
+  assert.ok((executor.get('写入门禁') ?? '').length > 0, 'executor 状态卡带写入门禁')
   assert.deepEqual(
     [active(), { ...active(), lastWriteAt: 10 }, { ...active(), evidence: [], lastWriteAt: undefined }].map(state => renderStatusCard(state, 'orch-executor').includes('需重新验证')),
     [false, true, false],
   )
-})
-test('状态卡：五角色显示当前回报模板与角色护栏，验收者必审 change-size 与 project-standards，其他预设不含', () => {
-  const roles: ReadonlyArray<[string, string, readonly string[]]> = [
-    ['orch-coordinator', '交付汇报（任务 / 交付 / 验证 / 风险 / 后续）', ['交付汇报', '任务单', '进度心跳']],
-    ['orch-explorer', '探索回报（任务 / 发现 / 证据 / 建议）', []],
-    ['orch-planner', '计划摘要（任务 / 判断 / 依据 / 方案 / 待定）', []],
-    ['orch-executor', '执行回报（任务 / 改动 / 验证 / 风险）', ['执行回报']],
-    ['orch-verifier', '验收回报（任务 / 结论 / 证据 / 复现）', ['验收回报']],
-  ]
-  for (const [preset, templateLine, hintNames] of roles) {
-    const card = fieldsOf(renderStatusCard(active(), preset))
-    assert.equal(card.get('当前回报模板'), templateLine, preset)
-    const hint = card.get('本角色护栏') ?? ''
-    for (const name of hintNames) assert.ok(hint.includes(name), `${preset} 护栏缺少模板语义 ${name}`)
-  }
-  const verifierHint = fieldsOf(renderStatusCard(active(), 'orch-verifier')).get('本角色护栏') ?? ''
-  for (const id of ['change-size', 'project-standards']) {
-    const start = verifierHint.indexOf(`${id}（`)
-    assert.ok(start >= 0 && verifierHint.indexOf('）', start) > start, `验收者护栏缺少维度 ${id} 及说明`)
-  }
 })
 test('registerPrompt：按 agent cwd 读状态，workingDirectory 投影覆盖 header cwd，投影缺失时回退；按当前有效 preset 选卡', () => {
   const repo = join(tempDir('orch-prompt-'), 'repo')

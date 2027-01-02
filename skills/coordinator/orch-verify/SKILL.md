@@ -11,7 +11,7 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 ## 复核预算：要不要、谁来、核什么
 
 1. **要不要**：报告自证充分且改动低风险 → 不派，直接用现有证据结单。不要把「再确认一次」当成复核理由。
-2. **谁来**：首次复核派新 `orch-verifier`（与执行者隔离，支持 `name` 时按 `orch-execute` 取唯一名，如 `verifier-auth`）；FAIL 修复后优先 `send_message` 续派原验收者，它已掌握 diff 与上次结论，不重复读取。执行者永远不能验收自己的改动。
+2. **谁来**：每次独立复核默认新派 fresh `orch-verifier`（与执行者隔离，支持 `name` 时按 `orch-execute` 取唯一名，如 `verifier-auth`）；FAIL 修复后同样新派 fresh 验收者，prompt 附原任务单、上轮〈验收回报〉、修复 diff 与复跑命令（Fresh subagents，见 `throughput-checkpoint`）；只有验收会话仍在运行的过程或未交付产物必须保留时才 `send_message` 续派。执行者永远不能验收自己的改动。
 3. **核什么（最小充分集）**：
    - diff 只核改动面与直接依赖面，不重读整个仓库；
    - 命令只跑覆盖改动行为的项目门禁，不跑无关套件；高风险改动才追加构建/回归；
@@ -33,6 +33,8 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 ## 证明纪律（Prove It Works）
 
+核验前按触发场景 `skill` 加载 `engineering-principles` 与对应 `principle-*` 叶子（证明纪律见 `principle-prove-it-works`，断言可观察行为见 `principle-test-behavior-not-implementation`）及匹配工作流；下列是插件补充的判定口径：
+
 - **可重跑才算发现**：每条阻塞发现必须能靠重跑复现，附精确命令、退出码与关键输出；风格、代码结构偏好或未来风险猜测一律丢弃。
 - **无已证实发现可 PASS**：没有已证实的阻塞问题时 `VERDICT: PASS` 是合法结论，不为凑问题硬报。
 - **验证入口与缺口**：在匹配的真实用户入口或界面上验证；单元测试只证明分支行为，不证明 bug 不存在。证据不确定或验证入口不符不算通过；任务卡验收项缺失记为缺口（未覆盖），同样不得判 PASS。
@@ -51,6 +53,6 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 ## 闭环处理与交付
 
 - 若 `VERDICT: ENV-BLOCKED`：不要重试或改代码绕过；协调者用 `ask_user_question` 请用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，然后重新派 `orch-verifier` 复验。
-- 若 `VERDICT: FAIL`：不要强行结单；用 `send_message`（或新派 `orch-executor`）只按阻塞项定点修复，不顺手重构；修复后**必须复验**（旧的验证证据在写文件后自动失效），复验只重跑失败项与项目门禁：优先 `send_message` 让原验收者复验，原验收者不可用时才新派 `orch-verifier`；复验者不能是写代码的执行者。
+- 若 `VERDICT: FAIL`：不要强行结单；新派 fresh `orch-executor`（或依赖未提交状态时 `send_message` 给原执行者）只按阻塞项定点修复，不顺手重构；修复后**必须复验**（旧的验证证据在写文件后自动失效），复验只重跑失败项与项目门禁：默认新派 fresh `orch-verifier`，附上轮〈验收回报〉与修复 diff/复跑命令；只有原验收者仍在运行或持有不可迁移状态时才 `send_message` 续派；复验者不能是写代码的执行者。
 - 若 `VERDICT: PASS`：用 `team_task_update` 的原生状态动作（如 `complete`，带 `expected_revision` CAS）把对应任务置 `completed`，不把状态写进 subject/description；任务完成/释放/改派后下一次非豁免写调用被 `ORCH_TASK_REQUIRED` 拒绝且不执行，不能再用已结束任务继续写，需新波次重新 create/claim/reassign。计划态全部任务完成、准备整体交付时，由仍在自己 linked worktree W 内的协调者调用 `orch_mode({action:"complete"})` 过证据门禁（被拒绝就补验证，不得宣称完成；`cancel` 可在任意目录清理旧状态）；直接做档不调用 `complete`，按上节直接核对执行者回报并交付。确有需交付的长报告或产物时，explorer/planner/verifier 用 `orch_write_report`、executor 用常规写文件工具写到当前 W 根下的 `.dsh-orch/reports/<role>-<slug>.md`（协调者只读不写盘；verifier 无普通写文件工具，仅可用 `orch_write_report` 写 verifier-*.md；executor 用常规写文件工具写 executor-*.md），协调者在消息里只引用该相对路径并按需用 `present` 声明给用户，不写进源码树。
 - 给用户的最终总结用〈交付汇报〉任务（关联任务填实际 task id，可省）/交付/验证/风险/后续：交付写结果与关键改动、各 worktree 分支/路径及 PR/tag 等；验证写验收命令、退出码与关键输出摘要；风险写残余/未决/未覆盖（无则省略）；后续只写需要用户行动或后续项（无则省略）。关联会话给助理的回报也可用交付汇报交付/验证/风险/后续。正文尽量≤200字，只留改变决策的信息，不复述过程（**Guard the Context Window**），长细节引用执行者已落盘的 `.dsh-orch/reports/<slug>.md` 相对路径；完整 diff 与过程留在验收者回报里。任何尚未合并或需要用户确认的后续动作放进后续（绝不擅自 push 或合入默认分支）。
