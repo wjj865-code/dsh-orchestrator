@@ -1,5 +1,7 @@
 # dsh-orchestrator 结构收敛重构计划（行为不变）
 
+> 历史档案，不再维护。本文日期为 2026-12-06，记录该轮结构收敛重构的最终口径，「各阶段最终状态」表中的各阶段均标记为已完成。现行架构见 [docs/ARCHITECTURE.md](../../ARCHITECTURE.md)，现行开发标准见 [docs/DEVELOPMENT-STANDARDS.md](../../DEVELOPMENT-STANDARDS.md)。
+
 > 维护档案（`docs/superpowers/` 不进 `scripts/check-docs.mjs` 的行数预算）。
 > 本文件记录 2026-12-06 那轮「降复杂度、去冗余」重构的**最终口径**——含原计划里
 > 经实测需要修正的三处。后续再动这块结构，先读这里的「修正记录」。

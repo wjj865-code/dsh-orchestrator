@@ -1,5 +1,7 @@
 # 主会话平台契约探测（Task 0）
 
+> 历史档案，不再维护。本文日期为 2026-11-14，记录了当时宿主的契约探测结果，本机 40/40 PASS、7/7 PASS，0.2.2-rc.3 复跑 40/40 PASS。当前官方机制契约见 [docs/DSH-BUILTINS.md](../DSH-BUILTINS.md)，当前真机探测方法见 [docs/testing.md](../testing.md#4-真机-e2epnpm-run-probe) 第 4 节。
+
 - 日期：2026-11-14
 - 作者：开发（团队研发 Bot）
 - 对象：本机已安装 DeepSeek Harness（asar，203.3 MB / 22102 files）

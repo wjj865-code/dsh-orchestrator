@@ -81,4 +81,4 @@ flowchart TD
 - [ ] 重构时只解除测试对实现细节与措辞的依赖，不删除仍独立的行为契约或安全不变量；重复证明、实现锁与措辞锁按审计证据清理，不放宽关键错误/安全文案，不跳过用例。
 - [ ] 不新增 `test.skip`、`test.only` 或 TODO 占位；报告中列出未覆盖的路径。
 - [ ] 未新增纯提示/文案测试或字符数/token/长度棘轮/快照/固定短语脚本，未接入 pretest/CI；提示成本只做非门禁人工测量。
-- [ ] 改动所属 owner 定向验证；提交/交接前运行全量 `pnpm test`，其中 `pretest` 依次运行 typecheck、构建与 client 语法检查、check:metrics、check:boundaries、check:contracts、check:docs、check:docrefs；`check:version` 不在 pretest 内，由 `pnpm run check:version` 或 `prepublishOnly` 单独覆盖。
+- [ ] 改动所属 owner 定向验证；提交或交接前按[测试指南](docs/testing.md)运行全量 `pnpm test`，`check:version` 不在 `pretest` 内，另跑 `pnpm run check:version`。
